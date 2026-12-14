@@ -431,7 +431,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let rows = render(&mut term, &mut chat);
-        assert_eq!(rows[0].trim(), "⟳ Endo  ·  ergo-1.0");
+        assert_eq!(
+            rows[0].trim(),
+            format!("⟳ Endo v{}  ·  ergo-1.0", env!("CARGO_PKG_VERSION"))
+        );
         assert_eq!(rows[1].trim(), "⥤ Functorial");
         assert!(rows[2..20].iter().all(|l| l.trim().is_empty()));
         assert!(rows[20].starts_with('╭') && rows[22].ends_with('╯'));
