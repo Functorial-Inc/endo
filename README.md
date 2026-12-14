@@ -22,6 +22,7 @@ The footer shows the latest prompt size (`ctx`), session token counts and estima
 ## From the shell
 
 ```sh
+endo update --staging
 endo auth login
 endo auth status
 endo run 'Prove ∀ n : Nat, n + 0 = n and check it in Lean.'
@@ -29,6 +30,8 @@ endo lean < Proof.lean
 endo accounting
 endo auth logout
 ```
+
+`endo update --staging` checks `staging.endo.sh` and updates the executable you ran. On older versions without this command, run `curl -fsSL https://staging.endo.sh/install | sh` once.
 
 `endo run` and `endo lean` accept an argument or stdin. Functorial checks a single Lean file with Mathlib available. A reported `sorry` fails the check.
 

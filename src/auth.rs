@@ -84,7 +84,7 @@ fn origin(s: &str) -> Result<String> {
     Ok(base)
 }
 
-fn http() -> Result<Client> {
+pub fn http() -> Result<Client> {
     Ok(Client::builder()
         .user_agent(concat!("endo/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
@@ -371,7 +371,11 @@ async fn user_info(r: Response) -> Result<User> {
     Ok(serde_json::from_str(&text)?)
 }
 
-pub async fn read_capped(mut r: Response, cap: usize) -> Result<String> {
+pub async fn read_capped(r: Response, cap: usize) -> Result<String> {
+    Ok(String::from_utf8(read_bytes(r, cap).await?)?)
+}
+
+pub async fn read_bytes(mut r: Response, cap: usize) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     while let Some(chunk) = r.chunk().await? {
         ensure!(
@@ -381,7 +385,7 @@ pub async fn read_capped(mut r: Response, cap: usize) -> Result<String> {
         );
         body.extend_from_slice(&chunk);
     }
-    Ok(String::from_utf8(body)?)
+    Ok(body)
 }
 
 pub async fn checked(r: Response) -> Result<Response> {

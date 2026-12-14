@@ -8,6 +8,7 @@ mod mention;
 mod shell;
 mod tools;
 mod tui;
+mod update;
 
 use agent::{Agent, Update};
 use anyhow::{ensure, Result};
@@ -37,6 +38,12 @@ enum Command {
     Auth(Auth),
     /// Show cumulative inference usage and estimated spend
     Accounting,
+    /// Update this executable from the published releases
+    Update {
+        /// Get the latest release from staging.endo.sh
+        #[arg(long)]
+        staging: bool,
+    },
     /// Check Lean code from an argument or stdin without asking the model
     Lean { code: Option<String> },
 }
@@ -88,6 +95,7 @@ async fn run(cli: Cli) -> Result<()> {
             Auth::Logout => Gateway::open(false)?.logout().await,
         },
         Some(Command::Accounting) => accounting::report(),
+        Some(Command::Update { staging }) => update::run(staging).await,
         Some(Command::Lean { code }) => {
             println!(
                 "{}",
