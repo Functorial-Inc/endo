@@ -1,6 +1,6 @@
 # Endo
 
-Endo is a terminal agent for Lean 4. It reads and edits files in the current directory and checks proofs through Functorial. You don’t need Lean installed.
+Endo is a terminal agent for specification engineering.
 
 ```sh
 cargo install --locked --path .
