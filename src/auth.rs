@@ -1,0 +1,492 @@
+//! Browser login and authenticated requests to the Functorial gateway.
+mod creds;
+mod loopback;
+
+use anyhow::{bail, ensure, Context, Result};
+use creds::{Entry, Secret, Store};
+use loopback::{Callback, CLIENT_ID};
+use reqwest::{header, Client, RequestBuilder, Response, Url};
+use serde::Deserialize;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const PRODUCTION: &str = "https://id.functorial.inc";
+const STAGING: &str = "https://id.staging.functorial.inc";
+const TIMEOUT: Duration = Duration::from_secs(30);
+// First sign-in can include email verification and Stripe Checkout.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const SMALL_BODY: usize = 64 * 1024;
+
+// A refresh spends a single-use credential. Keep the runtime alive just long
+// enough to save its replacement, even on Ctrl+C. No other request survives.
+static ROTATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub async fn finish_refresh() {
+    drop(ROTATING.lock().await);
+}
+
+#[derive(Clone)]
+pub struct Gateway {
+    origin: String,
+    store: Store,
+    http: Client,
+}
+
+#[derive(Deserialize)]
+struct Tokens {
+    access_token: Secret,
+    refresh_token: Secret,
+    expires_in: Option<u64>,
+}
+
+impl Tokens {
+    fn entry(self, email: String) -> Entry {
+        let ttl = self
+            .expires_in
+            .filter(|s| (1..=86_400).contains(s))
+            .unwrap_or(3600);
+        Entry {
+            access_token: self.access_token,
+            refresh_token: self.refresh_token,
+            expires_at: now() + ttl as i64,
+            email,
+        }
+    }
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn origin(s: &str) -> Result<String> {
+    let url = Url::parse(s.trim()).context("invalid FUNCTORIAL_ID_URL")?;
+    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    ensure!(
+        url.scheme() == "https" || (local && url.scheme() == "http"),
+        "the gateway requires HTTPS except on localhost"
+    );
+    ensure!(
+        url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "FUNCTORIAL_ID_URL must be an origin such as {PRODUCTION}"
+    );
+    let base = url.origin().ascii_serialization();
+    ensure!(
+        local || matches!(base.as_str(), PRODUCTION | STAGING),
+        "FUNCTORIAL_ID_URL must point to Functorial ID or a loopback gateway"
+    );
+    Ok(base)
+}
+
+fn http() -> Result<Client> {
+    Ok(Client::builder()
+        .user_agent(concat!("endo/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(TIMEOUT)
+        .read_timeout(Duration::from_secs(180))
+        .build()?)
+}
+
+impl Gateway {
+    // Only staging currently serves both Endo routes. Keep credentials keyed
+    // by the exact ID origin, including when switching between environments.
+    pub fn open(staging: bool) -> Result<Self> {
+        let base = std::env::var("FUNCTORIAL_ID_URL").unwrap_or_default();
+        let production = std::env::var("ENDO_STAGING").is_ok_and(|v| v == "0");
+        let origin = if staging {
+            STAGING.to_owned()
+        } else if !base.trim().is_empty() {
+            origin(&base)?
+        } else if production {
+            PRODUCTION.to_owned()
+        } else {
+            STAGING.to_owned()
+        };
+        Ok(Self {
+            origin,
+            store: Store::from_env()?,
+            http: http()?,
+        })
+    }
+
+    pub fn signed_in(&self) -> Result<bool> {
+        Ok(self.store.load(&self.origin)?.is_some())
+    }
+
+    fn credential(&self) -> Result<Entry> {
+        self.store
+            .load(&self.origin)?
+            .with_context(|| format!("Not signed in to {}. Run `endo auth login`.", self.origin))
+    }
+
+    async fn lock(&self) -> Result<std::fs::File> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || store.lock()).await?
+    }
+
+    async fn exchange(&self, form: &[(&str, &str)]) -> Result<Tokens> {
+        let r = self
+            .http
+            .post(format!("{}/oauth/token", self.origin))
+            .timeout(TIMEOUT)
+            .form(form)
+            .send()
+            .await?;
+        let status = r.status();
+        let body = read_capped(r, SMALL_BODY).await?;
+        if !status.is_success() {
+            let error = serde_json::from_str::<serde_json::Value>(&body).unwrap_or_default();
+            if error["error"] == "invalid_grant" && form.contains(&("grant_type", "refresh_token"))
+            {
+                self.store.delete(&self.origin)?;
+                bail!("Sign-in expired. Run `endo auth login`.");
+            }
+            let reason = match error["error"].as_str() {
+                Some("invalid_grant") => {
+                    "The code is expired or already used. Run `endo auth login` again."
+                }
+                Some("rate_limited") => "Too many sign-in requests. Try again in a minute.",
+                Some("invalid_client") => "This gateway does not recognize the Endo client.",
+                _ => "Run `endo auth login` again.",
+            };
+            bail!(
+                "Token exchange failed at {} ({status}). {reason}",
+                self.origin
+            );
+        }
+        // A decoding error can include the value of a malformed secret.
+        let tokens: Tokens = serde_json::from_str(&body)
+            .map_err(|_| anyhow::anyhow!("invalid gateway token response"))?;
+        ensure!(
+            !tokens.access_token.expose().is_empty() && !tokens.refresh_token.expose().is_empty(),
+            "gateway returned an empty token"
+        );
+        Ok(tokens)
+    }
+
+    // The gateway rotates single-use refresh tokens. Re-read under the lock in
+    // case another process already refreshed the token rejected by the server.
+    async fn token(&self, rejected: Option<&Secret>) -> Result<Secret> {
+        let guard = self.lock().await?;
+        let entry = self.credential()?;
+        if entry.expires_at > now() + 60 && rejected != Some(&entry.access_token) {
+            return Ok(entry.access_token);
+        }
+        // Let rotation finish even if Esc cancels the request that needed it.
+        let id = self.clone();
+        let rotation = ROTATING.lock().await;
+        tokio::spawn(async move {
+            let _rotation = rotation;
+            let _guard = guard;
+            let tokens = id
+                .exchange(&[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", entry.refresh_token.expose()),
+                    ("client_id", CLIENT_ID),
+                ])
+                .await?;
+            let entry = tokens.entry(entry.email);
+            id.store.save(&id.origin, &entry)?;
+            Ok(entry.access_token)
+        })
+        .await?
+    }
+
+    async fn send(&self, req: RequestBuilder) -> Result<Response> {
+        let token = self.token(None).await?;
+        let first = req.try_clone().context("request body cannot be replayed")?;
+        let r = first.bearer_auth(token.expose()).send().await?;
+        if r.status() == 401
+            && r.headers()
+                .get_all(header::WWW_AUTHENTICATE)
+                .iter()
+                .any(|h| h.to_str().is_ok_and(|s| s.contains("invalid_token")))
+        {
+            let fresh = self.token(Some(&token)).await?;
+            return Ok(req.bearer_auth(fresh.expose()).send().await?);
+        }
+        Ok(r)
+    }
+
+    pub async fn get(&self, path: &str) -> Result<Response> {
+        self.send(
+            self.http
+                .get(format!("{}{path}", self.origin))
+                .timeout(TIMEOUT),
+        )
+        .await
+    }
+
+    pub async fn post(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+        accept: &str,
+    ) -> Result<Response> {
+        self.send(
+            self.http
+                .post(format!("{}{path}", self.origin))
+                .header(header::ACCEPT, accept)
+                .json(body),
+        )
+        .await
+    }
+
+    fn userinfo(&self) -> RequestBuilder {
+        self.http
+            .get(format!("{}/oauth/userinfo", self.origin))
+            .timeout(TIMEOUT)
+    }
+
+    pub async fn login(&self, no_browser: bool, show_url: impl FnOnce(&str)) -> Result<String> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let redirect = loopback::redirect_uri(listener.local_addr()?.port());
+        let verifier = loopback::new_verifier()?;
+        let state = loopback::new_state()?;
+        let url = loopback::authorize_url(
+            &self.origin,
+            &redirect,
+            &loopback::challenge(verifier.expose()),
+            &state,
+        );
+        show_url(&url);
+        if !no_browser {
+            let opener = if cfg!(target_os = "macos") {
+                "open"
+            } else {
+                "xdg-open"
+            };
+            let _ = tokio::process::Command::new(opener)
+                .arg(&url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+        let code = match loopback::wait_for_callback(listener, &state, LOGIN_TIMEOUT).await {
+            Some(Callback::Code(code)) => code,
+            Some(Callback::Denied) => bail!("Sign-in denied."),
+            Some(Callback::Error(e)) => bail!("Sign-in failed ({e})."),
+            None => bail!("Sign-in timed out. Run `endo auth login` again."),
+        };
+        let tokens = self
+            .exchange(&[
+                ("grant_type", "authorization_code"),
+                ("code", code.expose()),
+                ("redirect_uri", &redirect),
+                ("client_id", CLIENT_ID),
+                ("code_verifier", verifier.expose()),
+            ])
+            .await?;
+        let user = async {
+            let response = self
+                .userinfo()
+                .bearer_auth(tokens.access_token.expose())
+                .send()
+                .await?;
+            user_info(response).await
+        }
+        .await;
+        let email = user.as_ref().map(|u| u.email.clone()).unwrap_or_default();
+        let _lock = self.lock().await?;
+        self.store.save(&self.origin, &tokens.entry(email))?;
+        let user = user.context("sign-in stored, but the account could not be read")?;
+        Ok(format!(
+            "Signed in as {} at {}.",
+            clean(&user.email),
+            self.origin
+        ))
+    }
+
+    pub async fn status(&self) -> Result<()> {
+        let user = user_info(self.send(self.userinfo()).await?).await?;
+        println!("{} at {}", clean(&user.email), self.origin);
+        if !user.roles.is_empty() {
+            println!("{}", clean(&user.roles.join(", ")));
+        }
+        for plan in user.plans {
+            let remaining = plan.until.saturating_sub(now());
+            let period = if remaining > 0 {
+                let days = remaining.div_euclid(86400);
+                match days {
+                    0 => "period ends in under a day".to_string(),
+                    1 => "1 day left in this period".to_string(),
+                    _ => format!("{days} days left in this period"),
+                }
+            } else {
+                "period ended".to_string()
+            };
+            println!("{} · {} · {period}", clean(&plan.name), clean(&plan.status));
+        }
+        Ok(())
+    }
+
+    pub async fn logout(&self) -> Result<()> {
+        let _lock = self.lock().await?;
+        if let Some(entry) = self.store.load(&self.origin)? {
+            let result = self
+                .http
+                .post(format!("{}/oauth/revoke", self.origin))
+                .timeout(TIMEOUT)
+                .form(&[
+                    ("token", entry.refresh_token.expose()),
+                    ("client_id", CLIENT_ID),
+                ])
+                .send()
+                .await;
+            self.store.delete(&self.origin)?;
+            if !result.is_ok_and(|r| r.status().is_success()) {
+                eprintln!("Could not revoke the remote sign-in. Removed the local credential.");
+            }
+        }
+        println!("Signed out of {}.", self.origin);
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct User {
+    email: String,
+    #[serde(default)]
+    roles: Vec<String>,
+    #[serde(default)]
+    plans: Vec<Plan>,
+}
+
+#[derive(Deserialize)]
+struct Plan {
+    name: String,
+    status: String,
+    until: i64,
+}
+
+async fn user_info(r: Response) -> Result<User> {
+    let text = read_capped(checked(r).await?, SMALL_BODY).await?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+pub async fn read_capped(mut r: Response, cap: usize) -> Result<String> {
+    let mut body = Vec::new();
+    while let Some(chunk) = r.chunk().await? {
+        ensure!(
+            body.len() + chunk.len() <= cap,
+            "response exceeds {} KiB",
+            cap / 1024
+        );
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(body)?)
+}
+
+pub async fn checked(r: Response) -> Result<Response> {
+    let status = r.status();
+    if status.is_success() {
+        return Ok(r);
+    }
+    let site = r.url().origin().ascii_serialization();
+    let text = read_capped(r, SMALL_BODY).await.unwrap_or_default();
+    let body = serde_json::from_str::<serde_json::Value>(&text).unwrap_or_default();
+    let reason = body["error"]["message"]
+        .as_str()
+        .or_else(|| body["error"].as_str());
+    let hint = match status.as_u16() {
+        401 => "Run `endo auth login` to sign in.".to_owned(),
+        402 => format!("Check your subscription or allowance at {site}/billing/endo"),
+        403 => "This account does not have access.".to_owned(),
+        404 if site == PRODUCTION => {
+            "This service runs on staging. Use `endo auth login --staging` and ENDO_STAGING=1."
+                .to_owned()
+        }
+        _ => String::new(),
+    };
+    bail!(
+        "HTTP {status} {} {hint}",
+        clean(reason.unwrap_or_default()).trim()
+    );
+}
+
+/// Strip terminal escapes and bidirectional overrides from untrusted output.
+pub fn clean(s: &str) -> String {
+    s.chars().filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() ||
+        matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}'))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn interrupting_a_request_still_rotates_its_single_use_token() {
+        use std::sync::Arc;
+        use tokio::sync::Notify;
+
+        let dir = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let id = Gateway {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            store: Store::file(dir.path().join("credentials.json")),
+            http: http().unwrap(),
+        };
+        let entry = Entry {
+            access_token: Secret::new("old"),
+            refresh_token: Secret::new("once"),
+            expires_at: 0,
+            email: String::new(),
+        };
+        id.store.save(&id.origin, &entry).unwrap();
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let (begin, end) = (started.clone(), release.clone());
+        let app = axum::Router::new().route(
+            "/oauth/token",
+            axum::routing::post(move || async move {
+                begin.notify_one();
+                end.notified().await;
+                r#"{"access_token":"new","refresh_token":"next","expires_in":3600}"#
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::select! {
+            _ = started.notified() => (),
+            result = id.token(None) => panic!("unexpected early result {result:?}"),
+            _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("refresh did not start"),
+        }
+        release.notify_one();
+        finish_refresh().await;
+        let saved = id.credential().unwrap();
+        assert_eq!(saved.access_token, Secret::new("new"));
+        assert_eq!(saved.refresh_token, Secret::new("next"));
+    }
+
+    #[test]
+    fn only_origins_and_only_local_plaintext() {
+        assert_eq!(
+            origin("http://127.0.0.1:8000/").unwrap(),
+            "http://127.0.0.1:8000"
+        );
+        for base in [PRODUCTION, STAGING] {
+            assert_eq!(origin(base).unwrap(), base);
+        }
+        for bad in [
+            "http://id.example",
+            "http://127.0.0.1.evil.com",
+            "https://id.example",
+            "https://id.example/path",
+            "https://a@b",
+            "https://a?b",
+        ] {
+            assert!(origin(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn terminal_output_preserves_math() {
+        assert_eq!(clean("α\u{1b}[0m\r\u{9b}∀\u{202e}𝔽\n"), "α[0m∀𝔽\n");
+    }
+}

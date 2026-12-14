@@ -1,0 +1,230 @@
+//! Run the actual binary against a loopback gateway and a private credential file.
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::Router;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use url::Url;
+
+const CODE: &str = "example : ∀ n : Nat, n + 0 = n := by intro n; rfl";
+
+#[derive(Default)]
+struct State {
+    challenge: String,
+    refreshes: u32,
+    evaluations: u32,
+    requests: Vec<Value>,
+    revoked: bool,
+}
+
+impl State {
+    fn respond(&mut self, uri: Uri, headers: HeaderMap, body: String) -> Response {
+        assert!(headers["user-agent"].to_str().unwrap().starts_with("endo/"));
+        let form = || {
+            url::form_urlencoded::parse(body.as_bytes())
+                .into_owned()
+                .collect::<HashMap<_, _>>()
+        };
+        let bearer = || headers["authorization"].to_str().unwrap();
+        let reply = match uri.path() {
+            "/oauth/token" => {
+                let f = form();
+                assert_eq!(f["client_id"], "endo");
+                if f["grant_type"] == "authorization_code" {
+                    assert_eq!(f["code"], "approved");
+                    assert_eq!(
+                        URL_SAFE_NO_PAD.encode(Sha256::digest(&f["code_verifier"])),
+                        self.challenge
+                    );
+                    json!({"access_token":"first","refresh_token":"original","expires_in":3600})
+                } else {
+                    assert_eq!(f["refresh_token"], "original");
+                    self.refreshes += 1;
+                    json!({"access_token":"second","refresh_token":"rotated","expires_in":3600})
+                }
+            }
+            "/oauth/userinfo" => {
+                json!({"sub":"user:ada@example.com","email":"ada@example.com","roles":["agent:user"],
+                "plans":[{"name":"endo","product":"agent","status":"trialing","until":1800000000}]})
+            }
+            "/infer/v1/models" => {
+                assert_eq!(bearer(), "Bearer first");
+                json!({"object":"list","data":[{"id":"ergo-1.0","object":"model","owned_by":"functorial",
+                    "window":120000,"max_output":16000,"vision":false,
+                    "price":{"input":2.0,"output":4.0,"cache_read":0.5,"cache_write":2.5}}]})
+            }
+            "/infer/v1/messages" => {
+                if bearer() == "Bearer first" {
+                    return (
+                        StatusCode::UNAUTHORIZED,
+                        [("www-authenticate", r#"Bearer error="invalid_token""#)],
+                    )
+                        .into_response();
+                }
+                assert_eq!(bearer(), "Bearer second");
+                assert_eq!(headers["accept"], "text/event-stream");
+                let req: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(req["model"], "ergo-1.0");
+                assert_eq!(req["stream"], true);
+                assert_eq!(req["max_tokens"], 16000);
+                assert!(req["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|t| t["function"]["name"] == "shell"));
+                assert!(req.get("reasoning_effort").is_none());
+                self.requests.push(req);
+                let (delta, reason) = if self.requests.len() == 1 {
+                    let call = json!({"index":0,"id":"check","type":"function","function":{
+                        "name":"lean_check","arguments":json!({"code":CODE}).to_string()
+                    }});
+                    (json!({"tool_calls":[call]}), "tool_calls")
+                } else {
+                    (
+                        json!({"content":"Checked ∀ n.\u{1b}","reasoning_content":"hidden"}),
+                        "stop",
+                    )
+                };
+                let event = json!({"choices":[{"delta":delta,"finish_reason":reason}]});
+                let usage = json!({"choices":[],"usage":{"prompt_tokens":5000,"completion_tokens":300,"prompt_tokens_details":{"cached_tokens":4000}}});
+                return format!("data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+                    .into_response();
+            }
+            "/lean/v1/eval" => {
+                assert_eq!(bearer(), "Bearer second");
+                let req: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(req["code"], CODE);
+                assert_eq!(req["env"], "test-lean");
+                self.evaluations += 1;
+                if self.evaluations == 1 {
+                    return (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "0")])
+                        .into_response();
+                }
+                json!({"failed":false,"end":"done","messages":[]})
+            }
+            "/oauth/revoke" => {
+                assert_eq!(form()["token"], "rotated");
+                self.revoked = true;
+                json!({})
+            }
+            _ => panic!("unexpected route {uri}"),
+        };
+        reply.to_string().into_response()
+    }
+}
+
+#[tokio::test]
+async fn login_refresh_inference_lean_logout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let state = Arc::new(Mutex::new(State::default()));
+    let server = state.clone();
+    let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: String| {
+        let server = server.clone();
+        async move { server.lock().unwrap().respond(uri, headers, body) }
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = tempfile::tempdir().unwrap();
+    let cmd = |args: &[&str]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_endo"));
+        c.current_dir(dir.path())
+            .args(args)
+            .env("FUNCTORIAL_ID_URL", &base)
+            .env("ENDO_CREDENTIALS_FILE", dir.path().join("auth/creds.json"))
+            .env("LEAN_ENV", "test-lean")
+            .env("ENDO_LEDGER", dir.path().join("spend.jsonl"))
+            .env("ENDO_LEAN", "local")
+            .env("ENDO_INFERENCE_URL", "http://127.0.0.1:1/ignored")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        c
+    };
+    let missing = cmd(&["run", "hello"]).output().await.unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("endo auth login"));
+
+    let mut child = cmd(&["auth", "login", "--no-browser"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let url = loop {
+        let line = lines.next_line().await.unwrap().expect("login URL");
+        if let Ok(url) = Url::parse(line.trim()) {
+            break url;
+        }
+    };
+    assert_eq!(url.path(), "/oauth/authorize");
+    let q: HashMap<_, _> = url.query_pairs().into_owned().collect();
+    state.lock().unwrap().challenge = q["code_challenge"].clone();
+    let mut callback = Url::parse(&q["redirect_uri"]).unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("state", &q["state"])
+        .append_pair("code", "approved");
+    assert!(reqwest::get(callback).await.unwrap().status().is_success());
+    assert!(child.wait().await.unwrap().success());
+
+    let status = cmd(&["auth", "status"]).output().await.unwrap();
+    assert!(String::from_utf8_lossy(&status.stdout).contains("ada@example.com"));
+    assert!(String::from_utf8_lossy(&status.stdout).contains("trialing"));
+    let run = cmd(&["run", "please check ∀"]).output().await.unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Checked ∀ n.\n");
+    assert!(cmd(&["auth", "logout"])
+        .output()
+        .await
+        .unwrap()
+        .status
+        .success());
+    let stats = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stats.contains("ctx 5000/120000") && stats.contains("~$0.010400"),
+        "{stats}"
+    );
+    let report = cmd(&["accounting"]).output().await.unwrap();
+    let summary = String::from_utf8_lossy(&report.stdout);
+    assert!(
+        summary.contains("2 inference calls")
+            && summary.contains("8000 cached")
+            && summary.contains("600 output")
+            && summary.contains("~$0.010400"),
+        "{summary}"
+    );
+    let ledger = std::fs::read_to_string(dir.path().join("spend.jsonl")).unwrap();
+    assert_eq!(ledger.lines().count(), 2);
+    for secret in [
+        "please check",
+        "Bearer",
+        "function",
+        "approved",
+        "rotated",
+        "Checked",
+    ] {
+        assert!(!ledger.contains(secret));
+    }
+    assert!(!cmd(&["auth", "status"])
+        .output()
+        .await
+        .unwrap()
+        .status
+        .success());
+    let s = state.lock().unwrap();
+    assert!(s.revoked);
+    assert_eq!((s.refreshes, s.evaluations, s.requests.len()), (1, 2, 2));
+    let messages = s.requests[1]["messages"].as_array().unwrap();
+    assert_eq!(messages[1]["content"], "please check ∀");
+    assert_eq!(messages[2]["tool_calls"][0]["id"], "check");
+    assert_eq!(messages[3]["tool_call_id"], "check");
+    assert_eq!(messages[3]["content"], "Lean compiled successfully.");
+}
