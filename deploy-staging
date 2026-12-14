@@ -1,0 +1,17 @@
+#!/bin/bash
+# On the release Mac, publish HEAD after pushing its vX.Y.Z tag to origin.
+set -euo pipefail
+
+case "$#:${1-}" in
+  0:|1:--dry-run) ;;
+  1:--help|1:-h)
+    echo "Usage: ./deploy-staging [--dry-run]"
+    echo "Publish the current commit to staging.endo.sh using the version in Cargo.toml."
+    echo "Push its vX.Y.Z tag first. Use --dry-run to build without a tag or AWS."
+    exit 0 ;;
+  *) echo "Usage: ./deploy-staging [--dry-run]" >&2; exit 2 ;;
+esac
+
+ENDO_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export ENDO_DIR
+exec "$ENDO_DIR/../infra/scripts/publish-endo" --env staging "$@"
