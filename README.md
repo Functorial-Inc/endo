@@ -9,7 +9,9 @@ endo
 
 Start in a trusted project. **The agent can run shell commands with your permissions.** Your first prompt opens Functorial ID if you’re signed out. Sign in or create an account and complete checkout there if you need a subscription. Endo defaults to staging, where both Ergo and Lean run. Production sign-ins stay separate.
 
-## In the editor
+`endo` opens the spec editor in `endo.spec.json`. Press **Ctrl+J** to ask about your spec, or run `endo agent` for standalone chat. In both views, click **▸** to expand tool activity or a long reply.
+
+## Standalone chat
 
 - **Enter** sends. **Alt+Enter** adds a line. **Esc** stops work and keeps edits on disk.
 - Type `/` for commands, `@file` to attach text, or `!command` to run a shell command. Its output goes with your next message.
@@ -133,10 +135,17 @@ Click a stage summary to inspect the tools, results and diagnostics
 or use **Ctrl+W** to toggle the latest group. Folding is local to the view.
 The mouse wheel scrolls the pane under it. The buttons along the bottom
 also accept clicks. In regular chat the wheel scrolls the transcript,
-clicking the prompt positions the cursor, and tool groups expand on click.
+clicking the prompt positions the cursor, and **Ctrl+O** toggles the latest summary.
 
 The Links tab flags unresolved bindings. **Ctrl+X** there removes stale links
 from the current revision. **Ctrl+Z** undoes that edit.
+
+Right-click a bound term in Intent or its link above the tabs to **Change
+binding of term**. Use **Tab** to choose among matching declarations. Type a
+new interpretation and press **Enter** to apply it, or **Esc** to cancel.
+Ergo can redirect the link or edit the selected declaration. After Lean
+accepts the file, one **Ctrl+Z** undoes the binding, code and log together.
+If you edit while it runs, the result appears on a separate history branch.
 
 **Ctrl+S** exports manual bindings in the spec JSON. Each binding stores
 the exact quote, start and end positions in Unicode scalars (end excluded),
@@ -151,7 +160,10 @@ Compiler success does not establish that a link captures your intent.
 Endo keeps a private SQLite database per spec path in `~/.endo/projects/` (override with `ENDO_PROJECTS_DIR`). **Ctrl+Z**
 and **Ctrl+Y** restore the intent, Lean, logs, feedback candidate and check
 state together. **Ctrl+O** opens a history modal. Click or use **Ctrl+P/N**
-to preview a revision. **Left/Right** follow the parent or preferred child.
+to preview a revision. Green **+** and red **−** lines show changes from
+its parent across intent, Lean, bindings and agent logs. Lean keeps its syntax
+colors. Press **D** to switch between the diff and the full revision.
+**Left/Right** follow the parent or preferred child.
 Scroll the preview with the wheel or **Shift+↑/↓**. Press **Enter** or
 click **Restore** to check out a revision. **Esc** dismisses the modal
 without moving the active revision. Editing an earlier revision creates a

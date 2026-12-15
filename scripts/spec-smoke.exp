@@ -11,12 +11,53 @@ set env(FUNCTORIAL_ID_URL) http://127.0.0.1:1
 set env(ENDO_CREDENTIALS_FILE) [file join $env(ENDO_PROJECTS_DIR) creds.json]
 set env(ENDO_KEYMAP) emacs
 set failed [catch {
+    set env(ENDO_HISTORY) ""
+    spawn target/debug/endo
+    expect {
+        "spec editor" {}
+        timeout {error "default launch did not show the spec editor"}
+        eof {error "default launch failed"}
+    }
+    send -- "\021"
+    expect eof
+    if {[lrange [wait] 2 3] ne "0 0"} {error "default editor failed"}
+    spawn target/debug/endo agent
+    expect {
+        "ask, / for commands" {}
+        timeout {error "standalone chat did not open"}
+        eof {error "standalone launch failed"}
+    }
+    send -- "\004"
+    expect eof
+    if {[lrange [wait] 2 3] ne "0 0"} {error "standalone chat failed"}
     file copy -force examples/double.spec.json $path
     spawn target/debug/endo spec $path
     expect {
         INTENT {}
         timeout {error "editor did not open"}
         eof {error "editor exited early"}
+    }
+    send -- "\033\[<2;7;3M\033\[<2;7;3m"
+    expect {
+        "Change binding of term" {}
+        timeout {error "right click did not open the interpretation dialog"}
+    }
+    send -- "\033\[200~Use multiplication\033\[201~"
+    expect {
+        "Use multiplication" {}
+        timeout {error "interpretation input failed"}
+    }
+    send -- "\033"
+    after 120
+    send -- "\033\[<2;7;3M\033\[<2;7;3m"
+    expect {
+        "Change binding of term" {}
+        timeout {error "could not reopen the interpretation dialog"}
+    }
+    send -- "Use multiplication\r"
+    expect {
+        "Binding unchanged" {}
+        timeout {error "offline rebind did not report failure"}
     }
     send -- "\t\t\033\[ZX\023\021"
     expect {
@@ -30,7 +71,7 @@ set failed [catch {
     if {![regexp {"spec":\s*"XDouble} $saved]} {error "edit was not saved"}
     spawn target/debug/endo spec $path
     expect {
-        -exact "^J CHAT" {}
+        -exact "ask about your spec" {}
         timeout {error "missing chatbox"}
     }
     send -- "\017"

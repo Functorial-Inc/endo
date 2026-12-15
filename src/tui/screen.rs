@@ -78,6 +78,240 @@ pub(crate) fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: u
     lines.push(line);
 }
 
+pub(crate) fn title(model: &str) -> Line<'_> {
+    let th = theme();
+    Line::from(vec![
+        " ⟳ ".fg(th.neural).bold(),
+        "Endo".bold(),
+        concat!(" v", env!("CARGO_PKG_VERSION")).fg(th.muted),
+        "  ·  ".fg(th.muted),
+        model.fg(th.muted),
+    ])
+    .style(th.base().bg(th.panel))
+}
+
+pub(crate) fn brand() -> Line<'static> {
+    Line::from(vec![" ⥤ ".fg(theme().neural).bold(), "Functorial".bold()])
+}
+
+pub(crate) struct Composer<'a> {
+    pub editor: &'a super::editor::Editor,
+    pub focused: bool,
+    pub spec: bool,
+    pub quit_armed: bool,
+    pub scroll: usize,
+}
+
+impl Composer<'_> {
+    pub fn height(editor: &super::editor::Editor, width: u16, available: u16) -> u16 {
+        let cells = editor.cells(usize::from(width.saturating_sub(6)));
+        let lines = cells.last().map_or(1, |cell| cell.1 + 1);
+        2 + lines
+            .min(8)
+            .min(usize::from(available.saturating_sub(2)))
+            .max(1) as u16
+    }
+
+    pub fn draw(&self, frame: &mut Frame, prompt: Rect, busy: bool) -> super::pointer::Pointer {
+        if prompt.height < 3 || prompt.width < 7 {
+            return Default::default();
+        }
+        let th = theme();
+        let height = prompt.height - 2;
+        let (input, (x, y)) = self.editor.layout(usize::from(prompt.width - 6));
+        let top = y.saturating_sub(usize::from(height - 1));
+        let mut pointer = super::pointer::Pointer {
+            top,
+            ..Default::default()
+        };
+        pointer.prompt = prompt.inner(ratatui::layout::Margin {
+            horizontal: 1,
+            vertical: 1,
+        });
+        let rows: Vec<_> = input
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(height.into())
+            .map(|(i, runs)| {
+                let mark = if i > 0 {
+                    "   "
+                } else if !self.spec && self.editor.is_shell() {
+                    " $ "
+                } else {
+                    " › "
+                };
+                let mut row = Line::from(mark.fg(th.neural).bold());
+                for (run, pending) in runs {
+                    let st = if *pending {
+                        th.base().fg(th.neural).underlined()
+                    } else {
+                        th.base()
+                    };
+                    row.push_span(Span::styled(run, st));
+                }
+                if self.editor.is_empty() {
+                    let hint = if self.spec {
+                        if busy {
+                            "working · Esc interrupts"
+                        } else {
+                            "ask about your spec or Lean code"
+                        }
+                    } else if busy {
+                        "working · Esc interrupts · ! for the shell"
+                    } else {
+                        "ask, / for commands, @ for files, ! for the shell"
+                    };
+                    row.push_span(Span::styled(hint, th.dim().italic()));
+                }
+                row
+            })
+            .collect();
+        let mut border = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(if self.focused { th.neural } else { th.rule });
+        if let Some(mode) = self.editor.mode().filter(|_| self.focused) {
+            border = border.title(format!(" {mode} "));
+        }
+        if prompt.width >= 16 && (busy || !self.editor.is_empty()) {
+            let label = if busy { " Stop " } else { " Send " };
+            border = border.title(Line::styled(label, th.base().fg(th.neural)).right_aligned());
+            pointer.action = Rect::new(prompt.right() - 7, prompt.y, 6, 1);
+        }
+        let note = if self.quit_armed {
+            " Ctrl+C again to quit ".to_string()
+        } else if let Some((name, symbol)) = self.editor.abbr_hint() {
+            format!(" {name} → {symbol} · Tab ")
+        } else if self.scroll > 0 {
+            format!(" ↑ {} lines below · PgDn ", self.scroll)
+        } else {
+            String::new()
+        };
+        if !note.is_empty() {
+            border = border.title_bottom(Line::styled(note, th.dim()));
+        }
+        frame.render_widget(Paragraph::new(rows).block(border), prompt);
+        if self.focused {
+            frame.set_cursor_position(Position::new(
+                (prompt.x + 4 + x as u16).min(prompt.right() - 2),
+                prompt.y + 1 + (y - top) as u16,
+            ));
+        }
+        pointer
+    }
+}
+
+pub(crate) fn user_message(text: &str) -> Vec<Line<'_>> {
+    text.lines()
+        .map(|s| Line::from(vec![" › ".fg(theme().neural).bold(), s.bold()]))
+        .collect()
+}
+
+pub(crate) fn summary(label: &str, open: bool, width: usize) -> Line<'static> {
+    let t = theme();
+    let color = if label.ends_with("failed") {
+        t.bad
+    } else if label.ends_with("passed") || label.ends_with("done") {
+        t.good
+    } else {
+        t.neural
+    };
+    let mut text = String::from(if open { " ▾ " } else { " ▸ " });
+    let mut len = 3;
+    for c in label.chars() {
+        len += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if len > width {
+            break;
+        }
+        text.push(c);
+    }
+    Line::styled(text, t.base().fg(color).bold())
+}
+
+// Wrap inside the child margin so continuations stay under their parent.
+pub(crate) fn indent<'a>(lines: Vec<Line<'a>>, width: usize) -> Vec<Line<'a>> {
+    if width < 7 {
+        return lines;
+    }
+    let mut out = vec![];
+    for line in lines {
+        let row = || Line::raw("   ").style(line.style);
+        let mut current = row();
+        let mut used = 3;
+        for span in line.spans {
+            let mut start = 0;
+            for (i, c) in span.content.char_indices() {
+                let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                if used + w > width {
+                    current.push_span(Span::styled(span.content[start..i].to_owned(), span.style));
+                    out.push(current);
+                    current = row();
+                    used = 3;
+                    start = i;
+                }
+                used += w;
+            }
+            if start == 0 {
+                current.push_span(span)
+            } else {
+                current.push_span(Span::styled(span.content[start..].to_owned(), span.style))
+            }
+        }
+        out.push(current);
+    }
+    out
+}
+
+pub(crate) fn reply(text: &str, width: usize, open: bool) -> (Vec<Line<'static>>, bool) {
+    let mut lines = Vec::new();
+    let folded = text.lines().count() > 3
+        || unicode_width::UnicodeWidthStr::width(text) > width.saturating_mul(2);
+    if folded {
+        let first = text
+            .lines()
+            .map(str::trim)
+            .find(|s| !s.is_empty() && !s.starts_with('`'))
+            .unwrap_or("Reply");
+        lines.push(summary(
+            if open { "Full reply" } else { first },
+            open,
+            width,
+        ));
+    }
+    if !folded {
+        answer(&mut lines, text, theme(), width);
+    } else if open {
+        let mut body = vec![];
+        answer(&mut body, text, theme(), width.saturating_sub(3));
+        lines.extend(indent(body, width));
+    }
+    (lines, folded)
+}
+
+pub(crate) fn activity_status(busy: bool, tick: usize) -> Line<'static> {
+    let th = theme();
+    if busy {
+        let rings = ["●∘∘", "∘●∘", "∘∘●", "∘∘∘"][(tick / 3) % 4];
+        Line::styled(format!(" Working {rings} "), th.card().bold())
+    } else {
+        Line::from(vec![
+            " ∘ ".fg(th.neural).bold(),
+            "ready".fg(th.muted).italic(),
+        ])
+    }
+}
+
+fn activity(name: &str) -> &'static str {
+    match name.split_whitespace().next().unwrap_or_default() {
+        "list_dir" | "read_file" => "Inspect project",
+        "write_file" | "edit_file" => "Update files",
+        "lean_check" => "Check Lean",
+        "nix_check" => "Run verifier",
+        "shell" => "Run command",
+        _ => "Use tools",
+    }
+}
+
 impl Chat {
     fn lines(&self, th: &Theme, width: usize, groups: &mut Vec<(usize, usize)>) -> Vec<Line<'_>> {
         let mut lines = Vec::new();
@@ -86,14 +320,15 @@ impl Chat {
             match item {
                 Item::User(s) => {
                     lines.push(Line::raw(""));
-                    lines.extend(
-                        s.lines()
-                            .map(|t| Line::from(vec![" › ".fg(th.neural).bold(), t.bold()])),
-                    );
+                    lines.extend(user_message(s));
                 }
                 Item::Answer(s) => {
                     lines.push(Line::raw(""));
-                    answer(&mut lines, s, th, width);
+                    let (entry, folded) = reply(s, width, self.open_tools.contains(&i));
+                    if folded {
+                        groups.push((lines.len(), i));
+                    }
+                    lines.extend(entry);
                 }
                 Item::Tool(name, status) => {
                     if i < self.items.len() && !name.starts_with('!') {
@@ -104,18 +339,19 @@ impl Chat {
                                 .take_while(|v| matches!(v,Item::Tool(n,_) if !n.starts_with('!')))
                                 .count();
                             end_group = i + count;
-                            let mark = if self.open_tools.contains(&i) {
-                                "▾"
+                            let label = activity(name);
+                            let label = if calls[..count]
+                                .iter()
+                                .all(|v| matches!(v,Item::Tool(n,_) if activity(n)==label))
+                            {
+                                label
                             } else {
-                                "▸"
+                                "Project work"
                             };
-                            let text = if count == 1 {
-                                name.lines().next().unwrap_or_default().to_owned()
+                            let text = if count > 1 {
+                                format!("{label} · {count} calls")
                             } else {
-                                format!(
-                                    "{count} tool calls · {}",
-                                    name.lines().next().unwrap_or_default()
-                                )
+                                label.to_owned()
                             };
                             let active = calls[..count]
                                 .iter()
@@ -131,9 +367,10 @@ impl Chat {
                                 "done"
                             };
                             groups.push((lines.len(), i));
-                            lines.push(Line::styled(
-                                format!(" {mark} {text} · {state}"),
-                                th.base().fg(if failed { th.bad } else { th.lean }).bold(),
+                            lines.push(summary(
+                                &format!("{text} · {state}"),
+                                self.open_tools.contains(&i),
+                                width,
                             ));
                         }
                         if !self.open_tools.contains(&groups.last().unwrap().1) {
@@ -145,13 +382,18 @@ impl Chat {
                         Some(false) => " × ".fg(th.bad),
                         None => " · ".fg(th.lean),
                     };
-                    lines.push(Line::from(vec![icon, name.as_str().fg(th.lean)]));
+                    let mut details = vec![Line::from(vec![icon, name.as_str().fg(th.lean)])];
                     if let Some(result) = self.tool_results.get(&i) {
-                        lines.extend(
+                        details.extend(
                             result
                                 .lines()
                                 .map(|s| Line::styled(format!("     {s}"), th.dim())),
                         );
+                    }
+                    if i < self.items.len() && !name.starts_with('!') {
+                        lines.extend(indent(details, width));
+                    } else {
+                        lines.extend(details);
                     }
                 }
                 Item::Notice(s) | Item::Error(s) => {
@@ -193,40 +435,22 @@ impl Chat {
             return;
         }
         self.width = usize::from(area.width - 6);
-        let (input, (x, y)) = self.editor.layout(self.width);
-        let height = input
-            .len()
-            .min(8)
-            .min(usize::from(area.height.saturating_sub(6)))
-            .max(1) as u16;
-        let [title, brand, log, prompt, footer] = Layout::vertical([
+        let height = Composer::height(&self.editor, area.width, area.height.saturating_sub(4));
+        let [header, byline, log, prompt, footer] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(0),
-            Constraint::Length(height + 2),
+            Constraint::Length(height),
             Constraint::Length(1),
         ])
         .areas(area);
-        let bar = th.base().bg(th.panel);
-        frame.render_widget(
-            Line::from(vec![
-                " ⟳ ".fg(th.neural).bold(),
-                "Endo".bold(),
-                concat!(" v", env!("CARGO_PKG_VERSION")).fg(th.muted),
-                "  ·  ".fg(th.muted),
-                self.model.as_str().fg(th.muted),
-            ])
-            .style(bar),
-            title,
-        );
-        frame.render_widget(
-            Line::from(vec![" ⥤ ".fg(th.neural).bold(), "Functorial".bold()]),
-            brand,
-        );
+        frame.render_widget(title(&self.model), header);
+        frame.render_widget(brand(), byline);
         self.page = usize::from(log.height.saturating_sub(1)).max(1);
         let tool_anchor = self.tool_anchor.take();
         let mut groups = vec![];
         let lines = self.lines(th, log.width.into(), &mut groups);
+
         let mut logical = 0;
         let mut physical = 0;
         for (row, _) in &mut groups {
@@ -254,6 +478,7 @@ impl Chat {
         }
         let offset = (end - scroll).min(u16::MAX.into()) as u16;
         frame.render_widget(history.scroll((offset, 0)), log);
+        self.last_group = groups.last().map(|g| g.1);
         for (row, id) in groups {
             if let Some(y) = row
                 .checked_sub(offset as usize)
@@ -267,73 +492,17 @@ impl Chat {
         self.drawn = drawn;
         self.scroll = scroll;
 
-        let top = y.saturating_sub(usize::from(height - 1));
-        self.pointer.top = top;
-        self.pointer.prompt = prompt.inner(ratatui::layout::Margin {
-            horizontal: 1,
-            vertical: 1,
-        });
-        let rows: Vec<_> = input
-            .iter()
-            .enumerate()
-            .skip(top)
-            .take(height.into())
-            .map(|(i, runs)| {
-                let mark = if i > 0 {
-                    "   "
-                } else if self.editor.is_shell() {
-                    " $ "
-                } else {
-                    " › "
-                };
-                let mut row = Line::from(mark.fg(th.neural).bold());
-                for (run, pending) in runs {
-                    let st = if *pending {
-                        th.base().fg(th.neural).underlined()
-                    } else {
-                        th.base()
-                    };
-                    row.push_span(Span::styled(run, st));
-                }
-                if self.editor.is_empty() {
-                    let hint = if busy {
-                        "working · Esc interrupts · ! for the shell"
-                    } else {
-                        "ask, / for commands, @ for files, ! for the shell"
-                    };
-                    row.push_span(Span::styled(hint, th.dim().italic()));
-                }
-                row
-            })
-            .collect();
-        let mut border = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(th.neural);
-        if let Some(mode) = self.editor.mode() {
-            border = border.title(format!(" {mode} "));
+        let pointer = Composer {
+            editor: &self.editor,
+            focused: true,
+            spec: false,
+            quit_armed: self.quit_armed,
+            scroll,
         }
-        if prompt.width >= 16 && (busy || !self.editor.is_empty()) {
-            let label = if busy { " Stop " } else { " Send " };
-            border = border.title(Line::styled(label, th.base().fg(th.neural)).right_aligned());
-            self.pointer.action = Rect::new(prompt.right() - 7, prompt.y, 6, 1);
-        }
-        let note = if self.quit_armed {
-            " Ctrl+C again to quit ".to_string()
-        } else if let Some((name, symbol)) = self.editor.abbr_hint() {
-            format!(" {name} → {symbol} · Tab ")
-        } else if scroll > 0 {
-            format!(" ↑ {scroll} lines below · PgDn ")
-        } else {
-            String::new()
-        };
-        if !note.is_empty() {
-            border = border.title_bottom(Line::styled(note, th.dim()));
-        }
-        frame.render_widget(Paragraph::new(rows).block(border), prompt);
-        frame.set_cursor_position(Position::new(
-            (prompt.x + 4 + x as u16).min(prompt.right() - 2),
-            prompt.y + 1 + (y - top) as u16,
-        ));
+        .draw(frame, prompt, busy);
+        self.pointer.action = pointer.action;
+        self.pointer.top = pointer.top;
+        self.pointer.prompt = pointer.prompt;
         self.menu(frame, log, th);
         self.status(frame, footer, busy, th);
     }
@@ -422,15 +591,7 @@ impl Chat {
             human(u.read),
             human(u.output)
         );
-        let left = if busy {
-            let rings = ["●∘∘", "∘●∘", "∘∘●", "∘∘∘"][(self.tick / 3) % 4];
-            Line::styled(format!(" Working {rings} "), th.card().bold())
-        } else {
-            Line::from(vec![
-                " ∘ ".fg(th.neural).bold(),
-                "ready".fg(th.muted).italic(),
-            ])
-        };
+        let left = activity_status(busy, self.tick);
         let space = usize::from(area.width).saturating_sub(spend.len());
         let variants = [
             format!("{level}{ctx}{cut} · {tok} · "),

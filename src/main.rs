@@ -25,7 +25,7 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Endo · a Lean 4 agent. Run without arguments to chat."
+    about = "Endo · a Lean 4 agent. Run without arguments to open the spec editor."
 )]
 struct Cli {
     #[arg(long, hide = true)]
@@ -36,6 +36,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open the standalone agent chat
+    Agent,
     /// Edit a linked natural language and Lean specification, or evaluate JSON on stdin
     Spec {
         file: Option<std::path::PathBuf>,
@@ -213,7 +215,10 @@ async fn run_once(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        None if io::stdin().is_terminal() && io::stdout().is_terminal() => {
+        None if cli.resume.is_none() && io::stdin().is_terminal() && io::stdout().is_terminal() => {
+            spec::run(None, false).await
+        }
+        None | Some(Command::Agent) if io::stdin().is_terminal() && io::stdout().is_terminal() => {
             tui::run(Agent::new()?, cli.resume).await
         }
         cmd => {

@@ -2,6 +2,7 @@
 mod binding;
 mod decision;
 mod project;
+mod rebind;
 mod terms;
 mod view;
 use crate::{
@@ -119,6 +120,11 @@ impl Document {
         }
         for link in &self.bindings {
             if let Some(i) = link.target(self, &ds) {
+                if link.interpretation.is_some() {
+                    for d in &mut ds {
+                        d.links.retain(|span| *span != (link.start..link.end));
+                    }
+                }
                 let d = &mut ds[i];
                 if d.links.is_empty() {
                     d.phrase = link.exact.clone();

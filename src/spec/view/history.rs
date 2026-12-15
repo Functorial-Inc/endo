@@ -1,4 +1,6 @@
+mod preview;
 use super::*;
+pub(super) use preview::Preview;
 
 impl Desk {
     pub(super) fn history(&mut self, f: &mut Frame) {
@@ -22,11 +24,11 @@ impl Desk {
         f.render_widget(block, area);
         let [body, buttons] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(a);
-        let [tree, preview] = Layout::horizontal([
-            Constraint::Fill(1),
-            Constraint::Percentage(if a.width >= 60 { 48 } else { 0 }),
-        ])
-        .areas(body);
+        let [tree, preview] = if a.width < 60 {
+            Layout::vertical([Constraint::Percentage(35), Constraint::Fill(1)]).areas(body)
+        } else {
+            Layout::horizontal([Constraint::Percentage(38), Constraint::Fill(1)]).areas(body)
+        };
         self.preview_area = preview;
         let start = self
             .selected
@@ -50,17 +52,34 @@ impl Desk {
                 t.base()
             };
             let prefix = if active { "◆" } else { " " };
-            f.render_widget(Paragraph::new(format!(" {prefix} {label}")).style(style), r);
+            let mut label_area = r;
+            if let Some(v) = self
+                .preview
+                .as_ref()
+                .filter(|v| v.id == *id && v.parent.is_some() && !self.full_revision)
+            {
+                let counts = v.counts();
+                if r.width as usize > counts.width() + 14 {
+                    label_area.width -= counts.width() as u16;
+                    f.render_widget(counts.style(style).right_aligned(), r);
+                }
+            }
+            f.render_widget(
+                Paragraph::new(format!(" {prefix} {label}")).style(style),
+                label_area,
+            );
             self.hits.push((r, Hit::Revision(i)));
         }
-        if let Some((id, text)) = &self.preview {
-            let panel = Block::bordered()
-                .title(format!(" Revision {id} "))
-                .style(t.dim());
+        if let Some(v) = &self.preview {
+            let title = match v.parent {
+                Some(parent) if !self.full_revision => format!(" Diff {parent} → {} ", v.id),
+                _ => format!(" Revision {} ", v.id),
+            };
+            let panel = Block::bordered().title(title).style(t.dim());
             let inside = panel.inner(preview);
             f.render_widget(panel, preview);
             if !inside.is_empty() {
-                let p = Paragraph::new(text.as_str())
+                let p = Paragraph::new(v.lines.clone())
                     .style(t.base())
                     .wrap(Wrap { trim: false });
                 self.preview_scroll = self.preview_scroll.min(
@@ -76,6 +95,14 @@ impl Desk {
             f,
             buttons,
             &[
+                (
+                    if self.full_revision {
+                        " D Diff "
+                    } else {
+                        " D Full "
+                    },
+                    k(KeyCode::Char('d')),
+                ),
                 (" Enter Restore ", k(KeyCode::Enter)),
                 (" Esc Close ", k(KeyCode::Esc)),
                 (" ↑ ", k(KeyCode::Up)),
@@ -90,23 +117,12 @@ impl Desk {
             self.preview = None;
             return Ok(());
         };
-        if self.preview.as_ref().is_none_or(|(old, _)| *old != id) {
-            let s = p.preview(id)?;
-            let status = match s.checked {
-                Some(true) => "● passed",
-                Some(false) => "● failed",
-                None => "○ unchecked",
-            };
-            self.preview = Some((
-                id,
-                format!(
-                    "INTENT\n{}\n\nLEAN  {status}\n{}\n\nAGENT · {} entries\n{}",
-                    s.doc.spec,
-                    s.doc.lean,
-                    s.logs.len(),
-                    s.logs.join("\n\n")
-                ),
-            ));
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|v| v.id != id || v.palette != theme().panel)
+        {
+            self.preview = Some(Preview::load(p, id, self.full_revision)?);
             self.preview_scroll = 0;
         }
         Ok(())
@@ -119,6 +135,10 @@ impl Desk {
                     if k.code == KeyCode::Esc || k.modifiers.contains(KeyModifiers::CONTROL) =>
                 {
                     self.graph.clear()
+                }
+                KeyCode::Char('d' | 'D') => {
+                    self.full_revision = !self.full_revision;
+                    self.preview = None;
                 }
                 KeyCode::Enter => return Ok(Some(self.graph[self.selected].0)),
                 KeyCode::Up | KeyCode::Down if k.modifiers.contains(KeyModifiers::SHIFT) => {
@@ -207,7 +227,13 @@ fn explore_branches_without_checkout() -> Result<()> {
     });
     assert_eq!(d.graph_event(click, &project)?, None);
     d.update_preview(&project)?;
-    assert!(d.preview.as_ref().unwrap().1.contains("left"));
+    assert!(d
+        .preview
+        .as_ref()
+        .unwrap()
+        .lines
+        .iter()
+        .any(|l| l.to_string().contains("left")));
     assert_eq!(project.head, right);
     let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
     assert_eq!(d.graph_event(key(KeyCode::Enter), &project)?, Some(left));
@@ -217,5 +243,56 @@ fn explore_branches_without_checkout() -> Result<()> {
     d.graph_event(key(KeyCode::Esc), &project)?;
     assert!(d.graph.is_empty());
     assert_eq!(project.head, right);
+    Ok(())
+}
+
+#[test]
+fn diff_uses_parent_and_keeps_syntax_colors() -> Result<()> {
+    let mut d = Desk::default();
+    d.editors[1].set("def x := 1");
+    let mut project = Project::new(Path::new("fork"), &d.snapshot(""))?;
+    d.editors[1].set("def unrelated := 42");
+    project.record(1, "sibling", &d.snapshot(""), true)?;
+    d.editors[1].set("def x := 2");
+    let child = project.record(1, "change", &d.snapshot(""), true)?;
+    d.graph = project.graph()?;
+    d.selected = d.graph.iter().position(|(id, _)| *id == child).unwrap();
+    d.update_preview(&project)?;
+    let mut term = Terminal::new(ratatui::backend::TestBackend::new(112, 28))?;
+    term.draw(|f| d.history(f))?;
+    let t = theme();
+    let buffer = term.backend().buffer();
+    let rows: Vec<_> = buffer
+        .content
+        .chunks(112)
+        .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+        .collect();
+    assert!(rows.iter().any(|row| row.contains("+1 −1")));
+    assert!(!rows.iter().any(|row| row.contains("unrelated")));
+    let mut backgrounds = vec![];
+    for (mark, n, color) in [("−", 1, t.bad), ("+", 2, t.good)] {
+        let (y, row) = rows
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.contains(&format!("{mark} def x := {n}")))
+            .unwrap();
+        let x = row.chars().position(|c| c.to_string() == mark).unwrap();
+        let cells = &buffer.content[y * 112 + x..];
+        assert_eq!(cells[0].fg, color);
+        assert_eq!(cells[2].fg, t.kw);
+        assert_eq!(cells[11].fg, t.num);
+        assert_eq!(cells[2].bg, cells[0].bg);
+        backgrounds.push(cells[2].bg);
+    }
+    assert_ne!(backgrounds[0], backgrounds[1]);
+    d.graph_event(
+        Event::Key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)),
+        &project,
+    )?;
+    d.update_preview(&project)?;
+    let lines = &d.preview.as_ref().unwrap().lines;
+    assert!(lines.iter().any(|l| l.to_string().contains("def x := 2")));
+    assert!(!lines.iter().any(|l| l.to_string().contains("def x := 1")));
+    assert_eq!(project.head, child);
     Ok(())
 }

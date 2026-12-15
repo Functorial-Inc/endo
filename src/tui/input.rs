@@ -212,6 +212,12 @@ impl Chat {
         if !(matches!(code, PageUp | PageDown | Home | End) || shift && matches!(code, Up | Down)) {
             self.feedback.dismiss();
         }
+        if ctrl && code == Char('o') {
+            if let Some(i) = self.last_group {
+                self.toggle_group(i);
+            }
+            return None;
+        }
         if self.editor.abbr().is_some() && matches!(code, Tab | Enter) {
             self.editor.finish_abbr();
             if code == Tab {

@@ -1,10 +1,12 @@
 mod controls;
+mod interpret;
+use super::rebind::Target;
 mod history;
 mod panels;
 mod transcript;
 use super::project::{Project, Snapshot};
 use super::*;
-use crate::tui::{editor::Editor, highlight, theme::theme};
+use crate::tui::{editor::Editor, highlight, screen, theme::theme};
 use ratatui::{
     crossterm::{event::*, execute},
     prelude::*,
@@ -31,8 +33,11 @@ enum Hit {
 struct Desk {
     editors: [Editor; 3],
     focus: usize,
+    chat_top: usize,
     open: HashSet<usize>,
     hits: Vec<(Rect, Hit)>,
+    terms: Vec<(Rect, Target)>,
+    dialog: Option<interpret::Dialog>,
     vertical: Vec<(usize, usize, usize)>,
     logs: Vec<String>,
     live: Vec<String>,
@@ -47,7 +52,8 @@ struct Desk {
     anchor: Option<usize>,
     modal: Rect,
     preview_area: Rect,
-    preview: Option<(i64, String)>,
+    preview: Option<history::Preview>,
+    full_revision: bool,
     preview_scroll: u16,
     tick: usize,
     suggestions: Vec<decision::Suggestion>,
@@ -235,6 +241,10 @@ impl Desk {
             KeyCode::Right => e.right(),
             KeyCode::Home => e.home(),
             KeyCode::End => e.end(),
+            KeyCode::Up | KeyCode::Down if self.focus == 2 => e.scroll_lines(
+                usize::from(self.areas[2].width.saturating_sub(6)),
+                if key == KeyCode::Up { -1 } else { 1 },
+            ),
             KeyCode::Up | KeyCode::Down => {
                 if let Some(&(_, x, y)) = self.vertical.iter().find(|p| p.0 == e.cur) {
                     let dest = if key == KeyCode::Up {
@@ -275,6 +285,7 @@ impl Desk {
 
     fn draw(&mut self, f: &mut Frame, ds: &[Decl], busy: bool) {
         self.hits.clear();
+        self.terms.clear();
         self.vertical.clear();
         let t = theme();
 
@@ -296,41 +307,88 @@ impl Desk {
         self.tabs(f, tabs);
         self.suggestions_panel(f, advice);
         if !chat.is_empty() {
-            self.pane(f, chat, 2, ds);
+            let (chat, footer) = if chat.height >= 4 {
+                (
+                    Rect::new(chat.x, chat.y, chat.width, chat.height - 1),
+                    Rect::new(chat.x, chat.bottom() - 1, chat.width, 1),
+                )
+            } else {
+                (chat, Rect::default())
+            };
+            if !footer.is_empty() {
+                f.render_widget(screen::activity_status(busy, self.tick), footer);
+                if footer.width > 45 {
+                    self.hits.push((
+                        Rect::new(footer.right() - 21, footer.y, 21, 1),
+                        Hit::Panel(0),
+                    ));
+                    f.render_widget(
+                        Line::styled(" ^J Chat · Enter send ", t.dim()).right_aligned(),
+                        footer,
+                    );
+                }
+            }
+            let prompt = screen::Composer {
+                editor: &self.editors[2],
+                focused: self.focus == 2 && self.graph.is_empty(),
+                spec: true,
+                quit_armed: false,
+                scroll: self.scroll.into(),
+            }
+            .draw(f, chat, busy);
+            self.chat_top = prompt.top;
+            if !prompt.action.is_empty() {
+                self.hits.push((
+                    prompt.action,
+                    if busy {
+                        Hit::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+                    } else {
+                        Hit::Send
+                    },
+                ));
+            }
+            self.hits.push((chat, Hit::Panel(0)));
         }
         let (status, c) = match self.checked {
             Some(true) => ("● Lean passed", t.good),
             Some(false) => ("● Lean failed", t.bad),
             _ => ("○ unchecked", t.muted),
         };
-        f.render_widget(
-            Line::from(vec![
-                Span::styled(" ∴ ENDO ", t.base().bg(t.neural).fg(t.on_pending).bold()),
-                Span::styled("  SPEC   ╱   ", t.dim()),
-                Span::styled(status, t.base().fg(c).bold()),
-                Span::styled(format!("   ⑂ {} ", self.head), t.dim()),
-                Span::styled(
-                    if busy {
-                        format!(
-                            " {} working · Esc stop ",
-                            ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
-                                [(self.tick / 2) % 10]
-                        )
-                    } else {
-                        String::new()
-                    },
-                    t.base().fg(t.neural),
-                ),
-                Span::styled(self.notice.as_str(), t.base().fg(t.good)),
-                Span::styled(if self.dirty { "   • unsaved" } else { "" }, t.dim()),
-            ]),
-            top,
-        );
+        let mut header = screen::title(MODEL);
+        header.push_span("  ·  ".fg(t.muted));
+        header.push_span("spec editor".bold());
+        header.push_span("   ".fg(t.muted));
+        let status_x = top.x + header.width() as u16;
+        header.spans.extend([
+            Span::styled(status, t.base().fg(c).bold()),
+            Span::styled(format!("   ⑂ {} ", self.head), t.dim()),
+            Span::styled(
+                if busy {
+                    format!(
+                        " {} working · Esc stop ",
+                        ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][(self.tick / 2) % 10]
+                    )
+                } else {
+                    String::new()
+                },
+                t.base().fg(t.neural),
+            ),
+            Span::styled(
+                self.notice.as_str(),
+                t.base().fg(if self.notice.starts_with('×') {
+                    t.bad
+                } else {
+                    t.good
+                }),
+            ),
+            Span::styled(if self.dirty { "   • unsaved" } else { "" }, t.dim()),
+        ]);
+        f.render_widget(header, top);
         if busy {
             self.tick = self.tick.wrapping_add(1);
         }
         let ctrl = |c| Hit::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
-        let status_x = top.x + " ∴ ENDO   SPEC   ╱   ".width() as u16;
+
         let offset = status_x + status.width() as u16;
         let history_width = format!("   ⑂ {} ", self.head).width() as u16;
         self.hits.push((
@@ -386,6 +444,14 @@ impl Desk {
                 break;
             }
             let area = Rect::new(x, bridge.y, w, bridge.height);
+            self.terms.push((
+                area,
+                Target {
+                    start: span.start,
+                    end: span.end,
+                    line: d.line,
+                },
+            ));
             self.hits.push((area, Hit::Jump(d.line)));
             f.render_widget(
                 Span::styled(label, t.base().bg(t.panel).fg(tint(i)).bold()),
@@ -411,6 +477,7 @@ impl Desk {
         if !self.graph.is_empty() {
             self.history(f);
         }
+        self.draw_dialog(f);
     }
 
     fn pane(&mut self, f: &mut Frame, area: Rect, p: usize, ds: &[Decl]) {
@@ -421,9 +488,7 @@ impl Desk {
             .border_type(ratatui::widgets::BorderType::Rounded)
             .border_style(t.base().fg(if active { accent } else { t.rule }))
             .title(Span::styled(
-                if p == 2 {
-                    " ^J CHAT · Enter send "
-                } else if p == 0 {
+                if p == 0 {
                     " 01  INTENT "
                 } else {
                     " 02  LEAN 4 "
@@ -445,7 +510,8 @@ impl Desk {
         }
         let e = &self.editors[p];
         let width = usize::from(a.width) - 5;
-        let cells = e.cells(width);
+        let indent = if p == 1 && width > 6 { 3 } else { 0 };
+        let mut cells = e.cells(width - indent);
         let mut rows: Vec<(usize, usize, Option<usize>, bool)> = vec![];
         let mut line = 0;
         let mut st = highlight::LeanState::default();
@@ -464,7 +530,8 @@ impl Desk {
         let mut cursor = None;
         let mut line_start = 0;
         let cursor_line = e.text[..e.cur].iter().filter(|c| **c == '\n').count();
-        for (i, &(x, y)) in cells.iter().enumerate() {
+        for i in 0..cells.len() {
+            let (_, y) = cells[i];
             let decl = if p == 1 {
                 ds.iter().position(|d| (d.line..d.end).contains(&line))
             } else {
@@ -478,9 +545,14 @@ impl Desk {
                 let d = &ds[j];
                 !self.open.contains(&d.line) && !(d.line < cursor_line && cursor_line < d.end)
             });
+            let child = decl.is_some_and(|j| ds[j].line != line || cells[line_start].1 != y);
+            if child {
+                cells[i].0 += indent;
+            }
+            let x = cells[i].0;
             if !folded || decl.is_some_and(|j| ds[j].line == line && cells[line_start].1 == y) {
                 if first || cells[i - 1].1 != y {
-                    rows.push((i, line, decl, folded))
+                    rows.push((i, line, decl.filter(|_| !child), folded))
                 }
                 let row = rows.len() - 1;
                 if active {
@@ -563,6 +635,22 @@ impl Desk {
                 };
                 let rect = Rect::new(x, y, (a.right() - x).min(2), 1);
                 f.render_widget(Span::styled(ch.to_string(), style), rect);
+                if let Some(j) = link {
+                    let span = ds[j].links.iter().find(|r| r.contains(&k)).unwrap();
+                    self.terms.push((
+                        Rect::new(
+                            x,
+                            y,
+                            unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1) as u16,
+                            1,
+                        ),
+                        Target {
+                            start: span.start,
+                            end: span.end,
+                            line: ds[j].line,
+                        },
+                    ));
+                }
                 let hit = Hit::Move(p, k);
                 self.hits.push((
                     Rect::new(
@@ -593,10 +681,6 @@ impl Desk {
             }
             self.hits.push((row, Hit::Move(p, last)));
         }
-        if p == 2 && area.width >= 22 {
-            self.hits
-                .push((Rect::new(area.x + 9, area.y, 12, 1), Hit::Send));
-        }
         self.hits.push((area, Hit::Move(p, e.text.len())));
         if active && self.graph.is_empty() {
             if let Some((x, r)) = cursor.filter(|(_, r)| (start..start + height).contains(r)) {
@@ -611,10 +695,12 @@ enum Job {
     Generate,
     Check,
     Chat,
+    Rebind(Target),
 }
 enum Response {
     Verification(Outcome),
     Chat(String),
+    Bound(Document),
 }
 enum EventMsg {
     Delta(String),
@@ -677,6 +763,9 @@ impl Drop for Work {
 
 impl Work {
     fn start(base: i64, kind: Job, state: Snapshot) -> Self {
+        Self::launch(base, kind, state, String::new())
+    }
+    fn launch(base: i64, kind: Job, state: Snapshot, instruction: String) -> Self {
         let input = state.doc.clone();
         let (context, question) = if kind == Job::Chat {
             let (question, prior) = state.logs.split_last().expect("submitted chat question");
@@ -696,6 +785,10 @@ impl Work {
                 let _ = tx.send(EventMsg::Delta(clean(s)));
             };
             let result = match kind {
+                Job::Rebind(target) => target
+                    .run(input, instruction, context, log, delta)
+                    .await
+                    .map(Response::Bound),
                 Job::Chat => chat(input, context, question, log, delta)
                     .await
                     .map(Response::Chat),
@@ -737,8 +830,15 @@ impl Work {
         d: &mut Desk,
         saved: &Document,
     ) -> Result<()> {
+        if matches!(self.kind, Job::Rebind(_)) {
+            if let Err(e) = &result {
+                d.notice = clean(&format!("× Binding unchanged · {e:#}"));
+                return Ok(());
+            }
+        }
         let label = self.finish(result, enabled);
-        let follow = project.head == self.base && d.graph.is_empty() && !d.rating;
+        let follow =
+            project.head == self.base && d.graph.is_empty() && !d.rating && d.dialog.is_none();
 
         if follow {
             let cursor = [d.editors[0].cur, d.editors[1].cur];
@@ -785,6 +885,7 @@ impl Work {
             Job::Generate => "Ergo",
             Job::Check => "Lean",
             Job::Chat => "Chat",
+            Job::Rebind(_) => "Rebind",
         };
         match result {
             Err(e) => {
@@ -793,6 +894,14 @@ impl Work {
                 }
                 s.logs.push(clean(&format!("× {label} · {e:#}")));
                 format!("{label} · error")
+            }
+            Ok(Response::Bound(doc)) => {
+                let b = doc.bindings.last().expect("validated binding");
+                let label = format!("Rebind · {} → {}", b.exact, b.declaration);
+                s.doc = doc;
+                s.checked = Some(true);
+                s.sample = None;
+                label
             }
             Ok(Response::Chat(answer)) => {
                 s.logs.push(format!("Ergo\n{}", clean(&answer)));
@@ -826,6 +935,14 @@ impl Desk {
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(&(_, h)) = self.hits.iter().find(|(r, _)| r.contains(pos)) {
+                    if matches!(h, Hit::Panel(0)) && self.areas[2].contains(pos) {
+                        let r = self.areas[2];
+                        self.editors[2].place(
+                            usize::from(r.width.saturating_sub(6)),
+                            usize::from(m.column.saturating_sub(r.x + 4)),
+                            self.chat_top + usize::from(m.row.saturating_sub(r.y + 1)),
+                        );
+                    }
                     self.hit(h)
                 }
             }
@@ -836,6 +953,11 @@ impl Desk {
                         self.suggestion_start = self
                             .suggestion_start
                             .saturating_add_signed(if up { -1 } else { 1 });
+                    } else if i == 2 {
+                        self.editors[2].scroll_lines(
+                            usize::from(self.areas[2].width.saturating_sub(6)),
+                            if up { -3 } else { 3 },
+                        );
                     } else if i == 3 {
                         self.scroll = self.scroll.saturating_add_signed(if up { 3 } else { -3 });
                     } else {
@@ -911,6 +1033,31 @@ async fn session(
             continue;
         }
         let raw = read()?;
+        if d.dialog.is_some() {
+            if let Some((target, instruction)) = d.dialog_event(raw) {
+                d.notice.clear();
+                d.scroll = 0;
+                d.show_tab(0);
+                jobs.push(Work::launch(
+                    project.head,
+                    Job::Rebind(target),
+                    d.snapshot(&id),
+                    instruction,
+                ));
+            }
+            continue;
+        }
+        if let Event::Mouse(m) = &raw {
+            if m.kind == MouseEventKind::Down(MouseButton::Right)
+                && d.graph.is_empty()
+                && !d.rating
+                && !d.quit
+            {
+                typing = None;
+                d.right_click(*m, &ds);
+                continue;
+            }
+        }
         let keyboard = matches!(raw, Event::Key(_));
         let event = d.input(raw);
         if matches!(event,Event::Key(k) if k.kind==KeyEventKind::Release) {

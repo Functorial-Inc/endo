@@ -7,6 +7,8 @@ pub(super) struct Binding {
     pub start: usize,
     pub end: usize,
     pub exact: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpretation: Option<String>,
     pub language: String,
     pub declaration: String,
     pub kind: String,
@@ -20,6 +22,7 @@ impl Binding {
     pub fn new(doc: &Document, span: Range<usize>, d: &Decl) -> Self {
         Self {
             exact: doc.spec.chars().skip(span.start).take(span.len()).collect(),
+            interpretation: None,
             start: span.start,
             end: span.end,
             language: "lean".into(),

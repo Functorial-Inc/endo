@@ -175,10 +175,14 @@ impl Desk {
         };
         let chat_h = if self.bottom >= 2 {
             0
-        } else if agent.height >= 13 {
-            4
         } else {
-            3
+            let footer = u16::from(agent.height >= 7);
+            footer
+                + screen::Composer::height(
+                    &self.editors[2],
+                    agent.width,
+                    agent.height.saturating_sub(footer + 2),
+                )
         };
         let [log, chat] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(chat_h)]).areas(agent);

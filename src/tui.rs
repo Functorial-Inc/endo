@@ -52,6 +52,7 @@ enum Action {
 struct Chat {
     pointer: pointer::Pointer,
     tool_anchor: Option<usize>,
+    last_group: Option<usize>,
     open_tools: std::collections::HashSet<usize>,
     tool_results: std::collections::HashMap<usize, String>,
     items: Vec<Item>,
@@ -183,6 +184,7 @@ impl Chat {
         self.notes.clear();
         self.items.clear();
         self.open_tools.clear();
+        self.last_group = None;
         self.tool_results.clear();
         self.scroll = 0;
         self.drawn = 0;

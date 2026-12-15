@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 #[derive(Default)]
-pub(super) struct Pointer {
+pub(crate) struct Pointer {
     pub prompt: Rect,
     pub top: usize,
     pub menu: Rect,
@@ -17,6 +17,12 @@ pub(super) struct Pointer {
 }
 
 impl Chat {
+    pub(super) fn toggle_group(&mut self, group: usize) {
+        if !self.open_tools.insert(group) {
+            self.open_tools.remove(&group);
+        }
+        self.tool_anchor = Some(group);
+    }
     pub(super) fn pointer_input(&mut self, m: MouseEvent, busy: bool) -> Option<Action> {
         let pos = (m.column, m.row).into();
         let click = m.kind == MouseEventKind::Down(MouseButton::Left);
@@ -61,13 +67,38 @@ impl Chat {
         } else if !click {
             self.scroll = self.scroll.saturating_add_signed(-wheel);
         } else if let Some((_, group)) = p.groups.iter().find(|(r, _)| r.contains(pos)) {
-            if !self.open_tools.insert(*group) {
-                self.open_tools.remove(group);
-            }
-            self.tool_anchor = Some(*group);
+            self.toggle_group(*group);
         }
         None
     }
+}
+
+#[test]
+fn compact_reply_preserves_chat() -> Result<()> {
+    use ratatui::{backend::TestBackend, Terminal};
+    let mut c = Chat::default();
+    let reply = "Proof complete.\nDetails\nMore details\nFinal step";
+    c.update(Update::Text(reply.into()));
+    let mut t = Terminal::new(TestBackend::new(90, 32))?;
+    for open in [false, true, false] {
+        t.draw(|f| c.draw(f, false))?;
+        let text: String = t
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(text.contains("Proof complete."));
+        assert_eq!(text.contains("▸ Proof complete."), !open);
+        assert_eq!(text.contains("Final step"), open);
+        assert!(matches!(c.items.as_slice(),[Item::Answer(s)] if s==reply));
+        c.input(
+            Event::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL)),
+            false,
+        );
+    }
+    Ok(())
 }
 
 #[test]

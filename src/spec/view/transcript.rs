@@ -1,7 +1,9 @@
 use super::*;
 
 fn stage(msg: &str) -> Option<&'static str> {
-    if msg.starts_with("01  Properties") {
+    if msg.starts_with("Rebind · ") {
+        Some("Change binding")
+    } else if msg.starts_with("01  Properties") {
         Some("Identify properties")
     } else if msg.starts_with("02  Synthesis") {
         Some("Write Lean declarations")
@@ -47,14 +49,6 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
                     if calls == 1 { "" } else { "s" }
                 ));
             }
-            let tools = messages[first..i]
-                .iter()
-                .filter_map(|line| line.strip_prefix("Tool · ")?.lines().next())
-                .take(3)
-                .collect::<Vec<_>>();
-            if !tools.is_empty() {
-                title.push_str(&format!(" ({})", tools.join(", ")));
-            }
             if claims > 0 {
                 title.push_str(&format!(
                     " · {claims} contract{}",
@@ -99,17 +93,22 @@ impl Desk {
                 match self.bottom {
                     2 => " ● LEAN DIAGNOSTICS ",
                     3 => " ↗ INTENT LINKS ",
-                    _ => " ◆ AGENT  /  ergo-1.0 ",
+                    _ => "",
                 },
                 t.base().fg(t.neural).bold(),
             ));
-        let block = if area.height < 5 {
+        let block = if self.bottom < 2 || area.height < 5 {
             Block::default()
         } else {
             block
         };
-        let inner = block.inner(area);
+        let mut inner = block.inner(area);
         f.render_widget(block, area);
+        if self.bottom < 2 && inner.height >= 3 {
+            f.render_widget(screen::brand(), Rect::new(inner.x, inner.y, inner.width, 1));
+            inner.y += 1;
+            inner.height -= 1;
+        }
         if inner.is_empty() {
             return;
         }
@@ -120,22 +119,11 @@ impl Desk {
         let mut buttons = vec![];
         self.last_group = None;
         for (index, end, title) in groups(&messages) {
+            let nested = title.is_some() && self.bottom < 2;
             if let Some(title) = title.filter(|_| self.bottom < 2) {
                 let open = self.expanded.contains(&index);
                 self.last_group = Some(index);
-                let arrow = if open { "▾" } else { "▸" };
-                let color = if title.ends_with("failed") {
-                    t.bad
-                } else if title.ends_with("passed") {
-                    t.good
-                } else {
-                    t.neural
-                };
-                let mut text = format!(" {arrow} {title}");
-                while text.width() > usize::from(inner.width) {
-                    text.pop();
-                }
-                let header = Line::styled(text, t.base().fg(color).bold());
+                let header = screen::summary(&title, open, inner.width.into());
                 buttons.push((rows, Hit::Rollup(index)));
                 rows += 1;
                 lines.push(header);
@@ -167,16 +155,42 @@ impl Desk {
                         }
                     }
                 }
-                let mut entry = vec![Line::from(vec![
-                    " ◆ ".fg(color),
-                    Span::styled(
-                        msg.lines().next().unwrap_or_default(),
-                        t.base().fg(color).bold(),
-                    ),
-                ])];
-                if let Some((_, tail)) = msg.split_once('\n') {
-                    crate::tui::screen::answer(&mut entry, tail, t, inner.width as usize);
-                }
+                let entry = if let Some(user) = msg.strip_prefix("› ") {
+                    screen::user_message(user)
+                } else if let Some(text) = msg
+                    .strip_prefix("Ergo\n")
+                    .or_else(|| msg.strip_prefix("Ergo · typing\n"))
+                {
+                    let (entry, folded) =
+                        screen::reply(text, inner.width.into(), self.expanded.contains(&index));
+                    if folded {
+                        self.last_group = Some(index);
+                        buttons.push((rows, Hit::Rollup(index)));
+                    }
+                    entry
+                } else {
+                    let mut entry = vec![Line::from(vec![
+                        " ◆ ".fg(color),
+                        Span::styled(
+                            msg.lines().next().unwrap_or_default(),
+                            t.base().fg(color).bold(),
+                        ),
+                    ])];
+                    if let Some((_, tail)) = msg.split_once('\n') {
+                        screen::answer(
+                            &mut entry,
+                            tail,
+                            t,
+                            usize::from(inner.width).saturating_sub(if nested { 3 } else { 0 }),
+                        );
+                    }
+                    entry
+                };
+                let entry = if nested {
+                    screen::indent(entry, inner.width.into())
+                } else {
+                    entry
+                };
                 rows += Paragraph::new(entry.clone())
                     .wrap(wrap)
                     .line_count(inner.width);
@@ -228,6 +242,23 @@ mod tests {
             .collect()
     }
     #[test]
+    fn compact_reply_preserves_project_context() -> Result<()> {
+        let mut d = Desk::default();
+        d.log("Ergo\nProof complete.\nDetails\nMore details\nFinal step");
+        let before = d.snapshot("").context();
+        let mut term = Terminal::new(TestBackend::new(90, 32))?;
+        for open in [false, true, false] {
+            term.draw(|f| d.draw(f, &[], false))?;
+            let text = screen(&term);
+            assert!(text.contains("Proof complete."));
+            assert_eq!(text.contains("▸ Proof complete."), !open);
+            assert_eq!(text.contains("Final step"), open);
+            assert_eq!(d.snapshot("").context(), before);
+            d.toggle_log(d.last_group.unwrap());
+        }
+        Ok(())
+    }
+    #[test]
     fn wrapped_click_reveals_tool_and_preserves_context() -> Result<()> {
         let mut d = Desk::default();
         d.log("long message ".repeat(15));
@@ -241,6 +272,17 @@ mod tests {
         for open in [false, true, false] {
             t.draw(|f| d.draw(f, &[], false))?;
             assert_eq!(screen(&t).contains("unsat"), open);
+            if open {
+                let rows = t
+                    .backend()
+                    .buffer()
+                    .content
+                    .chunks(70)
+                    .map(|r| r.iter().map(|cell| cell.symbol()).collect::<String>())
+                    .collect::<Vec<_>>();
+                assert!(rows.iter().any(|s| s.starts_with("    ◆ 01  Properties")));
+                assert!(rows.iter().any(|s| s.starts_with("    unsat")));
+            }
             let r = d
                 .hits
                 .iter()
