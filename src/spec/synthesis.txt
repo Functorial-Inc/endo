@@ -9,3 +9,5 @@ End the FIRST line of each declaration with the literal comment -- @spec
 followed by a short exact contiguous phrase copied from spec, without quotes.
 For example, for a task containing the word double
 def twice (n : Nat) := 2*n -- @spec double
+Preserve declaration names for active user bindings where possible. Treat
+bindings as interpretations to check. Ignore those marked for review.

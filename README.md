@@ -59,12 +59,12 @@ endo auth logout
 
 `endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Both files append every submission without the old 500-entry limit. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.
 
-## Linked Lean specifications in v0.16.2
+## Linked Lean specifications in v0.16.3
 
 From chat, enter `/spec` for the editor or `/lean repl` for the Lean REPL.
 Exit either to return to chat. Run `endo spec examples/double.spec.json` for an offline walkthrough or
 `endo spec` to start in `endo.spec.json`. Use a dedicated JSON file. Saving
-replaces it with the document fields `id`, `spec` and `lean`.
+replaces it with the document fields `id`, `spec`, `lean` and optional `bindings`.
 
 - Type a task in **Intent**. **F5** sends the task to Ergo for property
   elicitation, then sends the task, properties and current Lean for synthesis.
@@ -82,6 +82,34 @@ replaces it with the document fields `id`, `spec` and `lean`.
   successful compilation, red a failed check and gray an unchecked draft.
   Scroll over each pane independently. **Page Up/Down** scroll the log.
   **Esc** stops waiting for the newest job. **Ctrl+S** saves. **Ctrl+Q** quits.
+
+### Clarifying intent
+
+The Suggestions pane ranks up to twelve open terms. For example, in
+“Always return exit code 0”, select **exit code 0** to review the observable
+result or **Always** to clarify which states are covered. English-language
+rules prioritize quantifiers, conditions, numbers and platforms. A small
+logistic classifier fitted to bundled examples ranks other words using their
+context. Suggestions run locally without placing inference calls. They can
+miss important terms or suggest irrelevant ones.
+
+1. Click a suggestion or press **F3** to cycle through terms.
+2. Click a Lean declaration or use **Shift+Tab** and the arrow keys.
+3. Press **F4** to bind the selected phrase. **Tab** on a bound phrase
+   jumps to the declaration. **F4** on the bound text removes a manual link.
+
+Click a tab or use **F2** to cycle the full-width bottom pane through
+**Agent**, **Lean** diagnostics and **Links**. **F8** opens Agent chat.
+The Links tab flags unresolved bindings. **F9** there removes stale links
+from the current revision. **Ctrl+Z** undoes that edit.
+
+**Ctrl+S** exports manual bindings in the spec JSON. Each binding stores
+the exact quote, start and end positions in Unicode scalars (end excluded),
+language, declaration name and kind. Anonymous examples also use the header.
+Edits before a phrase move its offsets. Edits inside it flag it for review.
+Ambiguous or missing targets stay out of the bindings sent to Ergo.
+The declaration index is line based and only supports Lean for now.
+Compiler success does not establish that a link captures your intent.
 
 ### Project history
 

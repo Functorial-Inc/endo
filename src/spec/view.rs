@@ -1,3 +1,4 @@
+mod panels;
 use super::project::{Project, Snapshot};
 use super::*;
 use crate::tui::{editor::Editor, highlight, theme::theme};
@@ -12,6 +13,8 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
 enum Hit {
+    Panel(usize),
+    Suggestion(usize),
     Revision(usize),
     Move(usize, usize),
     Jump(usize),
@@ -30,7 +33,12 @@ struct Desk {
     notice: String,
     viewport: [usize; 3],
     manual: [bool; 3],
-    areas: [Rect; 4],
+    areas: [Rect; 5],
+    bottom: usize,
+    suggestions: Vec<decision::Suggestion>,
+    picked: Option<usize>,
+    suggestion_start: usize,
+    bindings: Vec<Binding>,
     graph: Vec<(i64, String)>,
     selected: usize,
     head: i64,
@@ -65,6 +73,12 @@ impl Desk {
     }
     fn restore(&mut self, s: Snapshot, saved: &Document) {
         self.dirty = &s.doc != saved;
+        self.bindings = s.doc.bindings;
+        self.picked = None;
+        self.suggestion_start = 0;
+        if s.focus == 2 {
+            self.bottom = 0;
+        }
         self.checked = s.checked;
         self.sample = s.sample;
         self.edits = s.edits;
@@ -87,6 +101,7 @@ impl Desk {
             id: id.into(),
             spec: self.editors[0].string(),
             lean: self.editors[1].string(),
+            bindings: self.bindings.clone(),
         }
     }
     fn log(&mut self, msg: impl Into<String>) {
@@ -107,6 +122,8 @@ impl Desk {
     }
     fn hit(&mut self, h: Hit) {
         match h {
+            Hit::Panel(i) => self.show_tab(i),
+            Hit::Suggestion(i) => self.pick(i),
             Hit::Revision(_) => (),
             Hit::Move(p, i) => self.select(p, i),
             Hit::Jump(line) | Hit::Fold(line) => {
@@ -220,24 +237,41 @@ impl Desk {
             Constraint::Length(2),
         ])
         .areas(f.area());
-        let [main, log] = if body.width >= 88 {
-            Layout::horizontal([Constraint::Fill(2), Constraint::Fill(1)]).areas(body)
-        } else {
-            Layout::vertical([Constraint::Fill(3), Constraint::Fill(2)]).areas(body)
-        };
-        let [nl, bridge, lean] = Layout::vertical([
-            Constraint::Percentage(32),
+        let [upper, bridge, lean, bottom] = Layout::vertical([
+            Constraint::Percentage(27),
             Constraint::Length(1),
             Constraint::Fill(1),
+            Constraint::Percentage(36),
         ])
-        .areas(main);
-        let [log, chat] = Layout::vertical([
+        .areas(body);
+        let [nl, advice] = Layout::horizontal([
             Constraint::Fill(1),
-            Constraint::Length(if log.height >= 14 { 5 } else { 3 }),
+            Constraint::Length((body.width / 3).max(24).min(body.width / 2)),
         ])
-        .areas(log);
-        self.areas = [nl, lean, chat, log];
-        self.pane(f, chat, 2, ds);
+        .areas(upper);
+        let [tabs, panel] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(bottom);
+        let chat_height = if self.bottom != 0 {
+            0
+        } else if panel.height >= 13 {
+            4
+        } else {
+            3
+        };
+        let [log, chat] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(chat_height)]).areas(panel);
+        self.areas = [nl, lean, chat, log, advice];
+        let next = decision::suggest(&self.editors[0].string(), ds);
+        self.picked = self
+            .picked
+            .and_then(|i| self.suggestions.get(i))
+            .and_then(|old| next.iter().position(|s| s == old));
+        self.suggestions = next;
+        self.tabs(f, tabs);
+        self.suggestions_panel(f, advice);
+        if self.bottom == 0 {
+            self.pane(f, chat, 2, ds);
+        }
         let (status, c) = match self.checked {
             Some(true) => ("● Lean passed", t.good),
             Some(false) => ("● Lean failed", t.bad),
@@ -275,8 +309,23 @@ impl Desk {
                 !d.links.iter().any(|r| r.contains(&e.cur))
             }
         });
+        if let Some(s) = self.picked.and_then(|i| self.suggestions.get(i)) {
+            let title = format!(" ◇ {} · {}  ↳ F4 bind ", s.term, s.question);
+            let w = title.width().min(usize::from(bridge.width)) as u16;
+            f.render_widget(
+                Span::styled(title, t.base().fg(t.math).bg(t.panel).bold()),
+                Rect::new(x, bridge.y, w, bridge.height),
+            );
+            x += w;
+        }
         for (i, d) in linked {
-            let label = format!(" ╰─ {} ↘ {} ", d.phrase, d.name);
+            let span = d
+                .links
+                .iter()
+                .find(|r| self.focus == 0 && r.contains(&e.cur))
+                .unwrap_or(&d.links[0]);
+            let phrase: String = self.editors[0].text[span.clone()].iter().collect();
+            let label = format!(" ╰─ {} ↘ {} ", phrase, d.name);
             let w = (label.width().min(usize::from(bridge.right() - x))) as u16;
             if w == 0 {
                 break;
@@ -302,14 +351,20 @@ impl Desk {
             .border_type(ratatui::widgets::BorderType::Rounded)
             .border_style(t.dim())
             .title(Span::styled(
-                " ◆ AGENT  /  ergo-1.0 ",
+                [
+                    " ◆ AGENT  /  ergo-1.0 ",
+                    " ● LEAN DIAGNOSTICS ",
+                    " ↗ INTENT LINKS · F9 clear stale ",
+                ][self.bottom],
                 t.base().fg(t.neural).bold(),
             ));
+        let b = if log.height < 5 { Block::default() } else { b };
         let inner = b.inner(log);
         f.render_widget(b, log);
         if !inner.is_empty() {
             let mut lines = Vec::new();
-            for msg in self.logs.iter().chain(&self.live) {
+            let messages = self.panel_messages(ds);
+            for msg in &messages {
                 let color = if msg.starts_with('›') {
                     t.math
                 } else if msg.starts_with('×')
@@ -334,7 +389,12 @@ impl Desk {
                 if let Some((_, tail)) = msg.split_once('\n') {
                     crate::tui::screen::answer(&mut lines, tail, t, inner.width as usize);
                 }
-                lines.push(Line::raw(""));
+                if inner.height > 4 {
+                    lines.push(Line::raw(""));
+                }
+            }
+            if inner.height > 4 {
+                lines.pop();
             }
             let p = Paragraph::new(lines).wrap(Wrap { trim: false });
             let end = p
@@ -351,7 +411,7 @@ impl Desk {
         } else if self.quit {
             "History saved locally · ^S export JSON   ^Q again to quit"
         } else {
-            " F5 generate   F6 check   Tab link/fold   ⇧Tab pane   ^S save   ^Q quit\n ^Z undo   ^Y redo   F7 history   F8 chat   PgUp/PgDn logs   ^G feedback"
+            " F2 tabs  F3 term  F4 bind  F5 generate  F6 check  F7 history  F8 chat\n Tab link/fold  ⇧Tab pane  ^Z undo  ^Y redo  ^S save  ^Q quit  ^G feedback"
         };
         f.render_widget(
             Paragraph::new(hint).style(t.base().bg(t.panel).fg(if self.rating || self.quit {
@@ -524,6 +584,15 @@ impl Desk {
                 };
                 let style = if let Some(j) = link {
                     t.base().fg(tint(j)).underlined().bold()
+                } else if p == 0 && self.suggestions.iter().any(|s| s.span.contains(&k)) {
+                    if self
+                        .picked
+                        .is_some_and(|i| self.suggestions[i].span.contains(&k))
+                    {
+                        t.base().fg(t.math).bold().underlined().reversed()
+                    } else {
+                        t.base().fg(t.math).underlined()
+                    }
                 } else {
                     styles.get(k).copied().unwrap_or_else(|| t.base())
                 };
@@ -737,7 +806,7 @@ impl Work {
                 if self.kind == Job::Check {
                     s.checked = None;
                 }
-                s.logs.push(clean(&format!("× {e:#}")));
+                s.logs.push(clean(&format!("× {label} · {e:#}")));
                 format!("{label} · error")
             }
             Ok(Response::Chat(answer)) => {
@@ -778,7 +847,11 @@ impl Desk {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if let Some(i) = self.areas.iter().position(|r| r.contains(pos)) {
-                    if i == 3 {
+                    if i == 4 {
+                        self.suggestion_start = self
+                            .suggestion_start
+                            .saturating_add_signed(if up { -1 } else { 1 });
+                    } else if i == 3 {
                         self.scroll = self.scroll.saturating_add_signed(if up { 3 } else { -3 });
                     } else {
                         self.manual[i] = true;
@@ -841,6 +914,7 @@ async fn session(
 ) -> Result<()> {
     let mut d = Desk::default();
     let id = saved.id.clone();
+    d.bindings = saved.bindings.clone();
     for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
         e.text = s.chars().collect()
     }
@@ -989,6 +1063,18 @@ async fn session(
                 KeyCode::Tab => d.tab(&ds),
                 KeyCode::PageUp => d.scroll = d.scroll.saturating_add(4),
                 KeyCode::PageDown => d.scroll = d.scroll.saturating_sub(4),
+                KeyCode::F(2) => d.show_tab((d.bottom + 1) % 3),
+                KeyCode::F(3) if !d.suggestions.is_empty() => {
+                    let i = d.picked.map_or(0, |i| (i + 1) % d.suggestions.len());
+                    d.pick(i);
+                    d.suggestion_start = i;
+                }
+                KeyCode::F(4) => d.bind(&before, &ds),
+                KeyCode::F(9) if d.bottom == 2 => {
+                    let n = d.bindings.len();
+                    d.bindings.retain(|b| b.target(&before, &ds).is_some());
+                    d.notice = format!("Removed {} stale links", n - d.bindings.len());
+                }
                 KeyCode::F(7) => {
                     d.graph = project.graph()?;
                     d.selected = d
@@ -998,6 +1084,7 @@ async fn session(
                         .unwrap_or_default();
                 }
                 KeyCode::F(8) => {
+                    d.show_tab(0);
                     d.focus = 2;
                     d.manual[2] = false;
                 }
@@ -1016,6 +1103,9 @@ async fn session(
                 }
                 KeyCode::F(5 | 6) => {
                     let generate = k.code == KeyCode::F(5);
+                    if generate {
+                        d.show_tab(0);
+                    }
                     if jobs.iter().any(|j| (j.kind != Job::Check) == generate) {
                         d.notice = "Already running · Esc stops most recent".into();
                     } else {
@@ -1032,6 +1122,12 @@ async fn session(
             },
             _ => {}
         }
+        let edited = d.editors[0].string();
+        if edited != before.spec {
+            binding::rebase(&mut d.bindings, &before.spec, &edited);
+            d.picked = None;
+            d.suggestion_start = 0;
+        }
         if d.doc(&id) != before {
             let state = d.snapshot(&id);
             d.dirty = state.doc != saved;
@@ -1040,16 +1136,20 @@ async fn session(
             } else {
                 ("Lean", &state.doc.lean)
             };
-            let label = format!(
-                "{name} · {}",
-                clean(source)
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(42)
-                    .collect::<String>()
-            );
+            let label = if before.spec == state.doc.spec && before.lean == state.doc.lean {
+                "Edit intent links".into()
+            } else {
+                format!(
+                    "{name} · {}",
+                    clean(source)
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(42)
+                        .collect::<String>()
+                )
+            };
             let now = std::time::Instant::now();
             if text
                 && typing.is_some_and(|(p, last)| {
@@ -1158,7 +1258,7 @@ mod interaction {
         assert_eq!(d.viewport[0], 3);
         d.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, 2));
         assert_eq!(d.editors[0].cur, 36);
-        d.mouse(mouse(MouseEventKind::ScrollUp, 118, 3));
+        d.mouse(mouse(MouseEventKind::ScrollUp, 118, d.areas[3].y));
         assert_eq!(d.scroll, 3);
         d.select(1, 0);
         d.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2, 2));
