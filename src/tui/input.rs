@@ -6,10 +6,6 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/help", "Show commands and keys"),
     ("/models", "List prices or use /models NAME to switch"),
     ("/effort", "Choose low, medium, high, xhigh, max or default"),
-    (
-        "/feedback",
-        "Rate the latest answer (0–3) or preview a training example",
-    ),
     ("/clear", "Clear the conversation and keep session spend"),
     ("/restart", "Reload Endo and resume this conversation"),
     ("/quit", "Exit Endo"),
@@ -19,6 +15,7 @@ const LEVELS: &[&str] = &["default", "low", "medium", "high", "xhigh", "max"];
 
 const KEYS: &str = r#"
 Enter sends · Alt/Shift+Enter or Ctrl+J inserts a newline · Esc stops
+Ctrl+G shows the latest rating question · 0–3 rates · Esc skips
 Tab completes /commands, @files and Lean symbols · Ctrl+V pastes text
 ! runs a command and shares its output with your next message
 ↑ ↓ or Ctrl+P/N moves by line, then history · PgUp/PgDn scrolls
@@ -82,20 +79,9 @@ impl Chat {
         }
         self.scroll = 0;
         self.selected = 0;
-        self.feedback.notice = None;
-        // A recalled rating could submit feedback about a different answer.
         let (command, arg) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(cmd, a)| (cmd, a.trim()));
-        if command == "/feedback" {
-            return match self.feedback.command(arg) {
-                Ok(body) => body.map(Action::Feedback),
-                Err(e) => {
-                    self.items.push(Item::Error(e.to_string()));
-                    None
-                }
-            };
-        }
         self.editor.remember(line);
         if let Some(path) = &self.history_path {
             self.editor.save_history(path);
@@ -164,6 +150,7 @@ impl Chat {
         let key = match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => k,
             Event::Paste(s) => {
+                self.feedback.dismiss();
                 self.paste(&s);
                 return None;
             }
@@ -178,6 +165,41 @@ impl Chat {
             Char('n') if ctrl => Down,
             c => c,
         };
+        // Only a fresh keypress at the visible question can submit a rating.
+        // Ordinary typing dismisses it and continues into the editor below.
+        if !busy && self.editor.is_empty() && key.kind == KeyEventKind::Press {
+            if code == Char('g') && key.modifiers == KeyModifiers::CONTROL {
+                self.feedback.open();
+                if self.feedback.notice().is_some() {
+                    self.scroll = 0;
+                }
+                return None;
+            }
+            if self.scroll == 0 && key.modifiers.is_empty() && self.feedback.notice().is_some() {
+                match code {
+                    Char(c @ '0'..='3') => {
+                        return match self.feedback.rate(c as u8 - b'0') {
+                            Ok(body) => Some(Action::Feedback(body)),
+                            Err(e) => {
+                                self.items.push(Item::Error(e.to_string()));
+                                None
+                            }
+                        };
+                    }
+                    Tab => {
+                        if let Err(e) = self.feedback.preview() {
+                            self.items.push(Item::Error(e.to_string()));
+                        }
+                        return None;
+                    }
+                    Char('y') if self.feedback.allow_sharing() => return None,
+                    _ => (),
+                }
+            }
+        }
+        if !(matches!(code, PageUp | PageDown | Home | End) || shift && matches!(code, Up | Down)) {
+            self.feedback.dismiss();
+        }
         if self.editor.abbr().is_some() && matches!(code, Tab | Enter) {
             self.editor.finish_abbr();
             if code == Tab {

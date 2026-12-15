@@ -304,7 +304,8 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
             (_, Some(Err(e))) => chat.items.push(Item::Error(clean(&format!("{e:#}")))),
             (Action::Send(prompt), Some(Ok(Some(reply)))) => {
                 chat.notes.drain(..notes.len());
-                chat.feedback.offer(prompt, reply);
+                chat.feedback
+                    .offer(prompt, reply, chat.editor.is_empty() && chat.scroll == 0);
             }
             (Action::Feedback(_), Some(Ok(_))) => chat.feedback.clear(),
             _ => (),
@@ -372,26 +373,31 @@ mod tests {
         chat.input(key(KeyCode::Enter), false)
     }
 
+    fn offer_answer(chat: &mut Chat) {
+        chat.feedback.offer(
+            "question".into(),
+            Reply {
+                request_id: Some("a".repeat(32)),
+                text: "answer".into(),
+                calls: vec![],
+            },
+            chat.editor.is_empty() && chat.scroll == 0,
+        );
+    }
+
+    fn ctrl_g() -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL))
+    }
+
     #[test]
-    fn feedback_is_optional_local_and_never_recalled_for_a_different_turn() {
+    fn feedback_takes_one_key_and_never_enters_chat_or_history() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history");
         let mut chat = Chat {
             history_path: Some(path.clone()),
             ..Chat::default()
         };
-        let offer = |c: &mut Chat| {
-            c.feedback.offer(
-                "question".into(),
-                Reply {
-                    request_id: Some("a".repeat(32)),
-                    text: "answer".into(),
-                    calls: vec![],
-                },
-            )
-        };
-        assert!(type_line(&mut chat, "/feedback 0").is_none());
-        offer(&mut chat);
+        offer_answer(&mut chat);
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|f| chat.draw(f, false)).unwrap();
         let screen: String = terminal
@@ -403,30 +409,66 @@ mod tests {
             .collect();
         assert!(screen.contains("How is endo doing?"));
         assert!(screen.contains("0: Bad, 1: Fine, 2: Good, 3: Great!"));
-        assert!(type_line(&mut chat, "/feedback preview").is_none());
         assert!(matches!(
-            type_line(&mut chat, "/feedback 0 share"),
-            Some(Action::Feedback(_))
+            chat.input(key(KeyCode::Char('0')), false),
+            Some(Action::Feedback(body)) if body["rating"] == 1 && body.get("context").is_none()
         ));
+        assert!(chat.feedback.notice().is_none());
         assert!(!path.exists());
         chat.input(key(KeyCode::Up), false);
         assert!(chat.editor.is_empty());
-        // A digit on its own is an ordinary prompt, and immediately retires the old ID.
-        assert!(matches!(type_line(&mut chat, "2"), Some(Action::Send(s)) if s == "2"));
-        assert!(type_line(&mut chat, "/feedback 1").is_none());
-        offer(&mut chat);
-        assert!(chat.feedback.notice.is_none(), "only ask once per session");
-        assert!(type_line(&mut chat, "/feedback 3 share").is_none());
+        assert!(chat.input(key(KeyCode::Char('2')), false).is_none());
+        assert!(
+            matches!(chat.input(key(KeyCode::Enter), false), Some(Action::Send(s)) if s == "2")
+        );
+        chat.input(ctrl_g(), false);
+        assert!(chat.feedback.notice().is_none());
+        offer_answer(&mut chat);
+        assert!(
+            chat.feedback.notice().is_none(),
+            "only ask once per session"
+        );
+        chat.input(ctrl_g(), false);
+        chat.input(key(KeyCode::Tab), false);
+        assert!(chat.feedback.notice().unwrap().contains("Endo’s answer"));
+        chat.input(key(KeyCode::Char('y')), false);
         assert!(matches!(
-            type_line(&mut chat, "/feedback 3"),
-            Some(Action::Feedback(_))
+            chat.input(key(KeyCode::Char('3')), false),
+            Some(Action::Feedback(body)) if body["rating"] == 4 && body["context"]["prompt"] == "question"
         ));
         assert_eq!(std::fs::read_to_string(path).unwrap(), "\"2\"\n");
         chat.stop();
-        assert!(type_line(&mut chat, "/feedback 1").is_none());
-        offer(&mut chat);
+        chat.input(ctrl_g(), false);
+        assert!(chat.feedback.notice().is_none());
+        offer_answer(&mut chat);
         chat.clear(&mut Agent::new().unwrap());
-        assert!(type_line(&mut chat, "/feedback 1").is_none());
+        chat.input(ctrl_g(), false);
+        assert!(chat.feedback.notice().is_none());
+    }
+
+    #[test]
+    fn feedback_leaves_typing_pastes_and_offscreen_digits_in_the_editor() {
+        for (first, expected) in [
+            (key(KeyCode::Esc), "0"),
+            (key(KeyCode::Char('x')), "x0"),
+            (key(KeyCode::Char('4')), "40"),
+            (Event::Paste("1".into()), "10"),
+            (key(KeyCode::Home), "0"),
+        ] {
+            let mut chat = Chat::default();
+            offer_answer(&mut chat);
+            assert!(chat.input(first, false).is_none());
+            assert!(chat.input(key(KeyCode::Char('0')), false).is_none());
+            assert_eq!(chat.editor.string(), expected);
+            assert!(chat.feedback.notice().is_none());
+        }
+        let mut chat = Chat::default();
+        chat.input(key(KeyCode::Char('2')), true);
+        offer_answer(&mut chat);
+        chat.input(ctrl_g(), false);
+        assert!(chat.feedback.notice().is_none());
+        assert!(chat.input(key(KeyCode::Char('3')), false).is_none());
+        assert_eq!(chat.editor.string(), "23");
     }
 
     #[test]
@@ -442,15 +484,7 @@ mod tests {
                 .iter()
                 .map(|(s, _)| s.as_str())
                 .collect::<Vec<_>>(),
-            [
-                "/help",
-                "/models",
-                "/effort",
-                "/feedback",
-                "/clear",
-                "/restart",
-                "/quit"
-            ]
+            ["/help", "/models", "/effort", "/clear", "/restart", "/quit"]
         );
         c.input(key(KeyCode::Down), false);
         c.input(key(KeyCode::Tab), false);

@@ -21,15 +21,15 @@ The footer shows the latest prompt size (`ctx`), session token counts and estima
 
 ## Rate an answer
 
-After the first complete gateway answer in an interactive session, Endo asks once.
+Once per interactive session, Endo asks after a complete gateway answer when the editor is empty.
 
 > How is endo doing?
 >
 > 0: Bad, 1: Fine, 2: Good, 3: Great!
 
-Use `/feedback 0` through `/feedback 3` to rate the latest answer. Keep chatting to skip. A plain digit is a chat message. Set `ENDO_FEEDBACK=off` to disable feedback. Shell commands and `endo run` never ask for ratings.
+Press **0**, **1**, **2** or **3** to send the rating immediately. No Enter needed. Press **Esc** to skip or to start a message with a digit. Other typing and pastes go straight into chat. With an empty editor, **Ctrl+G** reopens the question for the latest unrated answer. Set `ENDO_FEEDBACK=off` to disable feedback. Shell commands and `endo run` never ask for ratings.
 
-A rating sends the score, the answer’s request ID and the Endo version to the same signed-in gateway. To contribute an example for future model training, run `/feedback preview`, check both messages for sensitive information, then use a command such as `/feedback 3 share`. Only that explicit choice includes your prompt as typed and the final answer. Attached file contents, shell notes and tool traces are excluded, though the answer itself may quote them.
+A rating sends the score, the answer’s request ID and the Endo version to the same signed-in gateway. To contribute an example for future model training, press **Tab** at the question, check both messages for sensitive information, then press **y** followed by your rating. Only that explicit choice includes your prompt as typed and the final answer. Attached file contents, shell notes and tool traces are excluded, though the answer itself may quote them.
 
 The gateway saves one rating per answer and queues it for private S3 storage. Endo needs no AWS credentials. Operators set `ENDO_FEEDBACK_BUCKET` on the gateway to enable delivery. The staging bucket expires objects after 62 days.
 

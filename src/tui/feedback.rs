@@ -9,8 +9,7 @@ use std::time::Duration;
 
 const QUESTION: &str = "How is endo doing?\n\
 0: Bad, 1: Fine, 2: Good, 3: Great!\n\
-Use /feedback 0 through /feedback 3 to send just a rating, or keep chatting.\n\
-Use /feedback preview to review an optional training example.";
+Press 0–3 to rate · Esc to skip · Tab to review a training example";
 const MAX_BYTES: usize = 8192;
 const TOO_LARGE: &str = "This example is too large to share. You can still send just a rating.";
 
@@ -19,13 +18,21 @@ pub(super) struct Feedback {
     disabled: bool,
     asked: bool,
     target: Option<Target>,
-    pub(super) notice: Option<String>,
+    panel: Panel,
+}
+
+#[derive(Default)]
+enum Panel {
+    #[default]
+    Hidden,
+    Question,
+    Preview(String),
+    Sharing,
 }
 
 struct Target {
     request_id: String,
     example: Option<(String, String)>,
-    previewed: bool,
 }
 
 impl Feedback {
@@ -38,10 +45,26 @@ impl Feedback {
 
     pub(super) fn clear(&mut self) {
         self.target = None;
-        self.notice = None;
+        self.dismiss();
     }
 
-    pub(super) fn offer(&mut self, prompt: String, reply: Reply) {
+    pub(super) fn dismiss(&mut self) {
+        self.panel = Panel::Hidden;
+    }
+
+    pub(super) fn notice(&self) -> Option<&str> {
+        match &self.panel {
+            Panel::Hidden => None,
+            Panel::Question => Some(QUESTION),
+            Panel::Preview(text) => Some(text),
+            Panel::Sharing => Some(
+                "0: Bad, 1: Fine, 2: Good, 3: Great!\n\
+                 Press 0–3 to rate and share both messages for model training · Esc to cancel",
+            ),
+        }
+    }
+
+    pub(super) fn offer(&mut self, prompt: String, reply: Reply, show: bool) {
         self.clear();
         if self.disabled {
             return;
@@ -59,54 +82,55 @@ impl Feedback {
         self.target = Some(Target {
             request_id,
             example,
-            previewed: false,
         });
-        if !self.asked {
-            self.notice = Some(QUESTION.into());
+        if show && !self.asked {
+            self.open();
+        }
+    }
+
+    pub(super) fn open(&mut self) {
+        if self.target.is_some() {
+            self.panel = Panel::Question;
             self.asked = true;
         }
     }
 
-    pub(super) fn command(&mut self, arg: &str) -> Result<Option<Value>> {
-        ensure!(!self.disabled, "Feedback is turned off by ENDO_FEEDBACK.");
-        let Some(target) = &mut self.target else {
-            bail!("No answer available to rate.");
-        };
-        match arg {
-            "" => self.notice = Some(QUESTION.into()),
-            "preview" => {
-                // Check the encoded size, including JSON escaping, before offering to share.
-                target.body(0, true)?;
-                let (prompt, response) = target.example.as_ref().unwrap();
-                self.notice = Some(format!(
-                    "Training example · check both messages for sensitive information.\n\
-                     Your prompt\n{prompt}\n\nEndo’s answer\n{response}\n\n\
-                     /feedback 2 share sends both messages for model training with a rating of 2.\n\
-                     Choose 0–3. Omit share to send just the rating."
-                ));
-                target.previewed = true;
-            }
-            _ => {
-                let mut words = arg.split_whitespace();
-                let score = match words.next() {
-                    Some(s @ ("0" | "1" | "2" | "3")) => s.as_bytes()[0] - b'0',
-                    _ => bail!("Use /feedback 0 through /feedback 3, or /feedback preview."),
-                };
-                let share = match (words.next(), words.next()) {
-                    (None, None) => false,
-                    (Some("share"), None) => true,
-                    _ => {
-                        bail!("Use /feedback 0 through /feedback 3, optionally followed by share.")
-                    }
-                };
-                ensure!(
-                    !share || target.previewed,
-                    "Review this answer with /feedback preview first."
-                );
-                return target.body(score, share).map(Some);
-            }
+    pub(super) fn preview(&mut self) -> Result<()> {
+        let target = self
+            .target
+            .as_ref()
+            .ok_or_else(|| anyhow!("No answer available to rate."))?;
+        // Check the encoded size, including JSON escaping, before offering to share.
+        target.body(0, true)?;
+        let (prompt, response) = target.example.as_ref().ok_or_else(|| anyhow!(TOO_LARGE))?;
+        self.panel = Panel::Preview(format!(
+            "Your prompt\n{prompt}\n\nEndo’s answer\n{response}\n\n\
+             Check both messages for sensitive information.\n\
+             Press y to include them for model training, 0–3 to rate only, or Esc to skip."
+        ));
+        Ok(())
+    }
+
+    pub(super) fn allow_sharing(&mut self) -> bool {
+        if !matches!(self.panel, Panel::Preview(_)) {
+            return false;
         }
-        Ok(None)
+        self.panel = Panel::Sharing;
+        true
+    }
+
+    pub(super) fn rate(&mut self, score: u8) -> Result<Value> {
+        ensure!(
+            self.notice().is_some() && score <= 3,
+            "Choose a rating from 0 to 3."
+        );
+        let target = self
+            .target
+            .as_ref()
+            .ok_or_else(|| anyhow!("No answer available to rate."))?;
+        let body = target.body(score, matches!(self.panel, Panel::Sharing))?;
+        self.dismiss();
+        Ok(body)
     }
 }
 
@@ -132,7 +156,7 @@ pub(super) async fn send(gateway: &Gateway, body: &Value) -> Result<&'static str
     // Settlement can race the end of the stream. Retry only this specific conflict.
     // Never echo a server error, which could contain the submitted example.
     let failed =
-        || anyhow!("Could not confirm feedback. Retry with /feedback before your next message.");
+        || anyhow!("Could not confirm feedback. Press Ctrl+G to retry before your next message.");
     for delay in [0, 250, 750] {
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -185,29 +209,27 @@ mod tests {
     #[test]
     fn ratings_are_strict_and_send_no_text_even_after_preview() {
         let mut feedback = Feedback::default();
-        feedback.offer("private question".into(), answer("private answer"));
-        for invalid in [
-            "-1",
-            "4",
-            "00",
-            "1.0",
-            "3share",
-            "2 yes",
-            "2 share extra",
-            "3 share",
-        ] {
-            assert!(feedback.command(invalid).is_err(), "{invalid}");
-        }
-        assert!(feedback.command("preview").unwrap().is_none());
+        feedback.offer("private question".into(), answer("private answer"), true);
+        assert!(feedback.rate(4).is_err());
+        assert!(!feedback.allow_sharing());
         for score in 0..=3 {
+            feedback.open();
+            feedback.preview().unwrap();
             assert_eq!(
-                feedback.command(&score.to_string()).unwrap().unwrap(),
+                feedback.rate(score).unwrap(),
                 json!({"request_id":ID, "version":env!("CARGO_PKG_VERSION"),
                        "rating":score+1, "share_context":false})
             );
+            assert!(feedback.rate(score).is_err());
         }
+        feedback.open();
+        feedback.preview().unwrap();
+        assert!(feedback.allow_sharing());
+        feedback.dismiss();
+        feedback.open();
+        assert!(feedback.rate(1).unwrap().get("context").is_none());
         feedback.clear();
-        assert!(feedback.command("0").is_err());
+        assert!(feedback.rate(0).is_err());
     }
 
     #[test]
@@ -216,8 +238,8 @@ mod tests {
             disabled: true,
             ..Feedback::default()
         };
-        feedback.offer("question".into(), answer("yes"));
-        assert!(feedback.notice.is_none() && feedback.command("0").is_err());
+        feedback.offer("question".into(), answer("yes"), true);
+        assert!(feedback.notice().is_none() && feedback.rate(0).is_err());
         feedback.disabled = false;
         feedback.offer(
             "question".into(),
@@ -225,19 +247,16 @@ mod tests {
                 request_id: None,
                 ..answer("yes")
             },
+            true,
         );
-        assert!(feedback.notice.is_none() && feedback.command("1").is_err());
+        assert!(feedback.notice().is_none() && feedback.rate(1).is_err());
         // The first fits before encoding but exceeds the byte limit after escaping.
         for response in ["\"".repeat(5000), "∀".repeat(3000)] {
-            feedback.offer("question".into(), answer(&response));
-            assert!(feedback.command("preview").is_err());
-            assert!(feedback.command("1 share").is_err());
-            assert!(feedback
-                .command("1")
-                .unwrap()
-                .unwrap()
-                .get("context")
-                .is_none());
+            feedback.offer("question".into(), answer(&response), true);
+            feedback.open();
+            assert!(feedback.preview().is_err());
+            assert!(!feedback.allow_sharing());
+            assert!(feedback.rate(1).unwrap().get("context").is_none());
         }
     }
 
@@ -306,17 +325,21 @@ mod tests {
         .unwrap()
         .unwrap();
         let mut feedback = Feedback::default();
-        feedback.offer(prompt.into(), reply);
-        assert!(feedback.command("preview").unwrap().is_none());
-        let preview = feedback.notice.as_deref().unwrap();
+        feedback.offer(prompt.into(), reply, true);
+        feedback.preview().unwrap();
+        let preview = feedback.notice().unwrap();
         assert!(preview.contains(prompt) && preview.contains("Done ∀"));
         assert!(!preview.contains("secret") && !preview.contains("hidden"));
         assert!(submissions.lock().unwrap().is_empty());
         let history = serde_json::to_value(&agent.session).unwrap();
-        let body = feedback.command("3 share").unwrap().unwrap();
+        assert!(feedback.allow_sharing());
+        let body = feedback.rate(3).unwrap();
         let err = send(&agent.gateway, &body).await.unwrap_err();
         assert!(!err.to_string().contains(prompt));
-        let retry = feedback.command("3 share").unwrap().unwrap();
+        feedback.open();
+        feedback.preview().unwrap();
+        assert!(feedback.allow_sharing());
+        let retry = feedback.rate(3).unwrap();
         assert!(send(&agent.gateway, &retry)
             .await
             .unwrap()

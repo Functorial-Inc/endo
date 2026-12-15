@@ -112,7 +112,7 @@ impl Chat {
                 }
             }
         }
-        if let Some(note) = &self.feedback.notice {
+        if let Some(note) = self.feedback.notice() {
             lines.push(Line::raw(""));
             lines.extend(
                 note.lines()
@@ -131,6 +131,10 @@ impl Chat {
     pub(super) fn draw(&mut self, frame: &mut Frame, busy: bool) {
         let th = theme();
         let area = frame.area();
+        // Leave digits to the editor when the question would be clipped.
+        if area.width < 38 || area.height < 11 {
+            self.feedback.dismiss();
+        }
         frame.render_widget(Block::default().style(th.base()), area);
         if area.width < 7 || area.height < 6 {
             return;
