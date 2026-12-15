@@ -31,7 +31,7 @@ Press **0**, **1**, **2** or **3** to send the rating immediately. No Enter need
 
 A rating sends the score, the answer’s request ID and the Endo version to the same signed-in gateway. To contribute an example for future model training, press **Tab** at the question, check both messages for sensitive information, then press **y** followed by your rating. Only that explicit choice includes your prompt as typed and the final answer. Attached file contents, shell notes and tool traces are excluded, though the answer itself may quote them.
 
-The gateway saves one rating per answer and queues it for private S3 storage. Endo needs no AWS credentials. Operators set `ENDO_FEEDBACK_BUCKET` on the gateway to enable delivery. The staging bucket expires objects after 62 days.
+The gateway saves one rating per answer and queues it for private S3 storage. Ratings and explicitly shared examples have no automatic expiry in PostgreSQL or S3. The gateway keeps the linked inference record for model identification and erasure requests. Endo needs no AWS credentials. Operators set `ENDO_FEEDBACK_BUCKET` on the gateway to enable delivery.
 
 Each S3 object contains one JSON line on the 0–3 scale. The `rlhf/v1/ratings/` prefix holds ratings without text. The `rlhf/v1/examples/` prefix holds explicitly shared examples with user and assistant messages.
 
