@@ -1,0 +1,67 @@
+#!/bin/bash
+# Prepare a release for ./deploy-staging. Let Git use the maintainer's signing settings.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+die() { echo "release: $*" >&2; exit 1; }
+
+case "$#:${1-}" in
+  1:--help|1:-h)
+    echo "Usage: ./release vX.Y.Z"
+    echo "Commit staged changes with the Cargo version bump, tag and push the branch and tag to origin."
+    echo "Stage any edits to Cargo.toml and Cargo.lock first. Other unstaged edits stay local."
+    exit 0 ;;
+esac
+number='(0|[1-9][0-9]*)'
+if [[ $# != 1 || ! $1 =~ ^v$number\.$number\.$number$ ]]; then
+  echo "Usage: ./release vX.Y.Z" >&2
+  exit 2
+fi
+tag=$1
+version=${tag#v}
+branch=$(git symbolic-ref --quiet HEAD) || die "Check out a branch first."
+base=$(git rev-parse HEAD)
+tree=$(git write-tree)
+check_checkout() {
+  [[ $(git symbolic-ref --quiet HEAD) == "$branch" && $(git rev-parse HEAD) == "$base" ]] || die "Branch or commit changed during release."
+  [[ $(git write-tree) == "$tree" ]] || die "The Git index changed during release. Review the index and retry."
+  git diff --quiet -- Cargo.toml Cargo.lock || die "Stage or stash unstaged Cargo.toml and Cargo.lock edits first."
+}
+check_checkout
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  die "$tag already exists locally."
+fi
+remote_tag=$(git ls-remote --refs origin "refs/tags/$tag")
+[[ -z $remote_tag ]] || die "$tag already exists on origin."
+
+# Validate exactly the staged files, even when a file is only partially staged.
+work=$(mktemp -d "${TMPDIR:-/tmp}/endo-release.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+git archive "$tree" | tar -x -C "$work"
+[[ -f $work/Cargo.lock ]] || die "Cargo.lock must be present in the index."
+awk -v version="$version" '
+  /^\[/ { package_section = ($0 == "[package]") }
+  package_section && /^version[[:space:]]*=/ {
+    $0 = "version = \"" version "\""
+    count++
+  }
+  { print }
+  END { if (count != 1) exit 1 }
+' "$work/Cargo.toml" > "$work/manifest" || die "Expected one [package] version in Cargo.toml."
+cmp -s "$work/Cargo.toml" "$work/manifest" && die "Cargo.toml already specifies $version."
+mv "$work/manifest" "$work/Cargo.toml"
+
+# Refresh Endo's lock entry while retaining pinned third-party dependencies.
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-"$PWD/target"}
+(
+  cd "$work"
+  cargo update --workspace --offline
+  cargo check --locked -p endo
+)
+check_checkout
+cp "$work/Cargo.toml" "$work/Cargo.lock" .
+git add -- Cargo.toml Cargo.lock
+git commit -m "Release $tag"
+git tag -a "$tag" -m "Endo $tag" HEAD
+git push --atomic origin "$branch:$branch" "refs/tags/$tag"
+echo "Pushed $tag on ${branch#refs/heads/}. Run ./deploy-staging to publish it."

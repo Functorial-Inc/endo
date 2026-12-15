@@ -125,8 +125,10 @@ miss important terms or suggest irrelevant ones.
 
 The lower pane opens on **Agent**. Click a tab or use **Ctrl+T** to cycle
 through **Agent**, **Lean** code, **Checks** and **Links**. **Tab** on a
-bound term opens Lean at its declaration. Click **▼ Split** or press
-**Ctrl+L** for Lean above Agent. **▲ Join** returns to a single pane.
+bound term opens Lean at its declaration. Click **▶ Split** or press
+**Ctrl+L** for Lean on the left and Agent on the right. **◀ Join** returns
+to a single pane. Drag the **↔** and **↕** borders to resize panes, including
+the chat box and the history preview. Sizes are remembered for the session.
 Use **Ctrl+P/N** for previous/next line, **Ctrl+A/E** for line boundaries
 and **Ctrl+B/F** to move one character. **Alt+B/F** moves by word.
 

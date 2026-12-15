@@ -24,11 +24,7 @@ impl Desk {
         f.render_widget(block, area);
         let [body, buttons] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(a);
-        let [tree, preview] = if a.width < 60 {
-            Layout::vertical([Constraint::Percentage(35), Constraint::Fill(1)]).areas(body)
-        } else {
-            Layout::horizontal([Constraint::Percentage(38), Constraint::Fill(1)]).areas(body)
-        };
+        let [tree, preview] = self.sizes.history(body);
         self.preview_area = preview;
         let start = self
             .selected

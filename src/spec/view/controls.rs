@@ -153,21 +153,19 @@ impl Desk {
             self.show_tab(usize::from(self.focus == 1));
         }
     }
-    pub(super) fn layout(&self, body: Rect) -> [Rect; 7] {
+    pub(super) fn layout(&mut self, body: Rect) -> [Rect; 7] {
+        let (intent_w, upper_h, lean_w) = self.sizes.layout(body);
         let [upper, bridge, tabs, main] = Layout::vertical([
-            Constraint::Percentage(27),
+            Constraint::Length(upper_h),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Fill(1),
         ])
         .areas(body);
-        let [intent, advice] = Layout::horizontal([
-            Constraint::Fill(1),
-            Constraint::Length((body.width / 3).max(24).min(body.width / 2)),
-        ])
-        .areas(upper);
+        let [intent, advice] =
+            Layout::horizontal([Constraint::Length(intent_w), Constraint::Fill(1)]).areas(upper);
         let [lean, agent] = if self.split && self.bottom < 2 {
-            Layout::vertical([Constraint::Percentage(45), Constraint::Fill(1)]).areas(main)
+            Layout::horizontal([Constraint::Length(lean_w), Constraint::Fill(1)]).areas(main)
         } else if self.bottom == 1 {
             [main, Rect::default()]
         } else {
@@ -177,12 +175,15 @@ impl Desk {
             0
         } else {
             let footer = u16::from(agent.height >= 7);
-            footer
-                + screen::Composer::height(
-                    &self.editors[2],
-                    agent.width,
-                    agent.height.saturating_sub(footer + 2),
-                )
+            self.sizes.chat_height(
+                agent.height,
+                footer
+                    + screen::Composer::height(
+                        &self.editors[2],
+                        agent.width,
+                        agent.height.saturating_sub(footer + 2),
+                    ),
+            )
         };
         let [log, chat] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(chat_h)]).areas(agent);
@@ -192,7 +193,7 @@ impl Desk {
         let t = theme();
         let mut x = area.x;
         let narrow = area.width < 70;
-        let split = if self.split { " ▲ " } else { " ▼ " };
+        let split = if self.split { " ◀ " } else { " ▶ " };
         let buttons = if narrow {
             [" Agent ", " Lean ", " Checks ", " Links "]
         } else {
@@ -214,9 +215,9 @@ impl Desk {
         let label = if narrow {
             split
         } else if self.split {
-            " ▲ Join ^L "
+            " ◀ Join ^L "
         } else {
-            " ▼ Split ^L "
+            " ▶ Split ^L "
         };
         self.buttons(f, r, &[(label, ctrl('l')), (" ^T Tabs ", ctrl('t'))]);
         if self.bottom == 3 && !narrow {
@@ -267,7 +268,11 @@ fn tab_reveals_lean_and_split_keeps_both_visible() -> Result<()> {
     assert_eq!(event, Event::Key(ctrl('l')));
     d.toggle_split();
     t.draw(|f| d.draw(f, &ds, true))?;
-    assert!(!d.areas[3].is_empty() && d.areas[1].bottom() == d.areas[3].y);
+    assert!(
+        !d.areas[3].is_empty()
+            && d.areas[1].right() == d.areas[3].x
+            && d.areas[1].y == d.areas[3].y
+    );
     d.toggle_split();
     assert_eq!(d.bottom, 1);
     Ok(())

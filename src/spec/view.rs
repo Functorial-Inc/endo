@@ -3,6 +3,7 @@ mod interpret;
 use super::rebind::Target;
 mod history;
 mod panels;
+mod resize;
 mod transcript;
 use super::project::{Project, Snapshot};
 use super::*;
@@ -47,6 +48,7 @@ struct Desk {
     areas: [Rect; 5],
     bottom: usize,
     split: bool,
+    sizes: resize::Sizes,
     expanded: HashSet<usize>,
     last_group: Option<usize>,
     anchor: Option<usize>,
@@ -477,6 +479,7 @@ impl Desk {
         if !self.graph.is_empty() {
             self.history(f);
         }
+        self.grips(f);
         self.draw_dialog(f);
     }
 
@@ -1045,6 +1048,9 @@ async fn session(
                     instruction,
                 ));
             }
+            continue;
+        }
+        if !d.rating && !d.quit && d.resize_event(&raw) {
             continue;
         }
         if let Event::Mouse(m) = &raw {
