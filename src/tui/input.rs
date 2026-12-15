@@ -9,6 +9,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear the conversation and keep session spend"),
     ("/restart", "Reload Endo and resume this conversation"),
     ("/quit", "Exit Endo"),
+    ("/spec", "Open the linked specification editor"),
+    ("/lean repl", "Open a Lean session"),
 ];
 
 const LEVELS: &[&str] = &["default", "low", "medium", "high", "xhigh", "max"];
@@ -16,13 +18,11 @@ const LEVELS: &[&str] = &["default", "low", "medium", "high", "xhigh", "max"];
 const KEYS: &str = r#"
 Enter sends · Alt/Shift+Enter or Ctrl+J inserts a newline · Esc stops
 Ctrl+G shows the latest rating question · 0–3 rates · Esc skips
-Tab completes /commands, @files and Lean symbols · Ctrl+V pastes text
-! runs a command and shares its output with your next message
+Tab completes · Ctrl+V pastes · ! runs shell and shares output next turn
 ↑ ↓ or Ctrl+P/N moves by line, then history · PgUp/PgDn scrolls
 Ctrl+A/E moves to line start/end · Ctrl+B/F by character · Alt+B/F by word
-Alt+Backspace or Alt+D cuts a word · Ctrl+W cuts to whitespace
-Ctrl+U/K cuts to line start/end · Ctrl+Y pastes a cut · Alt+Y cycles cuts
-Ctrl+T swaps · Ctrl+_ undoes · Ctrl+L clears · Ctrl+D deletes or quits"#;
+Alt+Backspace cuts a word · Ctrl+W cuts to whitespace
+Ctrl+U/K cut · Ctrl+Y yank · Ctrl+_ undo · Ctrl+L clear · Ctrl+D delete/quit"#;
 
 pub(super) enum MenuType {
     Commands,
@@ -93,6 +93,8 @@ impl Chat {
             }
         } else if line.starts_with('/') {
             match (command, arg) {
+                ("/spec", "") => return Some(Action::Open(&["spec"])),
+                ("/lean", "repl") => return Some(Action::Open(&["lean", "repl"])),
                 ("/quit", "") => return Some(Action::Quit),
                 ("/restart", "") => return Some(Action::Restart),
                 ("/clear", "") => return Some(Action::Clear),

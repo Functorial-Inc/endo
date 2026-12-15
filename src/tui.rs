@@ -6,7 +6,7 @@ pub(crate) mod highlight;
 mod input;
 mod latex;
 mod restart;
-mod screen;
+pub(crate) mod screen;
 pub(crate) mod symbols;
 pub(crate) mod theme;
 
@@ -34,6 +34,7 @@ enum Item {
 }
 
 enum Action {
+    Open(&'static [&'static str]),
     Send(String),
     Feedback(serde_json::Value),
     Shell(String),
@@ -215,7 +216,7 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
     let mut chat = Chat::start(&mut agent, resume)?;
     theme::follow_system();
     let mut terminal = ratatui::try_init()?;
-    let restore = Restore;
+    let mut restore = Restore;
     execute!(stdout(), EnableBracketedPaste)?;
     loop {
         terminal.draw(|f| chat.draw(f, false))?;
@@ -228,6 +229,24 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
         agent.session.effort = chat.effort.clone();
         match action {
             Action::Quit => return Ok(()),
+            Action::Open(args) => {
+                drop(restore);
+                let status = tokio::process::Command::new(std::env::current_exe()?)
+                    .args(args)
+                    .kill_on_drop(true)
+                    .status()
+                    .await;
+                terminal = ratatui::try_init()?;
+                restore = Restore;
+                execute!(stdout(), EnableBracketedPaste)?;
+                if !matches!(status,Ok(s) if s.success()) {
+                    chat.items.push(Item::Error(format!(
+                        "{} exited unsuccessfully",
+                        args.join(" ")
+                    )));
+                }
+                continue;
+            }
             Action::Clear => {
                 chat.clear(&mut agent);
                 continue;
@@ -484,7 +503,16 @@ mod tests {
                 .iter()
                 .map(|(s, _)| s.as_str())
                 .collect::<Vec<_>>(),
-            ["/help", "/models", "/effort", "/clear", "/restart", "/quit"]
+            [
+                "/help",
+                "/models",
+                "/effort",
+                "/clear",
+                "/restart",
+                "/quit",
+                "/spec",
+                "/lean repl"
+            ]
         );
         c.input(key(KeyCode::Down), false);
         c.input(key(KeyCode::Tab), false);
@@ -505,6 +533,14 @@ mod tests {
         assert!(matches!(
             type_line(&mut c, "/restart"),
             Some(Action::Restart)
+        ));
+        assert!(matches!(
+            type_line(&mut c, "/spec"),
+            Some(Action::Open(["spec"]))
+        ));
+        assert!(matches!(
+            type_line(&mut c, "/lean repl"),
+            Some(Action::Open(["lean", "repl"]))
         ));
         assert!(matches!(type_line(&mut c, "/quit"), Some(Action::Quit)));
         let ctrl = |ch| Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));

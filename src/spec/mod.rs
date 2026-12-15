@@ -1,4 +1,5 @@
 //! Portable co-specification document and harness. No terminal coordinates or events.
+mod project;
 mod view;
 use crate::{
     accounting,
@@ -111,21 +112,49 @@ impl Document {
     }
 }
 
-async fn ask(g: &Gateway, m: &Model, system: &str, data: Value) -> Result<Reply> {
-    let body = json!({"model":m.id,"max_tokens":m.max_output,"stream":true,
-        "stream_options":{"include_usage":true},"messages":[{"role":"system","content":system},
-        {"role":"user","content":data.to_string()}]});
-    let mut usage = None;
-    let result = m.complete(g, &body, |_| {}, &mut usage).await;
-    if let Some(u) = usage {
-        accounting::append(&m.id, u)?
+async fn ask(
+    g: &Gateway,
+    m: &Model,
+    system: &str,
+    data: Value,
+    log: &impl Fn(String),
+) -> Result<Reply> {
+    let mut messages = vec![
+        json!({"role":"system","content":format!("{system}\n{}",crate::nix::PROMPT)}),
+        json!({"role":"user","content":data.to_string()}),
+    ];
+    for round in 0..=2 {
+        let mut body = json!({"model":m.id,"max_tokens":m.max_output,"stream":true,
+            "stream_options":{"include_usage":true},"messages":messages});
+        if round < 2 {
+            body["tools"] = json!([crate::nix::definition()]);
+        }
+        let mut usage = None;
+        let result = m.complete(g, &body, |_| {}, &mut usage).await;
+        if let Some(u) = usage {
+            accounting::append(&m.id, u)?
+        }
+        let r = result?;
+        if r.calls.is_empty() {
+            ensure!(!r.text.trim().is_empty(), "expected a text response");
+            return Ok(r);
+        }
+        ensure!(
+            round < 2 && r.calls.len() == 1 && r.calls[0].name == "nix_check",
+            "expected a single auxiliary verification request"
+        );
+        let call = &r.calls[0];
+        let args: Value = serde_json::from_str(&call.arguments)?;
+        messages.push(json!({"role":"assistant","content":r.text,"tool_calls":[{"id":call.id,"type":"function","function":{"name":"nix_check","arguments":call.arguments}}]}));
+        let result = crate::nix::check(g, &args).await;
+        let output = match result {
+            Ok(s) => format!("✓ {s}"),
+            Err(e) => format!("× {e}"),
+        };
+        log(output.clone());
+        messages.push(json!({"role":"tool","tool_call_id":call.id,"content":output}));
     }
-    let r = result?;
-    ensure!(
-        r.calls.is_empty() && !r.text.trim().is_empty(),
-        "expected a text response"
-    );
-    Ok(r)
+    anyhow::bail!("auxiliary check limit reached")
 }
 
 fn source(s: &str) -> Result<String> {
@@ -156,15 +185,15 @@ fn subset(code: &str, claims: &[&Decl], keep: &[usize]) -> String {
     lines.join("\n")
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Check {
     line: usize,
     name: String,
     phrase: String,
-    status: &'static str,
+    status: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Outcome {
     claims: Vec<Check>,
     lean: String,
@@ -175,7 +204,12 @@ struct Outcome {
     env: String,
 }
 
-async fn evaluate(mut doc: Document, generate: bool, log: impl Fn(String)) -> Result<Outcome> {
+async fn evaluate(
+    mut doc: Document,
+    generate: bool,
+    context: String,
+    log: impl Fn(String),
+) -> Result<Outcome> {
     let g = Gateway::open(false)?;
     ensure!(g.signed_in()?, "Run endo auth login first");
     let mut request_id = None;
@@ -192,7 +226,8 @@ async fn evaluate(mut doc: Document, generate: bool, log: impl Fn(String)) -> Re
             &g,
             &m,
             include_str!("properties.txt"),
-            json!({"spec":doc.spec}),
+            json!({"history":context,"spec":doc.spec}),
+            &log,
         )
         .await?;
         properties = clean(&plan.text);
@@ -202,7 +237,8 @@ async fn evaluate(mut doc: Document, generate: bool, log: impl Fn(String)) -> Re
             &g,
             &m,
             include_str!("synthesis.txt"),
-            json!({"spec":doc.spec,"existing":doc.lean,"properties":properties}),
+            json!({"history":context,"spec":doc.spec,"existing":doc.lean,"properties":properties}),
+            &log,
         )
         .await?;
         request_id = r.request_id;
@@ -249,7 +285,7 @@ async fn evaluate(mut doc: Document, generate: bool, log: impl Fn(String)) -> Re
             line: d.line,
             name: d.name.clone(),
             phrase: d.phrase.clone(),
-            status,
+            status: status.into(),
         });
     }
     Ok(Outcome {
@@ -266,7 +302,7 @@ async fn evaluate(mut doc: Document, generate: bool, log: impl Fn(String)) -> Re
 pub async fn run(file: Option<PathBuf>, batch: bool) -> Result<()> {
     if batch {
         let mut d: Document = serde_json::from_reader(io::stdin())?;
-        let result = evaluate(d.clone(), true, |s| eprintln!("{s}")).await?;
+        let result = evaluate(d.clone(), true, String::new(), |s| eprintln!("{s}")).await?;
         d.lean = result.lean.clone();
         let mut report = serde_json::to_value(result)?;
         report["declarations"] = json!(d.declarations());

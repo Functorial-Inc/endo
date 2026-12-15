@@ -59,26 +59,48 @@ endo auth logout
 
 `endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.
 
-## Linked Lean specifications in v0.16.0
+## Linked Lean specifications in v0.16.1
 
-Run `endo spec examples/double.spec.json` for an offline walkthrough or
+From chat, enter `/spec` for the editor or `/lean repl` for the Lean REPL.
+Exit either to return to chat. Run `endo spec examples/double.spec.json` for an offline walkthrough or
 `endo spec` to start in `endo.spec.json`. Use a dedicated JSON file. Saving
 replaces it with the document fields `id`, `spec` and `lean`.
 
 - Type a task in **Intent**. **F5** sends the task to Ergo for property
   elicitation, then sends the task, properties and current Lean for synthesis.
-  Both inference calls count toward usage. The candidate replaces the Lean
-  buffer after checking. Save important work before generating.
-- Click an underlined phrase, its colored link, or press **Tab** on the
-  phrase to jump to Lean. Click a triangle or press **Tab** in a declaration
+  Each stage includes up to 16 KiB of recent logs from the selected revision.
+  Inference calls, including tool follow-ups, count toward usage.
+- Click anywhere in Intent to focus it. Click a colored link between panes
+  or press **Tab** on an underlined phrase to jump to Lean. Click a triangle or press **Tab** in a declaration
   to toggle its body. **Shift+Tab** switches editors. Use **Ctrl+Z** for undo.
 - Write a top-level declaration at column zero, indent continuations and end
   its first line with `-- @spec exact phrase`. The index uses literal,
   case-sensitive matches, falling back to the declaration name. It is a
   line-based outline and can miss attributes, nested syntax and multiline
   comments. Links express an interpretation for review.
-- **F6** sends just the Lean file to Functorial. **Page Up/Down** scroll the
-  agent log. **Esc** cancels waiting. **Ctrl+S** saves. **Ctrl+Q** quits.
+- **F6** sends just the Lean file to Functorial's compiler. Green indicates
+  successful compilation, red a failed check and gray an unchecked draft.
+  Scroll over each pane independently. **Page Up/Down** scroll the log.
+  **Esc** stops waiting for the newest job. **Ctrl+S** saves. **Ctrl+Q** quits.
+
+### Project history
+
+Each editor session has a private temporary SQLite workspace. **Ctrl+Z**
+and **Ctrl+Y** restore the intent, Lean, logs, feedback candidate and check
+state together. **F7** opens the branch tree. Use the mouse or select a
+revision with the arrows and press Enter. Editing there creates a new
+branch. Other branches stay available in F7.
+
+One generation and one compiler check can run concurrently while you
+edit. A result belongs to its starting revision. If you move on, find
+the result in F7. It cannot overwrite your draft or enter inference on
+another branch. Saving writes the selected document to JSON. **Closing
+the editor discards the temporary history**, including alternate branches.
+
+Ergo can request auxiliary Z3, Rocq or Dafny checks in chat and during
+F5 generation when the gateway has the [Nix service](services/nix/README.md)
+enabled. Endo sends the requested checker source to that service. Package
+resolution and execution happen remotely. F6 uses Lean directly.
 
 Use `endo auth login` before remote work. The spec harness uses no shell
 or file expansion. A successful check means the Lean service accepted the

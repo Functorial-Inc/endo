@@ -6,6 +6,7 @@ mod inference;
 mod kernel;
 mod lean;
 mod mention;
+mod nix;
 mod repl;
 mod session;
 mod shell;

@@ -1,3 +1,4 @@
+use super::project::{Project, Snapshot};
 use super::*;
 use crate::tui::{editor::Editor, highlight, theme::theme};
 use ratatui::{
@@ -11,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy)]
 enum Hit {
+    Revision(usize),
     Move(usize, usize),
     Jump(usize),
     Fold(usize),
@@ -24,6 +26,14 @@ struct Desk {
     hits: Vec<(Rect, Hit)>,
     vertical: Vec<(usize, usize, usize)>,
     logs: Vec<String>,
+    live: Vec<String>,
+    notice: String,
+    viewport: [usize; 2],
+    manual: [bool; 2],
+    areas: [Rect; 3],
+    graph: Vec<(i64, String)>,
+    selected: usize,
+    head: i64,
     scroll: u16,
     checked: Option<bool>,
     dirty: bool,
@@ -41,6 +51,37 @@ fn tint(i: usize) -> Color {
 }
 
 impl Desk {
+    fn snapshot(&self, id: &str) -> Snapshot {
+        Snapshot {
+            doc: self.doc(id),
+            logs: self.logs.clone(),
+            checked: self.checked,
+            sample: self.sample.clone(),
+            edits: self.edits,
+            folds: self.folds,
+            cursor: [self.editors[0].cur, self.editors[1].cur],
+            focus: self.focus,
+        }
+    }
+    fn restore(&mut self, s: Snapshot, saved: &Document) {
+        self.dirty = &s.doc != saved;
+        self.checked = s.checked;
+        self.sample = s.sample;
+        self.edits = s.edits;
+        self.folds = s.folds;
+        self.logs = s.logs;
+        self.scroll = 0;
+        self.focus = s.focus;
+        self.editors = Default::default();
+        for (i, txt) in [s.doc.spec, s.doc.lean].into_iter().enumerate() {
+            self.editors[i].text = txt.chars().collect();
+            self.editors[i].cur = s.cursor[i].min(self.editors[i].text.len());
+        }
+        self.open.clear();
+        self.manual = [false; 2];
+        self.notice.clear();
+        self.graph.clear();
+    }
     fn doc(&self, id: &str) -> Document {
         Document {
             id: id.into(),
@@ -54,6 +95,7 @@ impl Desk {
     }
     fn select(&mut self, p: usize, i: usize) {
         self.focus = p;
+        self.manual[p] = false;
         let e = &mut self.editors[p];
         let before = e.text.clone();
         e.finish_abbr();
@@ -65,6 +107,7 @@ impl Desk {
     }
     fn hit(&mut self, h: Hit) {
         match h {
+            Hit::Revision(_) => (),
             Hit::Move(p, i) => self.select(p, i),
             Hit::Jump(line) | Hit::Fold(line) => {
                 let i = self.editors[1]
@@ -103,6 +146,7 @@ impl Desk {
         }
     }
     fn edit(&mut self, key: KeyCode, paste: Option<String>) {
+        self.manual[self.focus] = false;
         if self.focus == 1 && !matches!(key, KeyCode::Up | KeyCode::Down) {
             let e = &self.editors[1];
             let line = e.text[..e.cur].iter().filter(|c| **c == '\n').count();
@@ -137,7 +181,7 @@ impl Desk {
                     }
                 }
             }
-            KeyCode::F(12) => e.undo(),
+
             _ => {
                 if let Some(s) = paste {
                     e.insert_str(
@@ -161,6 +205,10 @@ impl Desk {
         self.hits.clear();
         self.vertical.clear();
         let t = theme();
+        if !self.graph.is_empty() {
+            self.history(f);
+            return;
+        }
         f.render_widget(Block::default().style(t.base()), f.area());
         let [top, body, help] = Layout::vertical([
             Constraint::Length(1),
@@ -179,10 +227,10 @@ impl Desk {
             Constraint::Fill(1),
         ])
         .areas(main);
-        let (status, c) = match (busy, self.checked) {
-            (true, _) => ("◌ working", t.neural),
-            (_, Some(true)) => ("✓ compiled", t.good),
-            (_, Some(false)) => ("× check failed", t.bad),
+        self.areas = [nl, lean, log];
+        let (status, c) = match self.checked {
+            Some(true) => ("● Lean passed", t.good),
+            Some(false) => ("● Lean failed", t.bad),
             _ => ("○ unchecked", t.muted),
         };
         f.render_widget(
@@ -190,6 +238,12 @@ impl Desk {
                 Span::styled(" ∴ ENDO ", t.base().bg(t.neural).fg(t.on_pending).bold()),
                 Span::styled("  SPEC   ╱   ", t.dim()),
                 Span::styled(status, t.base().fg(c).bold()),
+                Span::styled(format!("   ⑂ {} ", self.head), t.dim()),
+                Span::styled(
+                    if busy { " ◌ running  Esc stop " } else { "" },
+                    t.base().fg(t.neural),
+                ),
+                Span::styled(self.notice.as_str(), t.base().fg(t.good)),
                 Span::styled(if self.dirty { "   • unsaved" } else { "" }, t.dim()),
             ]),
             top,
@@ -219,7 +273,10 @@ impl Desk {
             }
             let area = Rect::new(x, bridge.y, w, bridge.height);
             self.hits.push((area, Hit::Jump(d.line)));
-            f.render_widget(Span::styled(label, t.card().fg(tint(i)).bold()), area);
+            f.render_widget(
+                Span::styled(label, t.base().bg(t.panel).fg(tint(i)).bold()),
+                area,
+            );
             x += w;
         }
         if x == bridge.x {
@@ -241,20 +298,32 @@ impl Desk {
         let inner = b.inner(log);
         f.render_widget(b, log);
         if !inner.is_empty() {
-            let count = self.logs.len();
-            let lines = self
-                .logs
-                .iter()
-                .enumerate()
-                .flat_map(|(i, s)| {
-                    s.lines().map(move |l| {
-                        Line::styled(
-                            format!("  {l}"),
-                            if i + 1 == count { t.base() } else { t.dim() },
-                        )
-                    })
-                })
-                .collect::<Vec<_>>();
+            let mut lines = Vec::new();
+            for msg in self.logs.iter().chain(&self.live) {
+                let color = if msg.starts_with('×')
+                    || msg.starts_with("Lean failed")
+                    || msg.ends_with("unknown")
+                {
+                    t.bad
+                } else if msg.starts_with('✓') || msg.contains("compiled") {
+                    t.good
+                } else if msg.starts_with('0') || msg.starts_with('L') {
+                    t.lean
+                } else {
+                    t.neural
+                };
+                lines.push(Line::from(vec![
+                    " ◆ ".fg(color),
+                    Span::styled(
+                        msg.lines().next().unwrap_or_default(),
+                        t.base().fg(color).bold(),
+                    ),
+                ]));
+                if let Some((_, tail)) = msg.split_once('\n') {
+                    crate::tui::screen::answer(&mut lines, tail, t, inner.width as usize);
+                }
+                lines.push(Line::raw(""));
+            }
             let p = Paragraph::new(lines).wrap(Wrap { trim: false });
             let end = p
                 .line_count(inner.width)
@@ -269,19 +338,50 @@ impl Desk {
             "Save ~/.endo/reviews training JSON with spec, candidate, edits & diagnostics?\n0–3 rate Ergo, then 0–3 rate editor  ·  Esc cancel"
         } else if self.quit {
             "Unsaved changes · Ctrl-S save   Ctrl-Q again to discard"
-        } else if busy {
-            "Esc cancel   ·   PgUp/PgDn logs"
         } else {
-            " F5 generate   F6 check   Tab link/fold   ⇧Tab pane   ^S save   ^Q quit\n ^Z undo   PgUp/PgDn logs   ^G local feedback   Click term or ▸"
+            " F5 generate   F6 check   Tab link/fold   ⇧Tab pane   ^S save   ^Q quit\n ^Z undo   ^Y redo   F7 history   PgUp/PgDn logs   ^G feedback"
         };
         f.render_widget(
-            Paragraph::new(hint).style(t.card().fg(if self.rating || self.quit {
+            Paragraph::new(hint).style(t.base().bg(t.panel).fg(if self.rating || self.quit {
                 t.lean
             } else {
                 t.fg
             })),
             help,
         );
+    }
+
+    fn history(&mut self, f: &mut Frame) {
+        let t = theme();
+        let area = f.area();
+        f.render_widget(ratatui::widgets::Clear, area);
+        let block = Block::bordered()
+            .title(" ⑂ PROJECT HISTORY    ↑↓ select · Enter restore · Esc close ")
+            .style(t.base());
+        let a = block.inner(area);
+        f.render_widget(block, area);
+        let start = self
+            .selected
+            .saturating_sub(a.height as usize / 2)
+            .min(self.graph.len().saturating_sub(a.height as usize));
+        for (off, (i, (id, label))) in self
+            .graph
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(a.height.into())
+            .enumerate()
+        {
+            let r = Rect::new(a.x, a.y + off as u16, a.width, 1);
+            let style = if i == self.selected {
+                t.base().fg(t.neural).bg(t.panel).bold()
+            } else {
+                t.base()
+            };
+            let prefix = if *id == self.head { "●" } else { " " };
+            f.render_widget(Span::styled(format!(" {prefix} {label}"), style), r);
+            self.hits.push((r, Hit::Revision(i)));
+        }
     }
 
     fn pane(&mut self, f: &mut Frame, area: Rect, p: usize, ds: &[Decl]) {
@@ -355,17 +455,25 @@ impl Desk {
                 line += 1
             }
         }
-        let start = cursor
-            .map_or(0, |(_, r)| r.saturating_sub(a.height as usize / 2))
-            .min(rows.len().saturating_sub(a.height.into()));
+        let height = a.height as usize;
+        let mut start = self.viewport[p];
+        if !self.manual[p] {
+            if let Some((_, r)) = cursor {
+                if r < start {
+                    start = r
+                } else if r >= start + height {
+                    start = r + 1 - height
+                }
+            }
+        }
+        start = start.min(rows.len().saturating_sub(height));
+        self.viewport[p] = start;
         for (offset, &(i, _, decl, folded)) in
             rows.iter().skip(start).take(a.height.into()).enumerate()
         {
             let y = a.y + offset as u16;
             let row = Rect::new(a.x, y, a.width, 1);
-            if active && cursor.is_some_and(|(_, r)| r == start + offset) {
-                f.render_widget(Block::default().style(t.card()), row)
-            }
+            let current = active && cursor.is_some_and(|(_, r)| r == start + offset);
             if let Some(j) = decl {
                 let mark = if folded { "▸" } else { "▾" };
                 f.render_widget(
@@ -407,7 +515,7 @@ impl Desk {
                 };
                 let rect = Rect::new(x, y, (a.right() - x).min(2), 1);
                 f.render_widget(Span::styled(ch.to_string(), style), rect);
-                let hit = link.map_or(Hit::Move(p, k), |j| Hit::Jump(ds[j].line));
+                let hit = Hit::Move(p, k);
                 self.hits.push((
                     Rect::new(
                         x,
@@ -424,10 +532,22 @@ impl Desk {
                     Rect::new(a.right() - 1, y, 1, 1),
                 );
             }
+            if current {
+                // Terminals have no alpha channel. Blend a neutral gray over the palette.
+                let gray = match t.bg.unwrap_or(Color::Rgb(11, 16, 32)) {
+                    Color::Rgb(r, g, b) => {
+                        let mix = |v: u8| ((u16::from(v) * 4 + 130) / 5) as u8;
+                        Color::Rgb(mix(r), mix(g), mix(b))
+                    }
+                    _ => Color::DarkGray,
+                };
+                f.buffer_mut().set_style(row, Style::default().bg(gray));
+            }
             self.hits.push((row, Hit::Move(p, last)));
         }
+        self.hits.push((area, Hit::Move(p, e.text.len())));
         if active {
-            if let Some((x, r)) = cursor {
+            if let Some((x, r)) = cursor.filter(|(_, r)| (start..start + height).contains(r)) {
                 f.set_cursor_position((a.x + 4 + x as u16, a.y + (r - start) as u16));
             }
         }
@@ -460,111 +580,282 @@ fn feedback(d: &Desk, id: &str, model: u8, editor: u8) -> Result<PathBuf> {
 }
 
 pub(super) async fn run(path: PathBuf, doc: Document) -> Result<()> {
-    let mut terminal = ratatui::init();
-    let result = async {
-        execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
-        session(&mut terminal, path, doc).await
+    crate::tui::theme::follow_system();
+    let mut terminal = ratatui::try_init()?;
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+            ratatui::restore();
+        }
     }
-    .await;
-    let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
-    ratatui::restore();
-    result
+    let _restore = Restore;
+    execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    session(&mut terminal, path, doc).await
+}
+
+// Each task owns its input revision and transient log. A late result becomes
+// another child of that revision instead of overwriting the active document.
+struct Work {
+    base: i64,
+    generate: bool,
+    state: Snapshot,
+    log: Vec<String>,
+    rx: mpsc::UnboundedReceiver<EventMsg>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.task.abort()
+    }
+}
+
+impl Work {
+    fn start(base: i64, generate: bool, state: Snapshot) -> Self {
+        let input = state.doc.clone();
+        let context = state.context();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move {
+            let result = evaluate(input, generate, context, |s| {
+                let _ = tx.send(EventMsg::Log(s));
+            })
+            .await;
+            let _ = tx.send(EventMsg::Done(result));
+        });
+        Self {
+            base,
+            generate,
+            state,
+            log: vec![],
+            rx,
+            task,
+        }
+    }
+    fn poll(&mut self) -> Option<Result<Outcome>> {
+        loop {
+            match self.rx.try_recv() {
+                Ok(EventMsg::Log(msg)) => self.log.push(clean(&msg)),
+                Ok(EventMsg::Done(r)) => return Some(r),
+                Err(mpsc::error::TryRecvError::Empty) => return None,
+                Err(_) => return Some(Err(anyhow::anyhow!("task stopped"))),
+            }
+        }
+    }
+    fn commit(
+        &mut self,
+        result: Result<Outcome>,
+        enabled: bool,
+        project: &mut Project,
+        d: &mut Desk,
+        saved: &Document,
+    ) -> Result<()> {
+        let label = self.finish(result, enabled);
+        let follow = project.head == self.base && d.graph.is_empty() && !d.rating;
+
+        if follow {
+            let cursor = [d.editors[0].cur, d.editors[1].cur];
+            self.state.cursor[0] = cursor[0];
+            self.state.focus = d.focus;
+            if !self.generate {
+                self.state.cursor[1] = cursor[1]
+            }
+            project.record(self.base, &label, &self.state, true)?;
+            let open = std::mem::take(&mut d.open);
+            let manual = d.manual;
+            d.restore(std::mem::take(&mut self.state), saved);
+            if !self.generate {
+                d.open = open;
+                d.manual = manual
+            }
+        } else {
+            let n = project.record(self.base, &label, &self.state, false)?;
+            d.notice = format!("F7 · {label} on branch {n}");
+            if !d.graph.is_empty() {
+                let selected = d.graph[d.selected].0;
+                d.graph = project.graph()?;
+                d.selected = d
+                    .graph
+                    .iter()
+                    .position(|(id, _)| *id == selected)
+                    .unwrap_or_default();
+            }
+        }
+
+        Ok(())
+    }
+
+    fn finish(&mut self, result: Result<Outcome>, enabled: bool) -> String {
+        let s = &mut self.state;
+        s.logs.append(&mut self.log);
+        let label = if self.generate { "Ergo" } else { "Lean" };
+        match result {
+            Err(e) => {
+                if !self.generate {
+                    s.checked = None;
+                }
+                s.logs.push(clean(&format!("× {e:#}")));
+                format!("{label} · error")
+            }
+            Ok(out) => {
+                s.checked = Some(out.compiled);
+                let status = if out.compiled { "passed" } else { "failed" };
+                s.logs.push(format!(
+                    "{} Lean {status}\n{}",
+                    if out.compiled { "✓" } else { "×" },
+                    out.diagnostics
+                ));
+                if self.generate {
+                    let old = s.doc.clone();
+                    s.doc.lean = out.lean.clone();
+                    s.cursor[1] = 0;
+                    s.edits = 0;
+                    s.folds = 0;
+                    s.sample = enabled.then_some((old, out));
+                }
+                format!("{label} · {status}")
+            }
+        }
+    }
+}
+
+impl Desk {
+    fn mouse(&mut self, m: MouseEvent) {
+        let pos = (m.column, m.row).into();
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(&(_, h)) = self.hits.iter().find(|(r, _)| r.contains(pos)) {
+                    self.hit(h)
+                }
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = m.kind == MouseEventKind::ScrollUp;
+                if let Some(i) = self.areas.iter().position(|r| r.contains(pos)) {
+                    if i == 2 {
+                        self.scroll = self.scroll.saturating_add_signed(if up { 3 } else { -3 });
+                    } else {
+                        self.manual[i] = true;
+                        self.viewport[i] =
+                            self.viewport[i].saturating_add_signed(if up { -3 } else { 3 });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn graph_event(&mut self, event: Event) -> Option<i64> {
+        let mut choose = false;
+        let step = match event {
+            Event::Key(k) => match k.code {
+                KeyCode::Esc | KeyCode::F(7) => {
+                    self.graph.clear();
+                    return None;
+                }
+                KeyCode::Enter => {
+                    choose = true;
+                    0
+                }
+                KeyCode::Up => -1,
+                KeyCode::Down => 1,
+                KeyCode::PageUp => -10,
+                KeyCode::PageDown => 10,
+                _ => 0,
+            },
+            Event::Mouse(m) => match m.kind {
+                MouseEventKind::ScrollUp => -3,
+                MouseEventKind::ScrollDown => 3,
+                MouseEventKind::Down(MouseButton::Left) => {
+                    if let Some((_, Hit::Revision(i))) = self
+                        .hits
+                        .iter()
+                        .find(|(r, _)| r.contains((m.column, m.row).into()))
+                    {
+                        self.selected = *i;
+                        choose = true;
+                    }
+                    0
+                }
+                _ => 0,
+            },
+            _ => 0,
+        };
+        self.selected = self
+            .selected
+            .saturating_add_signed(step)
+            .min(self.graph.len() - 1);
+        choose.then(|| self.graph[self.selected].0)
+    }
 }
 
 async fn session(
     terminal: &mut ratatui::DefaultTerminal,
     path: PathBuf,
-    doc: Document,
+    mut saved: Document,
 ) -> Result<()> {
     let mut d = Desk::default();
-    for (e, s) in d.editors.iter_mut().zip([doc.spec, doc.lean]) {
-        e.text = s.chars().collect();
+    let id = saved.id.clone();
+    for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
+        e.text = s.chars().collect()
     }
-    let id = doc.id;
-    d.log(format!("◇  {}", path.display()));
-    d.log("Write a task, then F5 to send intent + Lean to Ergo. Review links and assumptions. F6 checks your edits.");
-    let mut job: Option<tokio::task::JoinHandle<()>> = None;
-    let mut rx = mpsc::unbounded_channel().1;
-    let mut generating = false;
-
+    d.log("Write a task, then F5 to synthesize. F6 checks only Lean.");
+    d.notice = clean(&path.file_name().unwrap_or_default().to_string_lossy());
+    let mut project = Project::new(&path, &d.snapshot(&id))?;
+    let mut jobs: Vec<Work> = vec![];
+    let mut typing = None;
     let enabled = !std::env::var("ENDO_FEEDBACK").is_ok_and(|s| s.eq_ignore_ascii_case("off"));
     loop {
-        while let Ok(msg) = rx.try_recv() {
-            match msg {
-                EventMsg::Log(s) => d.log(s),
-                EventMsg::Done(result) => {
-                    job = None;
-                    match result {
-                        Err(e) => d.log(format!("× {e:#}")),
-                        Ok(out) => {
-                            d.checked = Some(out.compiled);
-                            d.log(out.diagnostics.clone());
-                            if generating {
-                                let input = d.doc(&id);
-                                d.editors[1].set(&out.lean);
-                                d.select(1, 0);
-                                d.open.clear();
-                                d.dirty = true;
-                                d.edits = 0;
-                                d.folds = 0;
-                                if enabled {
-                                    d.sample = Some((input, out))
-                                }
-                            }
-                        }
-                    }
+        d.live.clear();
+        let mut i = 0;
+        while i < jobs.len() {
+            if let Some(result) = jobs[i].poll() {
+                let mut work = jobs.remove(i);
+                work.commit(result, enabled, &mut project, &mut d, &saved)?;
+                typing = None;
+            } else {
+                if jobs[i].base == project.head {
+                    d.live.extend(jobs[i].log.iter().cloned());
                 }
+                i += 1;
             }
         }
-        let ds = d.doc(&id).declarations();
-        terminal.draw(|f| d.draw(f, &ds, job.is_some()))?;
-        if job.is_some() && !poll(Duration::from_millis(80))? {
+        d.head = project.head;
+        let before = d.doc(&id);
+        let ds = before.declarations();
+        terminal.draw(|f| d.draw(f, &ds, !jobs.is_empty()))?;
+        if !poll(Duration::from_millis(if jobs.is_empty() {
+            500
+        } else {
+            80
+        }))? {
             continue;
         }
         let event = read()?;
-        if job.is_some() {
-            if let Event::Key(k) = event {
-                match k.code {
-                    KeyCode::PageUp => d.scroll = d.scroll.saturating_add(4),
-                    KeyCode::PageDown => d.scroll = d.scroll.saturating_sub(4),
-                    _ => {}
-                }
-            }
-            if matches!(
-                event,
-                Event::Key(KeyEvent {
-                    code: KeyCode::Esc,
-                    ..
-                })
-            ) {
-                job.take().unwrap().abort();
-                rx.close();
-                rx = mpsc::unbounded_channel().1;
-                d.log("Cancelled");
+        if matches!(event,Event::Key(k) if k.kind==KeyEventKind::Release) {
+            continue;
+        }
+        if !d.graph.is_empty() {
+            if let Some(n) = d.graph_event(event) {
+                d.restore(project.checkout(n)?, &saved)
             }
             continue;
         }
         if d.rating {
             if let Event::Key(k) = event {
-                if k.kind == KeyEventKind::Release {
-                    continue;
-                }
                 match k.code {
                     KeyCode::Esc => {
                         d.rating = false;
-                        d.model_score = None;
+                        d.model_score = None
                     }
                     KeyCode::Char(c @ '0'..='3') => {
                         let n = c as u8 - b'0';
                         if let Some(m) = d.model_score.take() {
-                            match feedback(&d, &id, m, n) {
-                                Ok(p) => d.log(format!("Saved locally · {}", p.display())),
-                                Err(e) => d.log(format!("{e:#}")),
-                            }
+                            d.notice = match feedback(&d, &id, m, n) {
+                                Ok(_) => "Saved local feedback".into(),
+                                Err(e) => clean(&e.to_string()),
+                            };
                             d.rating = false;
                         } else {
-                            d.model_score = Some(n);
-                            d.log("Now rate the editor 0–3")
+                            d.model_score = Some(n)
                         }
                     }
                     _ => {}
@@ -573,75 +864,123 @@ async fn session(
             continue;
         }
         let discard = d.quit;
+        let text = matches!(
+            event,
+            Event::Key(KeyEvent {
+                code: KeyCode::Char(_) | KeyCode::Backspace,
+                ..
+            })
+        );
+        if !text {
+            typing = None
+        }
         if matches!(event, Event::Key(_) | Event::Paste(_)) {
             d.quit = false
         }
         match event {
-            Event::Mouse(m) if m.kind == MouseEventKind::Down(MouseButton::Left) => {
-                if let Some(&(_, hit)) = d
-                    .hits
-                    .iter()
-                    .find(|(r, _)| r.contains((m.column, m.row).into()))
-                {
-                    d.hit(hit)
-                }
-            }
+            Event::Mouse(m) => d.mouse(m),
             Event::Paste(s) => d.edit(KeyCode::Null, Some(s)),
-            Event::Key(k) if k.kind != KeyEventKind::Release => {
-                if k.modifiers.contains(KeyModifiers::CONTROL) {
-                    match k.code {
-                        KeyCode::Char('q' | 'c') => {
-                            if !d.dirty || discard {
-                                return Ok(());
-                            } else {
-                                d.quit = true
-                            }
-                        }
-                        KeyCode::Char('s') => match d.doc(&id).save(&path) {
-                            Ok(()) => {
-                                d.dirty = false;
-                                d.log(format!("Saved · {}", path.display()))
-                            }
-                            Err(e) => d.log(format!("{e:#}")),
-                        },
-                        KeyCode::Char('z') => d.edit(KeyCode::F(12), None),
-                        KeyCode::Char('g') => {
-                            if d.sample.is_some() {
-                                d.rating = true
-                            } else {
-                                d.log("Feedback unavailable · requires generation and ENDO_FEEDBACK enabled")
-                            }
-                        }
-                        _ => {}
-                    }
-                    continue;
-                }
+            Event::Key(k) if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                typing = None;
                 match k.code {
-                    KeyCode::BackTab => d.focus = 1 - d.focus,
-                    KeyCode::Tab => d.tab(&ds),
-                    KeyCode::PageUp => d.scroll = d.scroll.saturating_add(4),
-                    KeyCode::PageDown => d.scroll = d.scroll.saturating_sub(4),
-                    KeyCode::F(5 | 6) => {
-                        generating = k.code == KeyCode::F(5);
-                        let input = d.doc(&id);
-                        let (tx, r) = mpsc::unbounded_channel();
-                        rx = r;
-                        job = Some(tokio::spawn(async move {
-                            let result = evaluate(input, generating, |s| {
-                                let _ = tx.send(EventMsg::Log(s));
-                            })
-                            .await;
-                            let _ = tx.send(EventMsg::Done(result));
-                        }));
+                    KeyCode::Char('q' | 'c') => {
+                        if !d.dirty || discard {
+                            return Ok(());
+                        } else {
+                            d.quit = true
+                        }
                     }
-                    code => d.edit(code, None),
+                    KeyCode::Char('s') => match before.save(&path) {
+                        Ok(()) => {
+                            saved = before;
+                            d.dirty = false;
+                            d.notice = "Saved".into()
+                        }
+                        Err(e) => d.notice = clean(&e.to_string()),
+                    },
+                    KeyCode::Char('z' | 'y') => {
+                        if let Some(n) = project.adjacent(k.code == KeyCode::Char('y'))? {
+                            d.restore(project.checkout(n)?, &saved);
+                        }
+                    }
+                    KeyCode::Char('g') => {
+                        if d.sample.is_some() {
+                            d.rating = true
+                        } else {
+                            d.notice = "No feedback candidate".into()
+                        }
+                    }
+                    _ => {}
                 }
+                continue;
             }
+            Event::Key(k) => match k.code {
+                KeyCode::Esc => {
+                    if jobs.pop().is_some() {
+                        d.notice = "Cancelled".into()
+                    }
+                }
+                KeyCode::BackTab => {
+                    d.focus = 1 - d.focus;
+                    d.manual[d.focus] = false
+                }
+                KeyCode::Tab => d.tab(&ds),
+                KeyCode::PageUp => d.scroll = d.scroll.saturating_add(4),
+                KeyCode::PageDown => d.scroll = d.scroll.saturating_sub(4),
+                KeyCode::F(7) => {
+                    d.graph = project.graph()?;
+                    d.selected = d
+                        .graph
+                        .iter()
+                        .position(|(id, _)| *id == project.head)
+                        .unwrap_or_default();
+                }
+                KeyCode::F(5 | 6) => {
+                    let generate = k.code == KeyCode::F(5);
+                    if jobs.iter().any(|j| j.generate == generate) {
+                        d.notice = "Already running · Esc stops most recent".into();
+                    } else {
+                        d.notice.clear();
+                        d.scroll = 0;
+                        jobs.push(Work::start(project.head, generate, d.snapshot(&id)));
+                    }
+                }
+                code => d.edit(code, None),
+            },
             _ => {}
+        }
+        if d.doc(&id) != before {
+            let state = d.snapshot(&id);
+            d.dirty = state.doc != saved;
+            let (name, source) = if d.focus == 0 {
+                ("Intent", &state.doc.spec)
+            } else {
+                ("Lean", &state.doc.lean)
+            };
+            let label = format!(
+                "{name} · {}",
+                clean(source)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(42)
+                    .collect::<String>()
+            );
+            let now = std::time::Instant::now();
+            if text
+                && typing.is_some_and(|(p, last)| {
+                    p == d.focus && now.duration_since(last) < Duration::from_millis(750)
+                })
+            {
+                project.amend_typing(&label, &state)?;
+            } else {
+                project.record(project.head, &label, &state, true)?;
+            }
+            typing = text.then_some((d.focus, now));
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,4 +1039,95 @@ fn demo_renders_linked_signatures() {
 
     assert!(screen.contains("Double ↘ twice") && screen.contains("theorem twice_even"));
     assert!(!screen.contains("exact ⟨n"));
+}
+
+#[cfg(test)]
+mod interaction {
+    use super::*;
+    use ratatui::backend::TestBackend;
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn click_focus_scroll_and_selection_follow_the_viewport() {
+        let mut d = Desk::default();
+        d.editors[0].set(&"linked word\n".repeat(40));
+        d.editors[1].set("def x := 1 -- @spec linked");
+        d.select(0, 0);
+        let ds = d.doc("").declarations();
+        let mut t = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        t.draw(|f| d.draw(f, &ds, true)).unwrap();
+        let b = t.backend().buffer();
+        assert_ne!(b[(5, 2)].bg, theme().pending);
+        assert_ne!(b[(5, 2)].bg, b[(5, 3)].bg);
+        d.select(1, 0);
+        d.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 6, 2));
+        assert_eq!((d.focus, d.editors[0].cur), (0, 1));
+        d.mouse(mouse(MouseEventKind::ScrollDown, 6, 2));
+        t.draw(|f| d.draw(f, &ds, true)).unwrap();
+        assert_eq!(d.viewport[0], 3);
+        d.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, 2));
+        assert_eq!(d.editors[0].cur, 36);
+        d.mouse(mouse(MouseEventKind::ScrollUp, 118, 3));
+        assert_eq!(d.scroll, 3);
+        d.select(1, 0);
+        d.mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2, 2));
+        assert_eq!(d.focus, 0);
+    }
+
+    #[tokio::test]
+    async fn late_generation_is_a_sibling_and_never_leaks_into_new_inference() {
+        let mut d = Desk::default();
+        let saved = d.doc("");
+        let mut p = Project::new(Path::new("demo"), &d.snapshot("")).unwrap();
+        d.edit(KeyCode::Char('x'), None);
+        let base = p.record(p.head, "intent", &d.snapshot(""), true).unwrap();
+        let mut task = Work {
+            base,
+            generate: true,
+            state: d.snapshot(""),
+            log: vec!["only old branch".into()],
+            rx: mpsc::unbounded_channel().1,
+            task: tokio::spawn(std::future::pending()),
+        };
+        d.edit(KeyCode::Char('y'), None);
+        let edited = p.record(base, "changed", &d.snapshot(""), true).unwrap();
+        let response = Outcome {
+            claims: vec![],
+            lean: "def x := 1".into(),
+            compiled: true,
+            diagnostics: "accepted".into(),
+            request_id: None,
+            properties: String::new(),
+            env: "test".into(),
+        };
+        task.commit(Ok(response), true, &mut p, &mut d, &saved)
+            .unwrap();
+        assert_eq!(p.head, edited);
+        assert_eq!(d.doc("").spec, "xy");
+        assert!(d.doc("").lean.is_empty() && d.checked.is_none() && d.logs.is_empty());
+        d.restore(p.checkout(edited + 1).unwrap(), &saved);
+        assert_eq!(d.doc("").spec, "x");
+        assert_eq!(d.doc("").lean, "def x := 1");
+        assert!(d.sample.is_some() && d.snapshot("").context().contains("only old branch"));
+        d.restore(
+            p.checkout(p.adjacent(false).unwrap().unwrap()).unwrap(),
+            &saved,
+        );
+        assert!(d.sample.is_none() && d.snapshot("").context().is_empty());
+        assert!(d.doc("").lean.is_empty() && d.checked.is_none());
+        d.restore(
+            p.checkout(p.adjacent(true).unwrap().unwrap()).unwrap(),
+            &saved,
+        );
+        assert!(d.snapshot("").context().contains("accepted"));
+        assert_eq!(d.checked, Some(true));
+    }
 }

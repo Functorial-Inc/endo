@@ -29,6 +29,7 @@ pub fn definitions() -> Value {
         tool("edit_file", "Replace one exact, unique occurrence of old with new.",
              json!({"path":s,"old":s,"new":s}), &["path","old","new"]),
         tool("shell", "Run a shell command in the working directory. Use lean_check for Lean.", json!({"command":s}), &["command"]),
+        crate::nix::definition(),
         tool("lean_check", "Compile Lean 4. Give either path to a file or code including its imports. Returns diagnostics and #check output. A reported sorry fails the check.",
              json!({"path":s,"code":s}), &[])
     ])
@@ -98,6 +99,7 @@ pub async fn call(root: &Path, id: &Gateway, name: &str, args: &Value) -> Result
     };
     let file = || path(root, arg("path")?);
     let result = match name {
+        "nix_check" => crate::nix::check(id, args).await?,
         "list_dir" => {
             let mut names = Vec::new();
             for item in fs::read_dir(file()?)? {

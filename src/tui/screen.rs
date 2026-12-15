@@ -21,7 +21,7 @@ fn human(n: u64) -> String {
     }
 }
 
-fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: usize) {
+pub(crate) fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: usize) {
     let mut line = Line::raw(" ");
     let mut block = None;
     let mut source = highlight::LeanState::default();

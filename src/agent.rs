@@ -119,7 +119,7 @@ impl Agent {
             .model
             .as_ref()
             .context("model unavailable. Select one with /models NAME.")?;
-        let system = json!({"role":"system", "content":PROMPT});
+        let system = json!({"role":"system", "content":format!("{PROMPT} {}",crate::nix::PROMPT)});
         let tools = tools::definitions();
         let prompt = format!("{notes}{}", mention::expand(&prompt, &self.root)?);
         let mut turn = vec![json!({"role":"user", "content":prompt})];

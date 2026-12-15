@@ -80,11 +80,25 @@ impl State {
                 assert_eq!(req["model"], "ergo-1.0");
                 assert_eq!(req["stream"], true);
                 assert_eq!(req["max_tokens"], 16000);
-                if req.get("tools").is_none() {
+                if req["tools"].as_array().is_some_and(|t| t.len() == 1) {
+                    assert_eq!(req["tools"][0]["function"]["name"], "nix_check");
                     let user: Value =
                         serde_json::from_str(req["messages"][1]["content"].as_str().unwrap())
                             .unwrap();
                     assert_eq!(user["spec"], "zero");
+                    assert_eq!(user["history"], "");
+                    if user.get("properties").is_none() {
+                        if req["messages"].as_array().unwrap().len() == 2 {
+                            let call = json!({"index":0,"id":"solver","type":"function","function":{"name":"nix_check","arguments":json!({"tool":"z3","code":"(check-sat)"}).to_string()}});
+                            let event = json!({"choices":[{"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
+                            return format!("data: {event}\n\ndata: [DONE]\n\n").into_response();
+                        }
+                        assert_eq!(req["messages"][3]["tool_call_id"], "solver");
+                        assert!(req["messages"][3]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("sat"));
+                    }
                     let content = if user.get("properties").is_some() {
                         assert_eq!(user["properties"], "zero is neutral");
                         format!("{CODE} -- @spec zero")
@@ -120,6 +134,14 @@ impl State {
                     format!("data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
                 )
                     .into_response();
+            }
+            "/lean/v1/nix/check" => {
+                assert_eq!(bearer(), "Bearer second");
+                assert_eq!(
+                    serde_json::from_str::<Value>(&body).unwrap(),
+                    json!({"tool":"z3","code":"(check-sat)"})
+                );
+                json!({"success":true,"output":"sat"})
             }
             "/lean/v1/eval" => {
                 assert_eq!(bearer(), "Bearer second");
