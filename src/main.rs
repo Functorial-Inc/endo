@@ -1,10 +1,13 @@
 mod accounting;
 mod agent;
 mod auth;
+mod build;
 mod inference;
 mod kernel;
 mod lean;
 mod mention;
+mod repl;
+mod session;
 mod shell;
 mod tools;
 mod tui;
@@ -13,7 +16,7 @@ mod update;
 use agent::{Agent, Update};
 use anyhow::{ensure, Result};
 use auth::Gateway;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
@@ -45,7 +48,62 @@ enum Command {
         staging: bool,
     },
     /// Check Lean code from an argument or stdin without asking the model
-    Lean { code: Option<String> },
+    #[command(args_conflicts_with_subcommands = true)]
+    Lean {
+        #[command(subcommand)]
+        command: Option<LeanCommand>,
+        code: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum LeanCommand {
+    /// Run Lean inputs one after another, each on the environment the last one left
+    Repl {
+        /// The Lean environment: a toolchain key, or a finished build's key
+        #[arg(long)]
+        env: Option<String>,
+    },
+    /// Build a Lake project from a git repository on the cluster
+    Build(BuildArgs),
+}
+
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
+struct BuildArgs {
+    #[command(subcommand)]
+    command: Option<BuildCommand>,
+    /// An https:// git repository, such as https://github.com/AxiomMath/CFSG
+    git: Option<String>,
+    /// A branch, tag or commit. The remote's HEAD when omitted
+    #[arg(long)]
+    rev: Option<String>,
+    /// A Lake target to build. Repeat for more; the lakefile's defaults when omitted
+    #[arg(long = "target", value_name = "TARGET")]
+    targets: Vec<String>,
+    /// A build size your account may use
+    #[arg(long)]
+    size: Option<String>,
+    /// Follow the build until it ends
+    #[arg(long)]
+    watch: bool,
+}
+
+#[derive(Subcommand)]
+enum BuildCommand {
+    /// Show a build
+    Status {
+        id: String,
+        /// Follow the build until it ends
+        #[arg(long)]
+        watch: bool,
+    },
+    /// Print the end of a build's log
+    Log { id: String },
+    /// List your builds
+    List,
+    /// Stop a running build. Its volume is kept, so the same build resumes
+    Cancel { id: String },
 }
 
 #[derive(Subcommand)]
@@ -76,7 +134,50 @@ fn input(mut s: String) -> Result<String> {
     Ok(s)
 }
 
-async fn run(cli: Cli) -> Result<()> {
+async fn lean_build(args: BuildArgs) -> Result<ExitCode> {
+    let gw = Gateway::open(false)?;
+    match (args.command, args.git) {
+        (Some(BuildCommand::Status { id, watch }), _) => build::status(&gw, &id, watch).await,
+        (Some(BuildCommand::Log { id }), _) => build::log(&gw, &id).await,
+        (Some(BuildCommand::List), _) => build::list(&gw).await,
+        (Some(BuildCommand::Cancel { id }), _) => build::cancel(&gw, &id).await,
+        (None, Some(git)) => {
+            build::start(
+                &gw,
+                build::Start {
+                    git,
+                    rev: args.rev,
+                    targets: args.targets,
+                    size: args.size,
+                    watch: args.watch,
+                },
+            )
+            .await
+        }
+        (None, None) => anyhow::bail!("give a git repository, or status, log, list or cancel"),
+    }
+}
+
+async fn run(cli: Cli) -> Result<ExitCode> {
+    match cli.command {
+        Some(Command::Lean {
+            command: Some(LeanCommand::Build(args)),
+            ..
+        }) => lean_build(args).await,
+        Some(Command::Lean {
+            command: Some(LeanCommand::Repl { env }),
+            ..
+        }) => repl::run(&Gateway::open(false)?, env).await,
+        cmd => run_once(Cli {
+            command: cmd,
+            ..cli
+        })
+        .await
+        .map(|()| ExitCode::SUCCESS),
+    }
+}
+
+async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {
@@ -96,7 +197,7 @@ async fn run(cli: Cli) -> Result<()> {
         },
         Some(Command::Accounting) => accounting::report(),
         Some(Command::Update { staging }) => update::run(staging).await,
-        Some(Command::Lean { code }) => {
+        Some(Command::Lean { code, .. }) => {
             println!(
                 "{}",
                 lean::check(&Gateway::open(false)?, &input(code.unwrap_or_default())?).await?
@@ -151,18 +252,29 @@ async fn run(cli: Cli) -> Result<()> {
     }
 }
 
+fn failed(e: anyhow::Error) -> ExitCode {
+    eprintln!("error: {}", auth::clean(&format!("{e:#}")));
+    ExitCode::FAILURE
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
-    let exit = tokio::select! {
-        result = run(cli) => match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("error: {}", auth::clean(&format!("{e:#}")));
-                ExitCode::FAILURE
-            }
-        },
-        _ = tokio::signal::ctrl_c() => ExitCode::from(130),
+    // Ctrl-C in the REPL stops the running input, and the REPL ends its session itself.
+    let repl = matches!(
+        cli.command,
+        Some(Command::Lean {
+            command: Some(LeanCommand::Repl { .. }),
+            ..
+        })
+    );
+    let exit = if repl {
+        run(cli).await.unwrap_or_else(failed)
+    } else {
+        tokio::select! {
+            result = run(cli) => result.unwrap_or_else(failed),
+            _ = tokio::signal::ctrl_c() => ExitCode::from(130),
+        }
     };
     auth::finish_refresh().await;
     exit

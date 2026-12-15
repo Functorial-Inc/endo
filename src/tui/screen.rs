@@ -148,6 +148,7 @@ impl Chat {
             Line::from(vec![
                 " ⟳ ".fg(th.neural).bold(),
                 "Endo".bold(),
+                concat!(" v", env!("CARGO_PKG_VERSION")).fg(th.muted),
                 "  ·  ".fg(th.muted),
                 self.model.as_str().fg(th.muted),
             ])

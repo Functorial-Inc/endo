@@ -1,12 +1,22 @@
 //! Both the agent and `endo lean` send a complete file to Functorial.
-use crate::auth::{checked, clean, read_capped, Gateway};
+//! `endo lean repl` keeps a session instead (`session.rs`, `repl.rs`), and `endo lean build`
+//! builds a whole Lake project on the cluster (`build.rs`).
+use crate::auth::{checked, clean, read_capped, retry_after, Gateway};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
 
-const DEFAULT_ENV: &str = "v4.35.0-56a005855ea1";
+pub const DEFAULT_ENV: &str = "v4.35.0-56a005855ea1";
 const LIMIT: usize = 4 * 1024 * 1024;
+
+/// The Lean environment: `--env`, else `LEAN_ENV`, else the default toolchain with Mathlib.
+pub fn env_key(flag: Option<String>) -> String {
+    flag.or_else(|| std::env::var("LEAN_ENV").ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_ENV.into())
+}
 
 pub async fn check(id: &Gateway, code: &str) -> Result<String> {
     ensure!(!code.trim().is_empty(), "empty Lean input");
@@ -21,20 +31,14 @@ pub async fn check(id: &Gateway, code: &str) -> Result<String> {
 }
 
 async fn evaluate(id: &Gateway, code: &str) -> Result<String> {
-    let env = std::env::var("LEAN_ENV").unwrap_or_else(|_| DEFAULT_ENV.into());
+    let env = env_key(None);
     let body = json!({"env":env, "code":code});
     let mut delay = 2;
     loop {
         let r = id.post("/lean/v1/eval", &body, "application/json").await?;
         // A busy pool has no available worker yet. No code has run.
         if r.status() == 503 && delay <= 32 {
-            let secs = r
-                .headers()
-                .get("retry-after")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|s| s.parse::<u64>().ok())
-                .unwrap_or(delay)
-                .min(30);
+            let secs = retry_after(&r).unwrap_or(delay).min(30);
             tokio::time::sleep(Duration::from_secs(secs)).await;
             delay *= 2;
             continue;

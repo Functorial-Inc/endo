@@ -1,6 +1,6 @@
 # Endo
 
-Endo is a terminal agent for Lean 4. It reads and edits files in the current directory and checks proofs through Functorial. You don’t need Lean installed.
+Endo is a terminal agent for specification engineering.
 
 ```sh
 cargo install --locked --path .
@@ -13,7 +13,7 @@ Start in a trusted project. **The agent can run shell commands with your permiss
 
 - **Enter** sends. **Alt+Enter** adds a line. **Esc** stops work and keeps edits on disk.
 - Type `/` for commands, `@file` to attach text, or `!command` to run a shell command. Its output goes with your next message.
-- **Tab** completes commands, files and Lean abbreviations such as `\forall` → ∀ and `\N` → ℕ. **Ctrl+A/E** moves to line start/end. **Alt+Backspace** cuts a word and **Ctrl+Y** pastes it back.
+- **Tab** completes commands, files and Lean abbreviations. Every abbreviation of the Lean 4 VS Code extension works as you type, such as `\forall` → ∀, `\bbZ` → ℤ, `\^2` → ² and `\<>` → ⟨⟩. **Ctrl+A/E** moves to line start/end. **Alt+Backspace** cuts a word and **Ctrl+Y** pastes it back.
 
 `/models` lists models and prices. `/effort` sets reasoning effort. `/restart` reloads Endo with this conversation. `/clear` forgets the conversation and keeps session spend. `/help` lists keys. `/quit` exits.
 
@@ -27,6 +27,8 @@ endo auth login
 endo auth status
 endo run 'Prove ∀ n : Nat, n + 0 = n and check it in Lean.'
 endo lean < Proof.lean
+endo lean repl
+endo lean build https://github.com/AxiomMath/CFSG --watch
 endo accounting
 endo auth logout
 ```
@@ -35,4 +37,8 @@ endo auth logout
 
 `endo run` and `endo lean` accept an argument or stdin. Functorial checks a single Lean file with Mathlib available. A reported `sorry` fails the check.
 
-`endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`. Set `ENDO_HISTORY=` to disable history on disk.
+`endo lean repl` runs each input on the environment the last good input left, in a Lean session on the cluster. A failed input changes nothing. The prompt highlights Lean, converts abbreviations, and adds a line while the input is unfinished; an empty line ends an indented block. `:help` lists `:reset`, `:load FILE`, `:env KEY` and `:quit`. Ctrl+C stops a running input. Piped input runs line by line and exits non-zero if any line failed.
+
+`endo lean build URL` builds a Lake project from git on the cluster. `--rev` takes a branch, tag or commit (default: the remote's HEAD), `--target` picks Lake targets, and `--watch` follows it. `endo lean build status|log|cancel ID` and `endo lean build list` manage builds. A finished build prints its environment key, which `endo lean repl --env KEY` opens.
+
+`endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.

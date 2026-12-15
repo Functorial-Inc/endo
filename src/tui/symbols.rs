@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn the_table_is_the_lean_one() {
-        assert_eq!(INPUT.len(), 2075);
+        assert_eq!(INPUT.len(), 2078);
         assert!(INPUT.values().all(|v| !v.is_empty()));
         for (name, want) in [
             ("N", "ℕ"),
@@ -112,6 +112,113 @@ mod tests {
         assert_eq!(symbol("<>"), Some((vec!['⟨'], vec!['⟩'])));
         assert_eq!(symbol(""), None);
         assert_eq!(symbol("zzzz"), None);
+    }
+
+    /// What typing `text` into the input box leaves there.
+    fn typed(text: &str) -> String {
+        let mut e = super::super::editor::Editor::default();
+        for c in text.chars() {
+            e.insert(c);
+        }
+        e.string()
+    }
+
+    #[test]
+    fn every_name_typed_then_a_space_becomes_its_symbol() {
+        // A space extends no name, so it ends every one of them, also those that are the start
+        // of a longer name (\N of \Nat, \to of \top), and the symbol is what the table says.
+        // Where the symbol holds $CURSOR, the space lands there.
+        let mut wrong = Vec::new();
+        for (name, value) in INPUT.iter() {
+            assert!(!is_prefix(&format!("{name} ")) || name == "+", "{name:?}");
+            let (before, after) = value.split_once("$CURSOR").unwrap_or((value, ""));
+            let want = format!("{before} {after}");
+            let got = typed(&format!("\\{name} "));
+            if got != want {
+                wrong.push((name.clone(), got, want));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} of {}: {:?}",
+            wrong.len(),
+            INPUT.len(),
+            &wrong[..wrong.len().min(20)]
+        );
+        // The names that come from Lean's own table are all there, as Lean has them.
+        let lean: BTreeMap<String, String> =
+            serde_json::from_str(include_str!("abbreviations.json")).unwrap();
+        assert_eq!(lean.len(), 1865);
+        assert!(lean.iter().all(|(k, v)| INPUT.get(k) == Some(v)));
+    }
+
+    #[test]
+    fn the_symbols_mathematicians_type_most() {
+        for (input, want) in [
+            // Number systems, short and long.
+            ("\\bbZ", "ℤ"),
+            ("\\bbN", "ℕ"),
+            ("\\bbR", "ℝ"),
+            ("\\bbQ", "ℚ"),
+            ("\\bbC", "ℂ"),
+            ("\\N ", "ℕ "),
+            ("\\Z ", "ℤ "),
+            ("\\R ", "ℝ "),
+            // Superscripts and subscripts: digits, letters, signs.
+            ("x\\^2", "x²"),
+            ("x\\^n ", "xⁿ "),
+            ("x\\^i ", "xⁱ "),
+            ("x\\^-\\^1", "x⁻¹"),
+            ("x\\^-1", "x⁻¹"),
+            ("x\\^+ ", "x⁺ "),
+            ("a\\_1", "a₁"),
+            ("a\\_0", "a₀"),
+            ("a\\_i", "aᵢ"),
+            ("a\\_n", "aₙ"),
+            ("a\\_+", "a₊"),
+            ("a\\_- ", "a₋ "),
+            ("a\\_w", "a₝"),
+            // Greek.
+            ("\\alpha", "α"),
+            ("\\a ", "α "),
+            ("\\b ", "β "),
+            ("\\G ", "Γ "),
+            ("\\epsilon", "ε"),
+            ("\\lambda", "λ"),
+            ("\\Sigma", "Σ"),
+            // Arrows and logic.
+            ("\\to ", "→ "),
+            ("\\r ", "→ "),
+            ("\\l ", "← "),
+            ("\\iff", "↔"),
+            ("\\mapsto", "↦"),
+            ("\\forall", "∀"),
+            ("\\exists", "∃"),
+            ("\\and ", "∧ "),
+            ("\\or ", "∨ "),
+            ("\\neg", "¬"),
+            ("\\ne ", "≠ "),
+            ("\\le ", "≤ "),
+            ("\\ge ", "≥ "),
+            ("\\in ", "∈ "),
+            ("\\sub ", "⊆ "),
+            ("\\comp ", "∘ "),
+            ("\\x ", "× "),
+            ("\\\\", "\\"),
+        ] {
+            assert_eq!(typed(input), want, "{input}");
+        }
+        // Brackets leave the cursor between them, so typing goes inside.
+        for (input, want) in [
+            ("\\<>x", "⟨x⟩"),
+            ("\\[[]]x", "⟦x⟧"),
+            ("\\f<<>>x", "«x»"),
+            ("\\norm x", "‖ x‖"),
+            ("\\{{}}x", "⦃x⦄"),
+            ("\\floor x", "⌊ x⌋"),
+        ] {
+            assert_eq!(typed(input), want, "{input}");
+        }
     }
 
     #[test]

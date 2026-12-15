@@ -444,7 +444,7 @@ impl Editor {
     // Layout: the same wrapping for drawing and for moving a line up or down.
 
     /// Where every cursor position lands in a box `width` cells wide: `len + 1` cells of (x, y).
-    fn cells(&self, width: usize) -> Vec<(usize, usize)> {
+    pub fn cells(&self, width: usize) -> Vec<(usize, usize)> {
         let width = width.max(1);
         let (mut x, mut y) = (0usize, 0usize);
         let mut out = Vec::with_capacity(self.text.len() + 1);
@@ -817,6 +817,10 @@ mod tests {
         e.remember("a\nb");
         e.remember("/models");
         e.save_history(&p);
+        // Inputs can hold anything typed, so only their owner reads them.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&p).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         let mut f = Editor::default();
         f.load_history(&p);
         assert_eq!(f.hist, vec!["a\nb", "/models"]);
