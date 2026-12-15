@@ -86,6 +86,11 @@ pub fn frame(ed: &Editor, cols: usize, th: &Theme) -> Frame {
     let hint = ed
         .abbr_hint()
         .map(|(typed, sym)| format!("{typed} → {sym}   Tab converts it"));
+    let hint = match (ed.mode(), hint) {
+        (Some(mode), Some(s)) => Some(format!("{mode} · {s}")),
+        (Some(mode), None) => Some(mode.to_string()),
+        (_, hint) => hint,
+    };
     Frame {
         rows,
         hint,
@@ -257,6 +262,9 @@ pub enum Did {
 /// A key on the editor. `w` is the width the editor wraps at.
 pub fn key(ed: &mut Editor, k: KeyEvent, w: usize) -> Did {
     use KeyCode::*;
+    let Some(k) = ed.map_key(k) else {
+        return Did::Edit;
+    };
     let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
     let alt = k.modifiers.contains(KeyModifiers::ALT);
     let shift = k.modifiers.contains(KeyModifiers::SHIFT);
@@ -298,8 +306,6 @@ pub fn key(ed: &mut Editor, k: KeyEvent, w: usize) -> Did {
         Char('e') if ctrl => ed.end(),
         Char('b') if ctrl => ed.left(),
         Char('f') if ctrl => ed.right(),
-        Char('b') if alt => ed.back_word(),
-        Char('f') if alt => ed.forward_word(),
         Char('u') if ctrl => ed.kill_line_back(),
         Char('k') if ctrl => ed.kill_line(),
         Char('w') if ctrl => ed.kill_blank_word_back(),
@@ -352,7 +358,7 @@ impl Drop for Raw {
 
 impl Reader {
     pub fn new(history: Option<PathBuf>, colors: Colors) -> Reader {
-        let mut ed = Editor::default();
+        let mut ed = Editor::configured();
         if let Some(p) = &history {
             ed.load_history(p);
         }

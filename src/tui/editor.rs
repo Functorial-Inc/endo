@@ -1,6 +1,7 @@
 //! The input box as a line editor: readline's Emacs keys, a kill ring, undo, and a
 //! history that keeps the draft you left. No terminal in here, so every key is testable.
 
+mod keymap;
 use super::symbols;
 use unicode_width::UnicodeWidthChar;
 
@@ -13,6 +14,7 @@ type Runs = Vec<Vec<(String, bool)>>;
 
 #[derive(Default)]
 pub struct Editor {
+    keys: keymap::Keys,
     pub text: Vec<char>,
     pub cur: usize,
     ring: Vec<Vec<char>>,
@@ -102,6 +104,8 @@ impl Editor {
 
     /// Empty the box after a send. The sent text is in history, so undo starts fresh.
     pub fn take(&mut self) -> String {
+        self.keys.normal = false;
+        self.keys.pending = None;
         self.finish_abbr();
         let s = self.string();
         self.other();

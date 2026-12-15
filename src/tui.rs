@@ -87,6 +87,7 @@ impl Chat {
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
         let mut chat = Self {
+            editor: Editor::configured(),
             root: agent.root.clone(),
             history_path,
             feedback: feedback::Feedback::from_env(),

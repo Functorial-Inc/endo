@@ -43,10 +43,11 @@ impl Chat {
                 }
             }
         } else if click && p.action.contains(pos) {
-            return self.input(
-                press(if busy { KeyCode::Esc } else { KeyCode::Enter }),
-                busy,
-            );
+            return if busy {
+                Some(Action::Cancel)
+            } else {
+                self.input(press(KeyCode::Enter), false)
+            };
         } else if p.prompt.contains(pos) && (click || p.prompt.height > 1) {
             if click {
                 self.editor.place(

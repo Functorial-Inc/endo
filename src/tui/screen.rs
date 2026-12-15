@@ -309,6 +309,9 @@ impl Chat {
         let mut border = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(th.neural);
+        if let Some(mode) = self.editor.mode() {
+            border = border.title(format!(" {mode} "));
+        }
         if prompt.width >= 16 && (busy || !self.editor.is_empty()) {
             let label = if busy { " Stop " } else { " Send " };
             border = border.title(Line::styled(label, th.base().fg(th.neural)).right_aligned());

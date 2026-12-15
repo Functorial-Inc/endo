@@ -19,6 +19,29 @@ Start in a trusted project. **The agent can run shell commands with your permiss
 
 The footer shows the latest prompt size (`ctx`), session token counts and estimated spend. The gateway settles actual charges. Set `ENDO_THEME` to `light`, `dark` or `term` to override system appearance.
 
+### Keybindings
+
+**Alt+F** moves forward to the end of a word. **Alt+B** moves back to
+the start of a word. Both work in chat, the spec editor and the Lean REPL.
+On macOS, configure your terminal to send Option as Alt/Meta.
+
+Emacs-style editing is the default. Try `ENDO_KEYMAP=vim endo spec` for
+one session. To make Vim bindings persistent, put the single word `vim`
+in `~/.endo/keymap`. The `ENDO_KEYMAP` environment variable takes precedence.
+Set it to `emacs` to override a saved Vim preference.
+
+Vim bindings start in **Insert** mode. Press **Esc** for **Normal** mode.
+A second **Esc** stops a running job. Each editor shows its own mode.
+The supported subset includes
+
+- **h j k l**, **w b e**, **0 ^ $**, **gg** and **G** for movement
+- **i I a A o O** for insertion
+- **x**, **dd**, **dw**, **D**, **cc**, **cw**, **C**, **yy**, **yw**, **p P** and **u** for editing
+
+In the spec editor, **u** restores the previous project revision when
+editing intent or Lean. Chat and REPL undo apply to the current draft.
+Endo keeps its own Ctrl shortcuts, Tab navigation and Enter behavior.
+
 ## Rate an answer
 
 Once per interactive session, Endo asks after a complete gateway answer when the editor is empty.
@@ -59,7 +82,7 @@ endo auth logout
 
 `endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Both files append every submission without the old 500-entry limit. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.
 
-## Linked Lean specifications in v0.16.4
+## Linked Lean specifications in v0.16.5
 
 From chat, enter `/spec` for the editor or `/lean repl` for the Lean REPL.
 Exit either to return to chat. Run `endo spec examples/double.spec.json` for an offline walkthrough or
@@ -103,7 +126,7 @@ through **Agent**, **Lean** code, **Checks** and **Links**. **Tab** on a
 bound term opens Lean at its declaration. Click **▼ Split** or press
 **Ctrl+L** for Lean above Agent. **▲ Join** returns to a single pane.
 Use **Ctrl+P/N** for previous/next line, **Ctrl+A/E** for line boundaries
-and **Ctrl+B/F** to move one character.
+and **Ctrl+B/F** to move one character. **Alt+B/F** moves by word.
 
 **Ctrl+J** opens chat. The agent streams its reply while you edit.
 Click a stage summary to inspect the tools, results and diagnostics

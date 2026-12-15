@@ -9,6 +9,7 @@ set env(ENDO_PROJECTS_DIR) "$path.projects"
 if {[file exists $env(ENDO_PROJECTS_DIR)]} {error "test directory in use"}
 set env(FUNCTORIAL_ID_URL) http://127.0.0.1:1
 set env(ENDO_CREDENTIALS_FILE) [file join $env(ENDO_PROJECTS_DIR) creds.json]
+set env(ENDO_KEYMAP) emacs
 set failed [catch {
     file copy -force examples/double.spec.json $path
     spawn target/debug/endo spec $path
@@ -84,7 +85,42 @@ set failed [catch {
     if {![regexp {"exact":\s*"exit code 0"} $saved] || ![regexp {"declaration":\s*"status"} $saved]} {
         error "missing saved binding"
     }
-    puts "Terminal links, folds, editing, save, chat, restart and binding passed."
+    set f [open $path w]
+    puts $f {{"spec":"one two three","lean":""}}
+    close $f
+    spawn target/debug/endo spec $path
+    expect "INTENT"
+    send -- "\033f\033f\033bX\023\021"
+    expect eof
+    if {[lrange [wait] 2 3] ne "0 0"} {error "word motion failed"}
+    set f [open $path]
+    set saved [read $f]
+    close $f
+    if {![regexp {"spec":\s*"one Xtwo three"} $saved]} {error "wrong word position"}
+    unset env(ENDO_KEYMAP)
+    set env(HOME) "$env(ENDO_PROJECTS_DIR)/home"
+    file mkdir "$env(HOME)/.endo"
+    set f [open "$env(HOME)/.endo/keymap" w]
+    puts $f "vim"
+    close $f
+    spawn target/debug/endo spec $path
+    expect {
+        "INSERT" {}
+        timeout {error "Vim config not loaded"}
+    }
+    send -- "\033"
+    expect {
+        "NORMAL" {}
+        timeout {error "could not enter Normal mode"}
+    }
+    send -- "0wcwTWO\023\021"
+    expect eof
+    if {[lrange [wait] 2 3] ne "0 0"} {error "Vim editor failed"}
+    set f [open $path]
+    set saved [read $f]
+    close $f
+    if {![regexp {"spec":\s*"one TWO three"} $saved]} {error "wrong Vim edit"}
+    puts "Terminal links, folds, editing, save, chat, restart, binding, Alt word motions and Vim passed."
 } message]
 file delete $path
 file delete -force $env(ENDO_PROJECTS_DIR)

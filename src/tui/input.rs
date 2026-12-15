@@ -162,6 +162,13 @@ impl Chat {
             _ => return None,
         };
         use KeyCode::*;
+        if key.code == Esc {
+            self.feedback.dismiss();
+        }
+        let key = self.editor.map_key(key)?;
+        if key.code == Esc && !busy && self.editor.mode() == Some("NORMAL") {
+            return None;
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
@@ -293,8 +300,6 @@ impl Chat {
             Char('e') if ctrl => ed.end(),
             Char('b') if ctrl => ed.left(),
             Char('f') if ctrl => ed.right(),
-            Char('b') if alt => ed.back_word(),
-            Char('f') if alt => ed.forward_word(),
             Char('u') if ctrl => ed.kill_line_back(),
             Char('k') if ctrl => ed.kill_line(),
             Char('w') if ctrl => ed.kill_blank_word_back(),

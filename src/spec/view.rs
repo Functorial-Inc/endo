@@ -106,7 +106,7 @@ impl Desk {
         self.previous_end = 0;
         self.focus = s.focus.min(2);
         for (i, txt) in [s.doc.spec, s.doc.lean].into_iter().enumerate() {
-            self.editors[i] = Editor::default();
+            self.editors[i].reset_buffer();
             self.editors[i].text = txt.chars().collect();
             self.editors[i].cur = s.cursor[i].min(self.editors[i].text.len());
         }
@@ -197,6 +197,25 @@ impl Desk {
                 self.focus = 0
             }
         }
+    }
+    fn editor_key(&mut self, k: KeyEvent) -> KeyEvent {
+        let focus = self.focus;
+        let ed = &mut self.editors[focus];
+        let Some(key) = ed.map_key(k) else {
+            self.manual[focus] = false;
+            if focus == 1 {
+                let line = ed.text[..ed.cur].iter().filter(|&&c| c == '\n').count();
+                self.open.insert(line);
+            }
+            return KeyEvent::new(KeyCode::Null, KeyModifiers::NONE);
+        };
+        if key.code == KeyCode::Char('_')
+            && key.modifiers.contains(KeyModifiers::CONTROL)
+            && focus != 2
+        {
+            return KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL);
+        }
+        key
     }
     fn edit(&mut self, key: KeyCode, paste: Option<String>) {
         self.manual[self.focus] = false;
@@ -411,6 +430,14 @@ impl Desk {
                 },
                 t.base().fg(accent).bold(),
             ));
+        let block = if let Some(mode) = self.editors[p].mode().filter(|_| active) {
+            block.title(Span::styled(
+                format!(" {mode} "),
+                t.base().fg(t.math).bold(),
+            ))
+        } else {
+            block
+        };
         let a = block.inner(area);
         f.render_widget(block, area);
         if a.width < 6 || a.height == 0 {
@@ -828,7 +855,10 @@ async fn session(
     path: PathBuf,
     mut saved: Document,
 ) -> Result<()> {
-    let mut d = Desk::default();
+    let mut d = Desk {
+        editors: std::array::from_fn(|_| Editor::configured()),
+        ..Desk::default()
+    };
     let id = saved.id.clone();
     d.bindings = saved.bindings.clone();
     for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
@@ -880,7 +910,9 @@ async fn session(
         }))? {
             continue;
         }
-        let event = d.input(read()?);
+        let raw = read()?;
+        let keyboard = matches!(raw, Event::Key(_));
+        let event = d.input(raw);
         if matches!(event,Event::Key(k) if k.kind==KeyEventKind::Release) {
             continue;
         }
@@ -915,6 +947,12 @@ async fn session(
             }
             continue;
         }
+        let event = match event {
+            Event::Key(k) if keyboard && !(d.quit && k.code == KeyCode::Esc) => {
+                Event::Key(d.editor_key(k))
+            }
+            other => other,
+        };
         let discard = d.quit;
         let text = matches!(
             event,
@@ -931,6 +969,13 @@ async fn session(
         if matches!(event, Event::Key(_) | Event::Paste(_)) {
             d.quit = false
         }
+        let mapped_edit = matches!(
+            event,
+            Event::Key(KeyEvent {
+                code: KeyCode::Null,
+                ..
+            })
+        );
         match event {
             Event::Mouse(m) => d.mouse(m),
             Event::Paste(s) => d.edit(KeyCode::Null, Some(s)),
@@ -951,6 +996,7 @@ async fn session(
             Event::Key(k) if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 typing = None;
                 match k.code {
+                    KeyCode::Char('_') if d.focus == 2 => d.editors[2].undo(),
                     KeyCode::Char('t') => d.show_tab((d.bottom + 1) % 4),
                     KeyCode::Char('l') => d.toggle_split(),
                     KeyCode::Char('u') if !d.suggestions.is_empty() => {
@@ -1064,13 +1110,14 @@ async fn session(
                         d.notice = "Ergo busy · draft kept".into();
                     } else if !question.trim().is_empty() {
                         d.log(format!("› {}", question.trim()));
-                        d.editors[2] = Editor::default();
+                        d.editors[2].take();
                         d.notice.clear();
                         let state = d.snapshot(&id);
                         project.record(project.head, "You · chat", &state, true)?;
                         jobs.push(Work::start(project.head, Job::Chat, state));
                     }
                 }
+                KeyCode::Null => {}
                 code => d.edit(code, None),
             },
             _ => {}
@@ -1082,6 +1129,10 @@ async fn session(
             d.suggestion_start = 0;
         }
         if d.doc(&id) != before {
+            if mapped_edit {
+                d.checked = None;
+                d.edits += 1;
+            }
             let state = d.snapshot(&id);
             d.dirty = state.doc != saved;
             let (name, source) = if d.focus == 0 {
