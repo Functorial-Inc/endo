@@ -9,6 +9,7 @@ mod mention;
 mod repl;
 mod session;
 mod shell;
+mod spec;
 mod tools;
 mod tui;
 mod update;
@@ -34,6 +35,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Edit a linked natural language and Lean specification, or evaluate JSON on stdin
+    Spec {
+        file: Option<std::path::PathBuf>,
+        #[arg(long, conflicts_with = "file")]
+        batch: bool,
+    },
     /// Ask once. Reads stdin if no prompt is given
     Run { prompt: Vec<String> },
     /// Sign in, check the account, or sign out
@@ -179,6 +186,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
+        Some(Command::Spec { file, batch }) => spec::run(file, batch).await,
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {
                 staging,

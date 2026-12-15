@@ -1,0 +1,31 @@
+#!/usr/bin/expect -f
+# Run after cargo build, from the project root.
+set timeout 5
+set stty_init "rows 26 columns 110"
+log_user 0
+set path target/endo-smoke-[pid].json
+close [open $path {WRONLY CREAT EXCL} 0600]
+set failed [catch {
+    file copy -force examples/double.spec.json $path
+    spawn target/debug/endo spec $path
+    expect {
+        INTENT {}
+        timeout {error "editor did not open"}
+        eof {error "editor exited early"}
+    }
+    send -- "\t\t\033\[ZX\023\021"
+    expect {
+        eof {}
+        timeout {error "editor did not exit"}
+    }
+    if {[lrange [wait] 2 3] ne "0 0"} {error "editor failed"}
+    set f [open $path]
+    set saved [read $f]
+    close $f
+    if {![regexp {"spec":\s*"XDouble} $saved]} {error "edit was not saved"}
+    puts "Terminal open, link, fold, pane switch, edit, save and quit passed."
+} message]
+file delete $path
+if {$failed} {
+    error $message
+}

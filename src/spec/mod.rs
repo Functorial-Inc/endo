@@ -1,0 +1,308 @@
+//! Portable co-specification document and harness. No terminal coordinates or events.
+mod view;
+use crate::{
+    accounting,
+    auth::{clean, Gateway},
+    inference::{self, Model, Reply, MODEL},
+    lean,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    io::{self, IsTerminal, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+struct Document {
+    #[serde(default)]
+    id: String,
+    spec: String,
+    #[serde(default)]
+    lean: String,
+}
+
+#[derive(Serialize, Debug)]
+struct Decl {
+    line: usize,
+    end: usize,
+    name: String,
+    kind: String,
+    phrase: String,
+    // Unicode scalar offsets, like Editor.
+    links: Vec<std::ops::Range<usize>>,
+}
+
+impl Document {
+    fn declarations(&self) -> Vec<Decl> {
+        let mut ds: Vec<Decl> = vec![];
+        let lines: Vec<_> = self.lean.split('\n').collect();
+        for (line, s) in lines.iter().enumerate() {
+            if s.starts_with(char::is_whitespace) || s.is_empty() || s.starts_with("--") {
+                continue;
+            }
+            if let Some(d) = ds.last_mut() {
+                d.end = d.end.min(line);
+            }
+            let (header, term) = s.split_once("-- @spec ").unwrap_or((s, ""));
+            let mut words = header.split_whitespace().skip_while(|w| {
+                matches!(
+                    *w,
+                    "private" | "protected" | "noncomputable" | "partial" | "unsafe" | "local"
+                )
+            });
+            let Some(kind) = words.next() else { continue };
+            if !matches!(
+                kind,
+                "def"
+                    | "theorem"
+                    | "lemma"
+                    | "example"
+                    | "structure"
+                    | "class"
+                    | "inductive"
+                    | "instance"
+                    | "abbrev"
+                    | "opaque"
+                    | "axiom"
+            ) {
+                continue;
+            }
+            let name = if kind == "example" {
+                kind
+            } else {
+                words.next().unwrap_or(kind).trim_end_matches(':')
+            };
+            let phrase = if term.trim().is_empty() {
+                name
+            } else {
+                term.trim()
+            };
+            if phrase.is_empty() {
+                continue;
+            }
+            let links = self
+                .spec
+                .match_indices(phrase)
+                .map(|(i, _)| {
+                    let start = self.spec[..i].chars().count();
+                    start..start + phrase.chars().count()
+                })
+                .collect();
+            ds.push(Decl {
+                line,
+                end: lines.len(),
+                kind: kind.into(),
+                name: name.into(),
+                phrase: phrase.into(),
+                links,
+            });
+        }
+        ds
+    }
+
+    fn save(&self, path: &Path) -> Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("invalid path")?)?;
+        serde_json::to_writer_pretty(&mut tmp, self)?;
+        tmp.flush()?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+}
+
+async fn ask(g: &Gateway, m: &Model, system: &str, data: Value) -> Result<Reply> {
+    let body = json!({"model":m.id,"max_tokens":m.max_output,"stream":true,
+        "stream_options":{"include_usage":true},"messages":[{"role":"system","content":system},
+        {"role":"user","content":data.to_string()}]});
+    let mut usage = None;
+    let result = m.complete(g, &body, |_| {}, &mut usage).await;
+    if let Some(u) = usage {
+        accounting::append(&m.id, u)?
+    }
+    let r = result?;
+    ensure!(
+        r.calls.is_empty() && !r.text.trim().is_empty(),
+        "expected a text response"
+    );
+    Ok(r)
+}
+
+fn source(s: &str) -> Result<String> {
+    let s = s.trim();
+    let code = if s.starts_with("```") {
+        s.split_once('\n')
+            .and_then(|(_, body)| body.strip_suffix("```"))
+            .context("incomplete Lean fence")?
+    } else {
+        s
+    };
+    ensure!(
+        !code.trim().is_empty() && !code.contains("```"),
+        "expected one Lean file"
+    );
+    Ok(clean(code.trim()).replace('\t', "  "))
+}
+
+// Keep all definitions and previously accepted contracts. Blank rejected and
+// future claims to preserve source positions without introducing assumptions.
+fn subset(code: &str, claims: &[&Decl], keep: &[usize]) -> String {
+    let mut lines: Vec<_> = code.split('\n').collect();
+    for d in claims {
+        if !keep.contains(&d.line) {
+            lines[d.line..d.end].fill("");
+        }
+    }
+    lines.join("\n")
+}
+
+#[derive(Serialize)]
+struct Check {
+    line: usize,
+    name: String,
+    phrase: String,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct Outcome {
+    claims: Vec<Check>,
+    lean: String,
+    compiled: bool,
+    diagnostics: String,
+    request_id: Option<String>,
+    properties: String,
+    env: String,
+}
+
+async fn evaluate(mut doc: Document, generate: bool, log: impl Fn(String)) -> Result<Outcome> {
+    let g = Gateway::open(false)?;
+    ensure!(g.signed_in()?, "Run endo auth login first");
+    let mut request_id = None;
+    let mut properties = String::new();
+    if generate {
+        ensure!(!doc.spec.trim().is_empty(), "Enter a specification first");
+        log(format!("01  Properties · {MODEL}"));
+        let m = inference::models(&g)
+            .await?
+            .into_iter()
+            .find(|m| m.id == MODEL)
+            .context("ergo-1.0 unavailable")?;
+        let plan = ask(
+            &g,
+            &m,
+            include_str!("properties.txt"),
+            json!({"spec":doc.spec}),
+        )
+        .await?;
+        properties = clean(&plan.text);
+        log(properties.clone());
+        log("02  Synthesis + contracts".into());
+        let r = ask(
+            &g,
+            &m,
+            include_str!("synthesis.txt"),
+            json!({"spec":doc.spec,"existing":doc.lean,"properties":properties}),
+        )
+        .await?;
+        request_id = r.request_id;
+        doc.lean = source(&r.text)?;
+        ensure!(
+            !doc.declarations().is_empty(),
+            "no Lean declarations returned"
+        );
+    }
+    log("03  Lean · whole file".into());
+    let result = lean::check(&g, &doc.lean).await;
+    let ds = doc.declarations();
+    let contracts: Vec<_> = ds
+        .iter()
+        .filter(|d| matches!(d.kind.as_str(), "example" | "theorem" | "lemma"))
+        .collect();
+    let mut keep = vec![];
+    let mut claims = vec![];
+    let mut retry =
+        matches!(&result,Err(e) if e.to_string().starts_with("Lean failed")) && contracts.len() > 1;
+    for (i, d) in contracts.iter().enumerate() {
+        let mut status = "unknown";
+        if result.is_ok() {
+            status = "compiled";
+        } else if retry && i < 6 {
+            log(format!("04  Isolating L{} · {}", d.line + 1, d.name));
+            keep.push(d.line);
+            match lean::check(&g, &subset(&doc.lean, &contracts, &keep)).await {
+                Ok(_) => status = "compiled in subset",
+                Err(e) => {
+                    keep.pop();
+                    retry = e.to_string().starts_with("Lean failed");
+                }
+            }
+        }
+        log(format!(
+            "L{} · {} → {} · {}",
+            d.line + 1,
+            d.phrase,
+            d.name,
+            status
+        ));
+        claims.push(Check {
+            line: d.line,
+            name: d.name.clone(),
+            phrase: d.phrase.clone(),
+            status,
+        });
+    }
+    Ok(Outcome {
+        claims,
+        lean: doc.lean,
+        compiled: result.is_ok(),
+        diagnostics: result.unwrap_or_else(|e| clean(&format!("{e:#}"))),
+        request_id,
+        properties,
+        env: lean::env_key(None),
+    })
+}
+
+pub async fn run(file: Option<PathBuf>, batch: bool) -> Result<()> {
+    if batch {
+        let mut d: Document = serde_json::from_reader(io::stdin())?;
+        let result = evaluate(d.clone(), true, |s| eprintln!("{s}")).await?;
+        d.lean = result.lean.clone();
+        let mut report = serde_json::to_value(result)?;
+        report["declarations"] = json!(d.declarations());
+        report["model"] = json!(MODEL);
+        println!("{report}");
+        return Ok(());
+    }
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "spec requires a terminal or --batch"
+    );
+    let path = file.unwrap_or_else(|| "endo.spec.json".into());
+    let d = if path.try_exists()? {
+        serde_json::from_slice(&std::fs::read(&path)?)?
+    } else {
+        Document::default()
+    };
+    view::run(path, d).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn subset_preserves_coordinates_and_removes_unchecked_proofs() {
+        let doc=Document{spec:"∀ x double x and double y".into(),lean:"def twice (x : Nat) := 2*x -- @spec double\nexample : False := by\n  sorry\ntheorem zero : twice 0 = 0 := by\n  rfl\nend Ns".into(),..Default::default()};
+        let ds = doc.declarations();
+        assert_eq!(ds[0].links, [4..10, 17..23]);
+        let s = subset(&doc.lean, &[&ds[1], &ds[2]], &[3]);
+        assert!(!s.contains("sorry"));
+        assert!(s.lines().nth(3).unwrap().starts_with("theorem"));
+        assert!(s.ends_with("end Ns"));
+    }
+    #[test]
+    fn malformed_reply_does_not_replace_draft() {
+        assert!(source("```lean\nexample : False := by").is_err());
+        assert_eq!(source("```lean\ndef n := 1\n```").unwrap(), "def n := 1");
+    }
+}

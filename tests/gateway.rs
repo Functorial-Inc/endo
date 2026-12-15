@@ -54,7 +54,14 @@ impl State {
                 "plans":[{"name":"endo","product":"agent","status":"trialing","until":1800000000}]})
             }
             "/infer/v1/models" => {
-                assert_eq!(bearer(), "Bearer first");
+                assert_eq!(
+                    bearer(),
+                    if self.refreshes == 0 {
+                        "Bearer first"
+                    } else {
+                        "Bearer second"
+                    }
+                );
                 json!({"object":"list","data":[{"id":"ergo-1.0","object":"model","owned_by":"functorial",
                     "window":120000,"max_output":16000,"vision":false,
                     "price":{"input":2.0,"output":4.0,"cache_read":0.5,"cache_write":2.5}}]})
@@ -73,6 +80,21 @@ impl State {
                 assert_eq!(req["model"], "ergo-1.0");
                 assert_eq!(req["stream"], true);
                 assert_eq!(req["max_tokens"], 16000);
+                if req.get("tools").is_none() {
+                    let user: Value =
+                        serde_json::from_str(req["messages"][1]["content"].as_str().unwrap())
+                            .unwrap();
+                    assert_eq!(user["spec"], "zero");
+                    let content = if user.get("properties").is_some() {
+                        assert_eq!(user["properties"], "zero is neutral");
+                        format!("{CODE} -- @spec zero")
+                    } else {
+                        "zero is neutral".to_owned()
+                    };
+                    let event =
+                        json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]});
+                    return format!("data: {event}\n\ndata: [DONE]\n\n").into_response();
+                }
                 assert!(req["tools"]
                     .as_array()
                     .unwrap()
@@ -102,6 +124,11 @@ impl State {
             "/lean/v1/eval" => {
                 assert_eq!(bearer(), "Bearer second");
                 let req: Value = serde_json::from_str(&body).unwrap();
+                if req["code"] == format!("{CODE} -- @spec zero") {
+                    return json!({"failed":false,"end":"done"})
+                        .to_string()
+                        .into_response();
+                }
                 assert_eq!(req["code"], CODE);
                 assert_eq!(req["env"], "test-lean");
                 self.evaluations += 1;
@@ -184,6 +211,28 @@ async fn login_refresh_inference_lean_logout() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Checked ∀ n.\n");
+    let mut batch = cmd(&["spec", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    use tokio::io::AsyncWriteExt;
+    batch
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"spec":"zero"}"#)
+        .await
+        .unwrap();
+    let output = batch.wait_with_output().await.unwrap();
+    assert!(output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["compiled"], true);
+    assert_eq!(report["claims"][0]["status"], "compiled");
+    assert_eq!(
+        report["declarations"][0]["links"][0],
+        json!({"start":0,"end":4})
+    );
     assert!(cmd(&["auth", "logout"])
         .output()
         .await

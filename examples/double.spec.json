@@ -1,0 +1,5 @@
+{
+  "id": "double",
+  "spec": "Double a natural number. Check that zero stays zero and prove the result is even.",
+  "lean": "def twice (n : Nat) : Nat := -- @spec Double\n  n + n\n\nexample : twice 0 = 0 := by -- @spec zero stays zero\n  rfl\n\ntheorem twice_even (n : Nat) : ∃ k, twice n = k + k := by -- @spec even\n  exact ⟨n, rfl⟩"
+}
