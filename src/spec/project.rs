@@ -1,4 +1,4 @@
-//! One private SQLite workspace per editor session. A revision has one parent
+//! One private SQLite workspace per specification path. A revision has one parent
 //! and any number of children. Moving the head never deletes a branch.
 use super::*;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -17,40 +17,108 @@ pub(super) struct Snapshot {
 
 impl Snapshot {
     pub fn context(&self) -> String {
+        Self::recent(&self.logs)
+    }
+    pub fn recent(logs: &[String]) -> String {
         // Preserve the most recent diagnostics when the transcript grows.
-        let text = self.logs.join("\n");
+        let text = logs.join("\n");
         text[text.ceil_char_boundary(text.len().saturating_sub(16384))..].to_owned()
     }
 }
 
 pub(super) struct Project {
     db: Connection,
-    _workspace: tempfile::TempDir,
     pub head: i64,
 }
 
 impl Project {
-    pub fn new(path: &Path, initial: &Snapshot) -> Result<Self> {
-        let workspace = tempfile::Builder::new().prefix("endo-project-").tempdir()?;
-        let db = Connection::open(workspace.path().join("project.sqlite"))?;
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON;
-            CREATE TABLE revision(id INTEGER PRIMARY KEY,parent INTEGER REFERENCES revision,
-                label TEXT NOT NULL,state BLOB NOT NULL,preferred INTEGER REFERENCES revision);
-            CREATE INDEX children ON revision(parent);
-            CREATE TABLE project(path TEXT NOT NULL,head INTEGER REFERENCES revision);",
-        )?;
-        db.execute(
-            "INSERT INTO project(path) VALUES(?)",
-            [path.to_string_lossy()],
-        )?;
-        let mut project = Self {
-            db,
-            _workspace: workspace,
-            head: 0,
+    pub fn open(path: &Path, initial: &Snapshot) -> Result<Self> {
+        let dir = match std::env::var_os("ENDO_PROJECTS_DIR") {
+            Some(root) => PathBuf::from(root),
+            None => std::env::home_dir()
+                .context("no home directory")?
+                .join(".endo/projects"),
         };
-        project.record(0, "Opened", initial, true)?;
-        Ok(project)
+        Self::open_in(&dir, path, initial)
+    }
+    fn open_in(dir: &Path, path: &Path, initial: &Snapshot) -> Result<Self> {
+        use sha2::{Digest, Sha256};
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        let mut options = std::fs::OpenOptions::new();
+        options.create(true).write(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            builder.mode(0o700);
+            options.mode(0o600);
+        }
+        builder.create(dir)?;
+        let path = std::path::absolute(path)?;
+        let path = if path.exists() {
+            path.canonicalize()?
+        } else {
+            let parent = path
+                .ancestors()
+                .find(|p| p.exists())
+                .context("missing project root")?;
+            parent.canonicalize()?.join(path.strip_prefix(parent)?)
+        };
+        let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
+        let file = dir.join(format!("{key:x}.sqlite"));
+        options.open(&file)?;
+        Self::init(Connection::open(file)?, &path, initial)
+    }
+    #[cfg(test)]
+    pub fn new(path: &Path, initial: &Snapshot) -> Result<Self> {
+        Self::init(Connection::open_in_memory()?, path, initial)
+    }
+    fn init(mut db: Connection, path: &Path, initial: &Snapshot) -> Result<Self> {
+        db.busy_timeout(std::time::Duration::from_secs(3))?;
+        db.execute_batch("PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS revision(id INTEGER PRIMARY KEY,parent INTEGER REFERENCES revision,
+                label TEXT NOT NULL,state BLOB NOT NULL,preferred INTEGER REFERENCES revision);
+            CREATE INDEX IF NOT EXISTS children ON revision(parent);
+            CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY CHECK(id=1),path TEXT NOT NULL,head INTEGER REFERENCES revision,disk BLOB NOT NULL);")?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let disk = serde_json::to_vec(&initial.doc)?;
+        let row: Option<(i64, Vec<u8>)> = tx
+            .query_row("SELECT head,disk FROM project WHERE id=1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let head = match row {
+            Some((id, last)) if last == disk => id,
+            other => {
+                let parent = other.map(|(id, _)| id);
+                let label = if parent.is_some() {
+                    "External edit"
+                } else {
+                    "Opened"
+                };
+                tx.execute(
+                    "INSERT INTO revision(parent,label,state) VALUES(?,?,?)",
+                    params![parent, label, serde_json::to_vec(initial)?],
+                )?;
+                let id = tx.last_insert_rowid();
+                tx.execute(
+                    "UPDATE revision SET preferred=? WHERE id=?",
+                    params![id, parent],
+                )?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO project VALUES(1,?,?,?)",
+                    params![path.to_string_lossy(), id, disk],
+                )?;
+                id
+            }
+        };
+        tx.commit()?;
+        Ok(Self { db, head })
+    }
+    pub fn saved(&self, doc: &Document) -> Result<()> {
+        self.db
+            .execute("UPDATE project SET disk=?", [serde_json::to_vec(doc)?])?;
+        Ok(())
     }
     pub fn record(
         &mut self,
@@ -180,4 +248,32 @@ fn branches_keep_separate_context() {
     assert_eq!(p.checkout(3).unwrap().context(), "new log");
     assert_eq!(p.checkout(2).unwrap().context(), "old log");
     assert_eq!(p.graph().unwrap().len(), 3);
+}
+
+#[test]
+fn reopen_preserves_drafts_exports_and_all_branches() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("doc.json");
+    let a = Snapshot::default();
+    let mut b = a.clone();
+    b.doc.spec = "draft".into();
+    b.logs.push("chat".repeat(6000));
+    let open = |s: &Snapshot| Project::open_in(root.path(), &path, s);
+    let mut p = open(&a)?;
+    p.record(1, "draft", &b, true)?;
+    p.record(1, "other", &a, false)?;
+    drop(p);
+    let mut p = open(&a)?;
+    assert_eq!(p.head, 2);
+    assert_eq!(p.checkout(p.head)?.logs, b.logs);
+    assert_eq!(p.graph()?.len(), 3);
+    b.doc.save(&path)?;
+    p.saved(&b.doc)?;
+    p.checkout(1)?;
+    drop(p);
+    assert_eq!(open(&b)?.head, 1);
+    let mut p = open(&a)?;
+    assert_eq!(p.head, 4);
+    assert_eq!(p.checkout(2)?.logs, b.logs);
+    Ok(())
 }

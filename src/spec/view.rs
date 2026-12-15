@@ -20,7 +20,7 @@ enum Hit {
 
 #[derive(Default)]
 struct Desk {
-    editors: [Editor; 2],
+    editors: [Editor; 3],
     focus: usize,
     open: HashSet<usize>,
     hits: Vec<(Rect, Hit)>,
@@ -28,9 +28,9 @@ struct Desk {
     logs: Vec<String>,
     live: Vec<String>,
     notice: String,
-    viewport: [usize; 2],
-    manual: [bool; 2],
-    areas: [Rect; 3],
+    viewport: [usize; 3],
+    manual: [bool; 3],
+    areas: [Rect; 4],
     graph: Vec<(i64, String)>,
     selected: usize,
     head: i64,
@@ -71,14 +71,14 @@ impl Desk {
         self.folds = s.folds;
         self.logs = s.logs;
         self.scroll = 0;
-        self.focus = s.focus;
-        self.editors = Default::default();
+        self.focus = s.focus.min(2);
         for (i, txt) in [s.doc.spec, s.doc.lean].into_iter().enumerate() {
+            self.editors[i] = Editor::default();
             self.editors[i].text = txt.chars().collect();
             self.editors[i].cur = s.cursor[i].min(self.editors[i].text.len());
         }
         self.open.clear();
-        self.manual = [false; 2];
+        self.manual = [false; 3];
         self.notice.clear();
         self.graph.clear();
     }
@@ -99,7 +99,7 @@ impl Desk {
         let e = &mut self.editors[p];
         let before = e.text.clone();
         e.finish_abbr();
-        if before != e.text {
+        if p != 2 && before != e.text {
             self.dirty = true;
             self.checked = None;
         }
@@ -126,6 +126,10 @@ impl Desk {
         }
     }
     fn tab(&mut self, ds: &[Decl]) {
+        if self.focus == 2 {
+            self.focus = 0;
+            return;
+        }
         let e = &self.editors[self.focus];
         if self.focus == 0 {
             if let Some(d) = ds
@@ -190,7 +194,7 @@ impl Desk {
                 }
             }
         }
-        if e.text != before {
+        if self.focus != 2 && e.text != before {
             self.checked = None;
             self.dirty = true;
             self.edits += 1;
@@ -219,7 +223,7 @@ impl Desk {
         let [main, log] = if body.width >= 88 {
             Layout::horizontal([Constraint::Fill(2), Constraint::Fill(1)]).areas(body)
         } else {
-            Layout::vertical([Constraint::Fill(3), Constraint::Fill(1)]).areas(body)
+            Layout::vertical([Constraint::Fill(3), Constraint::Fill(2)]).areas(body)
         };
         let [nl, bridge, lean] = Layout::vertical([
             Constraint::Percentage(32),
@@ -227,7 +231,13 @@ impl Desk {
             Constraint::Fill(1),
         ])
         .areas(main);
-        self.areas = [nl, lean, log];
+        let [log, chat] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(if log.height >= 14 { 5 } else { 3 }),
+        ])
+        .areas(log);
+        self.areas = [nl, lean, chat, log];
+        self.pane(f, chat, 2, ds);
         let (status, c) = match self.checked {
             Some(true) => ("● Lean passed", t.good),
             Some(false) => ("● Lean failed", t.bad),
@@ -300,7 +310,9 @@ impl Desk {
         if !inner.is_empty() {
             let mut lines = Vec::new();
             for msg in self.logs.iter().chain(&self.live) {
-                let color = if msg.starts_with('×')
+                let color = if msg.starts_with('›') {
+                    t.math
+                } else if msg.starts_with('×')
                     || msg.starts_with("Lean failed")
                     || msg.ends_with("unknown")
                 {
@@ -337,9 +349,9 @@ impl Desk {
         } else if self.rating {
             "Save ~/.endo/reviews training JSON with spec, candidate, edits & diagnostics?\n0–3 rate Ergo, then 0–3 rate editor  ·  Esc cancel"
         } else if self.quit {
-            "Unsaved changes · Ctrl-S save   Ctrl-Q again to discard"
+            "History saved locally · ^S export JSON   ^Q again to quit"
         } else {
-            " F5 generate   F6 check   Tab link/fold   ⇧Tab pane   ^S save   ^Q quit\n ^Z undo   ^Y redo   F7 history   PgUp/PgDn logs   ^G feedback"
+            " F5 generate   F6 check   Tab link/fold   ⇧Tab pane   ^S save   ^Q quit\n ^Z undo   ^Y redo   F7 history   F8 chat   PgUp/PgDn logs   ^G feedback"
         };
         f.render_widget(
             Paragraph::new(hint).style(t.base().bg(t.panel).fg(if self.rating || self.quit {
@@ -387,12 +399,14 @@ impl Desk {
     fn pane(&mut self, f: &mut Frame, area: Rect, p: usize, ds: &[Decl]) {
         let t = theme();
         let active = p == self.focus;
-        let accent = if p == 0 { t.neural } else { t.lean };
+        let accent = if p == 1 { t.lean } else { t.neural };
         let block = Block::bordered()
             .border_type(ratatui::widgets::BorderType::Rounded)
             .border_style(t.base().fg(if active { accent } else { t.rule }))
             .title(Span::styled(
-                if p == 0 {
+                if p == 2 {
+                    " F8 CHAT · Enter send "
+                } else if p == 0 {
                     " 01  INTENT "
                 } else {
                     " 02  LEAN 4 "
@@ -554,9 +568,19 @@ impl Desk {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Job {
+    Generate,
+    Check,
+    Chat,
+}
+enum Response {
+    Verification(Outcome),
+    Chat(String),
+}
 enum EventMsg {
     Log(String),
-    Done(Result<Outcome>),
+    Done(Result<Response>),
 }
 
 fn feedback(d: &Desk, id: &str, model: u8, editor: u8) -> Result<PathBuf> {
@@ -598,7 +622,7 @@ pub(super) async fn run(path: PathBuf, doc: Document) -> Result<()> {
 // another child of that revision instead of overwriting the active document.
 struct Work {
     base: i64,
-    generate: bool,
+    kind: Job,
     state: Snapshot,
     log: Vec<String>,
     rx: mpsc::UnboundedReceiver<EventMsg>,
@@ -612,27 +636,42 @@ impl Drop for Work {
 }
 
 impl Work {
-    fn start(base: i64, generate: bool, state: Snapshot) -> Self {
+    fn start(base: i64, kind: Job, state: Snapshot) -> Self {
         let input = state.doc.clone();
-        let context = state.context();
+        let (context, question) = if kind == Job::Chat {
+            let (question, prior) = state.logs.split_last().expect("submitted chat question");
+            (
+                Snapshot::recent(prior),
+                question.trim_start_matches("› ").to_owned(),
+            )
+        } else {
+            (state.context(), String::new())
+        };
         let (tx, rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {
-            let result = evaluate(input, generate, context, |s| {
+            let log = |s| {
                 let _ = tx.send(EventMsg::Log(s));
-            })
-            .await;
+            };
+            let result = match kind {
+                Job::Chat => chat(input, context, question, log)
+                    .await
+                    .map(Response::Chat),
+                _ => evaluate(input, kind == Job::Generate, context, log)
+                    .await
+                    .map(Response::Verification),
+            };
             let _ = tx.send(EventMsg::Done(result));
         });
         Self {
             base,
-            generate,
+            kind,
             state,
             log: vec![],
             rx,
             task,
         }
     }
-    fn poll(&mut self) -> Option<Result<Outcome>> {
+    fn poll(&mut self) -> Option<Result<Response>> {
         loop {
             match self.rx.try_recv() {
                 Ok(EventMsg::Log(msg)) => self.log.push(clean(&msg)),
@@ -644,7 +683,7 @@ impl Work {
     }
     fn commit(
         &mut self,
-        result: Result<Outcome>,
+        result: Result<Response>,
         enabled: bool,
         project: &mut Project,
         d: &mut Desk,
@@ -657,14 +696,14 @@ impl Work {
             let cursor = [d.editors[0].cur, d.editors[1].cur];
             self.state.cursor[0] = cursor[0];
             self.state.focus = d.focus;
-            if !self.generate {
+            if self.kind != Job::Generate {
                 self.state.cursor[1] = cursor[1]
             }
             project.record(self.base, &label, &self.state, true)?;
             let open = std::mem::take(&mut d.open);
             let manual = d.manual;
             d.restore(std::mem::take(&mut self.state), saved);
-            if !self.generate {
+            if self.kind != Job::Generate {
                 d.open = open;
                 d.manual = manual
             }
@@ -685,19 +724,27 @@ impl Work {
         Ok(())
     }
 
-    fn finish(&mut self, result: Result<Outcome>, enabled: bool) -> String {
+    fn finish(&mut self, result: Result<Response>, enabled: bool) -> String {
         let s = &mut self.state;
         s.logs.append(&mut self.log);
-        let label = if self.generate { "Ergo" } else { "Lean" };
+        let label = match self.kind {
+            Job::Generate => "Ergo",
+            Job::Check => "Lean",
+            Job::Chat => "Chat",
+        };
         match result {
             Err(e) => {
-                if !self.generate {
+                if self.kind == Job::Check {
                     s.checked = None;
                 }
                 s.logs.push(clean(&format!("× {e:#}")));
                 format!("{label} · error")
             }
-            Ok(out) => {
+            Ok(Response::Chat(answer)) => {
+                s.logs.push(format!("Ergo\n{}", clean(&answer)));
+                "Ergo · reply".into()
+            }
+            Ok(Response::Verification(out)) => {
                 s.checked = Some(out.compiled);
                 let status = if out.compiled { "passed" } else { "failed" };
                 s.logs.push(format!(
@@ -705,7 +752,7 @@ impl Work {
                     if out.compiled { "✓" } else { "×" },
                     out.diagnostics
                 ));
-                if self.generate {
+                if self.kind == Job::Generate {
                     let old = s.doc.clone();
                     s.doc.lean = out.lean.clone();
                     s.cursor[1] = 0;
@@ -731,7 +778,7 @@ impl Desk {
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 let up = m.kind == MouseEventKind::ScrollUp;
                 if let Some(i) = self.areas.iter().position(|r| r.contains(pos)) {
-                    if i == 2 {
+                    if i == 3 {
                         self.scroll = self.scroll.saturating_add_signed(if up { 3 } else { -3 });
                     } else {
                         self.manual[i] = true;
@@ -798,8 +845,9 @@ async fn session(
         e.text = s.chars().collect()
     }
     d.log("Write a task, then F5 to synthesize. F6 checks only Lean.");
+    let mut project = Project::open(&path, &d.snapshot(&id))?;
+    d.restore(project.checkout(project.head)?, &saved);
     d.notice = clean(&path.file_name().unwrap_or_default().to_string_lossy());
-    let mut project = Project::new(&path, &d.snapshot(&id))?;
     let mut jobs: Vec<Work> = vec![];
     let mut typing = None;
     let enabled = !std::env::var("ENDO_FEEDBACK").is_ok_and(|s| s.eq_ignore_ascii_case("off"));
@@ -885,6 +933,12 @@ async fn session(
                 match k.code {
                     KeyCode::Char('q' | 'c') => {
                         if !d.dirty || discard {
+                            for mut work in jobs.drain(..) {
+                                let result = work
+                                    .poll()
+                                    .unwrap_or_else(|| Err(anyhow::anyhow!("Stopped on quit")));
+                                work.commit(result, enabled, &mut project, &mut d, &saved)?;
+                            }
                             return Ok(());
                         } else {
                             d.quit = true
@@ -892,6 +946,7 @@ async fn session(
                     }
                     KeyCode::Char('s') => match before.save(&path) {
                         Ok(()) => {
+                            project.saved(&before)?;
                             saved = before;
                             d.dirty = false;
                             d.notice = "Saved".into()
@@ -916,12 +971,19 @@ async fn session(
             }
             Event::Key(k) => match k.code {
                 KeyCode::Esc => {
-                    if jobs.pop().is_some() {
+                    if let Some(mut work) = jobs.pop() {
+                        work.commit(
+                            Err(anyhow::anyhow!("Cancelled")),
+                            enabled,
+                            &mut project,
+                            &mut d,
+                            &saved,
+                        )?;
                         d.notice = "Cancelled".into()
                     }
                 }
                 KeyCode::BackTab => {
-                    d.focus = 1 - d.focus;
+                    d.focus = usize::from(d.focus == 0);
                     d.manual[d.focus] = false
                 }
                 KeyCode::Tab => d.tab(&ds),
@@ -935,14 +997,35 @@ async fn session(
                         .position(|(id, _)| *id == project.head)
                         .unwrap_or_default();
                 }
+                KeyCode::F(8) => {
+                    d.focus = 2;
+                    d.manual[2] = false;
+                }
+                KeyCode::Enter if d.focus == 2 && k.modifiers.is_empty() => {
+                    let question = d.editors[2].string();
+                    if jobs.iter().any(|j| j.kind != Job::Check) {
+                        d.notice = "Ergo busy · draft kept".into();
+                    } else if !question.trim().is_empty() {
+                        d.log(format!("› {}", question.trim()));
+                        d.editors[2] = Editor::default();
+                        d.notice.clear();
+                        let state = d.snapshot(&id);
+                        project.record(project.head, "You · chat", &state, true)?;
+                        jobs.push(Work::start(project.head, Job::Chat, state));
+                    }
+                }
                 KeyCode::F(5 | 6) => {
                     let generate = k.code == KeyCode::F(5);
-                    if jobs.iter().any(|j| j.generate == generate) {
+                    if jobs.iter().any(|j| (j.kind != Job::Check) == generate) {
                         d.notice = "Already running · Esc stops most recent".into();
                     } else {
                         d.notice.clear();
                         d.scroll = 0;
-                        jobs.push(Work::start(project.head, generate, d.snapshot(&id)));
+                        jobs.push(Work::start(
+                            project.head,
+                            if generate { Job::Generate } else { Job::Check },
+                            d.snapshot(&id),
+                        ));
                     }
                 }
                 code => d.edit(code, None),
@@ -1091,7 +1174,7 @@ mod interaction {
         let base = p.record(p.head, "intent", &d.snapshot(""), true).unwrap();
         let mut task = Work {
             base,
-            generate: true,
+            kind: Job::Generate,
             state: d.snapshot(""),
             log: vec!["only old branch".into()],
             rx: mpsc::unbounded_channel().1,
@@ -1108,8 +1191,14 @@ mod interaction {
             properties: String::new(),
             env: "test".into(),
         };
-        task.commit(Ok(response), true, &mut p, &mut d, &saved)
-            .unwrap();
+        task.commit(
+            Ok(Response::Verification(response)),
+            true,
+            &mut p,
+            &mut d,
+            &saved,
+        )
+        .unwrap();
         assert_eq!(p.head, edited);
         assert_eq!(d.doc("").spec, "xy");
         assert!(d.doc("").lean.is_empty() && d.checked.is_none() && d.logs.is_empty());
@@ -1129,5 +1218,52 @@ mod interaction {
         );
         assert!(d.snapshot("").context().contains("accepted"));
         assert_eq!(d.checked, Some(true));
+    }
+
+    #[tokio::test]
+    async fn chat_click_reply_undo_and_draft_preserve_verification() -> Result<()> {
+        let mut d = Desk {
+            checked: Some(true),
+            ..Desk::default()
+        };
+        let saved = d.doc("");
+        let mut p = Project::new(Path::new("chat"), &d.snapshot(""))?;
+        let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(120, 32))?;
+        terminal.draw(|f| d.draw(f, &[], false))?;
+        let chat = d.areas[2];
+        d.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: chat.x + 5,
+            row: chat.y + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(d.focus, 2);
+        d.log("› Why?");
+        let state = d.snapshot("");
+        let base = p.record(1, "question", &state, true)?;
+        let mut work = Work {
+            base,
+            kind: Job::Chat,
+            state,
+            log: vec![],
+            rx: mpsc::unbounded_channel().1,
+            task: tokio::spawn(std::future::pending()),
+        };
+        d.edit(KeyCode::Char('x'), None);
+        work.commit(
+            Ok(Response::Chat("Reason".into())),
+            true,
+            &mut p,
+            &mut d,
+            &saved,
+        )?;
+        assert_eq!(d.editors[2].string(), "x");
+        assert!(d.checked == Some(true) && !d.dirty && d.doc("") == saved);
+        assert!(d.snapshot("").context().contains("Reason"));
+        d.restore(p.checkout(base)?, &saved);
+        assert_eq!(d.snapshot("").context(), "› Why?");
+        d.restore(p.checkout(1)?, &saved);
+        assert!(d.logs.is_empty());
+        Ok(())
     }
 }

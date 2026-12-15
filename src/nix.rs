@@ -47,3 +47,19 @@ pub async fn check(g: &Gateway, args: &Value) -> Result<String> {
     }
     anyhow::bail!("checker still preparing, try later")
 }
+
+#[tokio::test]
+#[ignore = "uses an authenticated staging account and verifier allowance"]
+async fn staging_verifiers() -> Result<()> {
+    let gateway = Gateway::open(true)?;
+    for (tool, code, expected) in [
+        ("z3", "(assert false) (check-sat)", "unsat"),
+        ("rocq", "Goal True. exact I. Qed. Print True.", "True"),
+        ("dafny", "method Demo() { assert true; }", "1 verified"),
+    ] {
+        let result = check(&gateway, &json!({"tool":tool,"code":code})).await?;
+        ensure!(result.contains(expected), "{tool}: {result}");
+        eprintln!("{tool} passed");
+    }
+    Ok(())
+}

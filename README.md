@@ -57,9 +57,9 @@ endo auth logout
 
 `endo lean build URL` builds a Lake project from git on the cluster. `--rev` takes a branch, tag or commit (default: the remote's HEAD), `--target` picks Lake targets, and `--watch` follows it. `endo lean build status|log|cancel ID` and `endo lean build list` manage builds. A finished build prints its environment key, which `endo lean repl --env KEY` opens.
 
-`endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.
+`endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Both files append every submission without the old 500-entry limit. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.
 
-## Linked Lean specifications in v0.16.1
+## Linked Lean specifications in v0.16.2
 
 From chat, enter `/spec` for the editor or `/lean repl` for the Lean REPL.
 Exit either to return to chat. Run `endo spec examples/double.spec.json` for an offline walkthrough or
@@ -85,7 +85,7 @@ replaces it with the document fields `id`, `spec` and `lean`.
 
 ### Project history
 
-Each editor session has a private temporary SQLite workspace. **Ctrl+Z**
+Endo keeps a private SQLite database per spec path in `~/.endo/projects/` (override with `ENDO_PROJECTS_DIR`). **Ctrl+Z**
 and **Ctrl+Y** restore the intent, Lean, logs, feedback candidate and check
 state together. **F7** opens the branch tree. Use the mouse or select a
 revision with the arrows and press Enter. Editing there creates a new
@@ -94,8 +94,15 @@ branch. Other branches stay available in F7.
 One generation and one compiler check can run concurrently while you
 edit. A result belongs to its starting revision. If you move on, find
 the result in F7. It cannot overwrite your draft or enter inference on
-another branch. Saving writes the selected document to JSON. **Closing
-the editor discards the temporary history**, including alternate branches.
+another branch. Saving writes the selected document to JSON. Reopen the same path to resume the selected revision, including unexported edits.
+Changes made to the JSON outside Endo appear as a new revision.
+All branches, submitted messages, replies and diagnostics stay on disk in
+plaintext until you remove the database. History can include sensitive code.
+
+Click the chatbox below the agent log or press **F8**. **Enter** asks Ergo
+about the current intent and Lean code, with recent logs from the selected
+branch. Chat leaves the code and compiler status intact. **Tab** returns
+to Intent. Questions and replies have their own entries in **F7**.
 
 Ergo can request auxiliary Z3, Rocq or Dafny checks in chat and during
 F5 generation when the gateway has the [Nix service](services/nix/README.md)

@@ -8,8 +8,6 @@ use unicode_width::UnicodeWidthChar;
 const RING: usize = 16;
 /// Undo steps kept.
 const UNDO: usize = 200;
-/// History entries kept on disk.
-const HIST_KEEP: usize = 500;
 
 type Runs = Vec<Vec<(String, bool)>>;
 
@@ -26,6 +24,7 @@ pub struct Editor {
     /// The last key typed a character, so a run of typing is one undo step.
     typing: bool,
     pub hist: Vec<String>,
+    pending_history: Vec<String>,
     hist_i: Option<usize>,
     /// What was in the box when the walk through history began.
     draft: Vec<char>,
@@ -507,11 +506,11 @@ impl Editor {
     // History.
 
     pub fn remember(&mut self, line: &str) {
+        if !line.is_empty() {
+            self.pending_history.push(line.into());
+        }
         if !line.is_empty() && self.hist.last().map(String::as_str) != Some(line) {
             self.hist.push(line.to_string());
-            if self.hist.len() > HIST_KEEP {
-                self.hist.remove(0);
-            }
         }
         self.hist_i = None;
     }
@@ -558,34 +557,42 @@ impl Editor {
 
     /// History is one JSON string per line, so an entry can hold line breaks.
     pub fn load_history(&mut self, path: &std::path::Path) {
-        if let Ok(s) = std::fs::read_to_string(path) {
-            self.hist = s
+        use std::io::BufRead;
+        if let Ok(file) = std::fs::File::open(path) {
+            self.hist = std::io::BufReader::new(file)
                 .lines()
-                .rev()
-                .take(HIST_KEEP)
-                .filter_map(|l| serde_json::from_str::<String>(l).ok())
+                .map_while(Result::ok)
+                .filter_map(|l| serde_json::from_str::<String>(&l).ok())
                 .map(|s| crate::auth::clean(&s))
                 .collect();
-            self.hist.reverse();
+            self.hist.dedup();
         }
     }
-
-    pub fn save_history(&self, path: &std::path::Path) {
-        let from = self.hist.len().saturating_sub(HIST_KEEP);
-        let body: String = self.hist[from..]
-            .iter()
-            .filter_map(|h| serde_json::to_string(h).ok())
-            .map(|l| l + "\n")
-            .collect();
+    pub fn save_history(&mut self, path: &std::path::Path) {
+        use std::io::Write;
+        if self.pending_history.is_empty() {
+            return;
+        }
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Some(dir) = path.parent() {
-            use std::io::Write;
-            if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
-                if tmp.write_all(body.as_bytes()).is_ok() {
-                    let _ = tmp.persist(path);
+        let mut options = std::fs::OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        if let Ok(mut file) = options.open(path) {
+            let mut body = Vec::new();
+            for line in &self.pending_history {
+                if serde_json::to_writer(&mut body, line).is_err() {
+                    return;
                 }
+                body.push(b'\n');
+            }
+            if file.write_all(&body).is_ok() {
+                self.pending_history.clear();
             }
         }
     }
@@ -594,7 +601,27 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-
+    #[test]
+    fn concurrent_histories_keep_every_submission() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let mut a = Editor::default();
+        let mut b = Editor::default();
+        for i in 0..510 {
+            a.remember(&i.to_string());
+        }
+        b.remember("hello");
+        b.save_history(&path);
+        a.save_history(&path);
+        b.remember("hello");
+        b.save_history(&path);
+        b.save_history(&path);
+        let mut c = Editor::default();
+        c.load_history(&path);
+        assert_eq!(c.hist.len(), 512);
+        assert_eq!(c.hist[0], "hello");
+        assert_eq!(c.hist[511], "hello");
+    }
     fn ed(s: &str) -> Editor {
         let mut e = Editor::default();
         e.set(s);
