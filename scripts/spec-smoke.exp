@@ -29,10 +29,20 @@ set failed [catch {
     if {![regexp {"spec":\s*"XDouble} $saved]} {error "edit was not saved"}
     spawn target/debug/endo spec $path
     expect {
-        "F8 CHAT" {}
+        -exact "^J CHAT" {}
         timeout {error "missing chatbox"}
     }
-    send -- "\033\[19~question42\r"
+    send -- "\017"
+    expect {
+        "PROJECT HISTORY" {}
+        timeout {error "history modal missing"}
+    }
+    send -- "\020\016\017\014"
+    expect {
+        "Join" {}
+        timeout {error "split view missing"}
+    }
+    send -- "\014\012question42\r"
     expect {
         "question42" {}
         timeout {error "chat input failed"}
@@ -61,8 +71,8 @@ set failed [catch {
         "SUGGESTIONS" {}
         timeout {error "missing suggestions"}
     }
-    # F3, Shift+Tab, F4, F2 twice, save and quit.
-    send -- "\033OR\033\[Z\033OS\033OQ\033OQ\023\021"
+    # Ctrl+U, Shift+Tab, Ctrl+K, Ctrl+T twice, save and quit.
+    send -- "\025\033\[Z\013\024\024\023\021"
     expect {
         eof {}
         timeout {error "binding editor did not exit"}

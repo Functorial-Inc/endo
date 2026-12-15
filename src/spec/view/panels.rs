@@ -6,7 +6,7 @@ impl Desk {
             let start = s.span.start;
             self.picked = Some(index);
             self.select(0, start);
-            self.notice = "Choose a Lean declaration · F4 bind".into();
+            self.notice = "Choose a Lean declaration · ^K bind".into();
         }
     }
     pub(super) fn bind(&mut self, doc: &Document, ds: &[Decl]) {
@@ -27,11 +27,11 @@ impl Desk {
             }
         }
         if self.focus != 1 {
-            self.notice = "Select a term · move to Lean · F4 bind".into();
+            self.notice = "Select a term · move to Lean · ^K bind".into();
             return;
         }
         let Some(s) = self.picked.and_then(|i| self.suggestions.get(i)) else {
-            self.notice = "F3 selects a suggestion".into();
+            self.notice = "^U selects a suggestion".into();
             return;
         };
         let e = &self.editors[1];
@@ -53,29 +53,14 @@ impl Desk {
     pub(super) fn show_tab(&mut self, i: usize) {
         self.bottom = i;
         self.scroll = 0;
-        if i != 0 && self.focus == 2 {
+        if i == 1 {
+            self.focus = 1;
+            self.manual[1] = false;
+        } else if i == 0 && self.focus == 1 {
+            self.focus = 2;
+        } else if i >= 2 {
             self.focus = 0;
         }
-    }
-    pub(super) fn tabs(&mut self, f: &mut Frame, area: Rect) {
-        let t = theme();
-        let mut x = area.x;
-        for (i, title) in [" ◆ Agent ", " ● Lean ", " ↗ Links "].iter().enumerate() {
-            let width = (title.width() as u16).min(area.right() - x);
-            let r = Rect::new(x, area.y, width, area.height);
-            let style = if i == self.bottom {
-                t.base().bg(t.neural).fg(t.on_pending).bold()
-            } else {
-                t.dim().bg(t.panel)
-            };
-            f.render_widget(Span::styled(*title, style), r);
-            self.hits.push((r, Hit::Panel(i)));
-            x += width;
-        }
-        f.render_widget(
-            Span::styled("  F2 cycle", t.dim()),
-            Rect::new(x, area.y, area.right() - x, area.height),
-        );
     }
     pub(super) fn suggestions_panel(&mut self, f: &mut Frame, area: Rect) {
         let t = theme();
@@ -83,7 +68,7 @@ impl Desk {
             .border_type(ratatui::widgets::BorderType::Rounded)
             .border_style(t.dim())
             .title(Span::styled(
-                " ✦ SUGGESTIONS · F3 ",
+                " ✦ SUGGESTIONS · ^U ",
                 t.base().fg(t.math).bold(),
             ));
         let inner = block.inner(area);
@@ -140,7 +125,7 @@ impl Desk {
         }
     }
     pub(super) fn panel_messages(&self, ds: &[Decl]) -> Vec<String> {
-        if self.bottom == 2 {
+        if self.bottom == 3 {
             let doc = self.doc("");
             let mut items = vec![];
             for b in &self.bindings {
@@ -165,7 +150,7 @@ impl Desk {
                 }
             }
             if items.is_empty() {
-                items.push("F3 select term · move to Lean · F4 bind".into());
+                items.push("^U select term · move to Lean · ^K bind".into());
             }
             return items;
         }
@@ -174,7 +159,7 @@ impl Desk {
             .iter()
             .chain(&self.live)
             .filter(|s| {
-                self.bottom == 0
+                self.bottom < 2
                     || s.starts_with("✓ Lean")
                     || s.starts_with("× Lean")
                     || s.starts_with("03  Lean")
@@ -182,10 +167,15 @@ impl Desk {
                     || s.strip_prefix('L')
                         .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_digit()))
             })
-            .cloned()
+            .map(|s| match s.as_str() {
+                "Write a task, then F5 to synthesize. F6 checks only Lean." => {
+                    "Write a task, then ^R to synthesize. ^D checks only Lean.".to_owned()
+                }
+                _ => s.clone(),
+            })
             .collect();
         if items.is_empty() {
-            items.push("F6 checks this file with Lean".into());
+            items.push("^D checks this file with Lean".into());
         }
         items
     }
@@ -209,9 +199,9 @@ mod tests {
         t.draw(|f| d.draw(f, &ds, false))?;
         assert_eq!(d.areas[3].width, 120);
         assert_eq!(d.areas[2].width, 120);
-        assert_eq!(d.areas[1].width, 120);
+        assert!(d.areas[1].is_empty());
         assert_eq!(d.areas[0].right(), d.areas[4].x);
-        assert!(d.areas[3].y > d.areas[1].bottom());
+        assert!(d.areas[3].y > d.areas[0].bottom());
         let click = |r: Rect| MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: r.x + 1,
@@ -221,6 +211,9 @@ mod tests {
         d.mouse(click(d.areas[4]));
         assert_eq!(d.picked, Some(0));
         assert_eq!(d.editors[0].cur, 14);
+        d.show_tab(1);
+        t.draw(|f| d.draw(f, &ds, false))?;
+        assert_eq!(d.areas[1].width, 120);
         d.mouse(click(d.areas[1]));
         d.bind(&before, &ds);
         assert_eq!(d.bindings.len(), 1);
@@ -233,7 +226,7 @@ mod tests {
         assert!(loaded == doc);
         let ds = loaded.declarations();
         assert_eq!(ds[0].phrase, "exit code 0");
-        for i in [1, 2, 0] {
+        for i in [2, 3, 0] {
             let hit = d
                 .hits
                 .iter()
@@ -248,8 +241,8 @@ mod tests {
             assert_eq!(d.bottom, i);
             let messages = d.panel_messages(&ds).join("\n");
             assert_eq!(messages.contains("a chat message"), i == 0);
-            assert_eq!(messages.contains("exit code 0"), i == 2);
-            assert_eq!(messages.contains("Lean passed"), i != 2);
+            assert_eq!(messages.contains("exit code 0"), i == 3);
+            assert_eq!(messages.contains("Lean passed"), i != 3);
         }
         d.select(0, 16);
         d.tab(&ds);

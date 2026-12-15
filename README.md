@@ -59,14 +59,14 @@ endo auth logout
 
 `endo accounting` totals local usage in `~/.local/share/endo/ledger/spend.jsonl` (or `ENDO_LEDGER`). Input history lives in `~/.endo/history`, and the REPL's in `~/.endo/lean_history`. Both files append every submission without the old 500-entry limit. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable history on disk.
 
-## Linked Lean specifications in v0.16.3
+## Linked Lean specifications in v0.16.4
 
 From chat, enter `/spec` for the editor or `/lean repl` for the Lean REPL.
 Exit either to return to chat. Run `endo spec examples/double.spec.json` for an offline walkthrough or
 `endo spec` to start in `endo.spec.json`. Use a dedicated JSON file. Saving
 replaces it with the document fields `id`, `spec`, `lean` and optional `bindings`.
 
-- Type a task in **Intent**. **F5** sends the task to Ergo for property
+- Type a task in **Intent**. **Ctrl+R** sends the task to Ergo for property
   elicitation, then sends the task, properties and current Lean for synthesis.
   Each stage includes up to 16 KiB of recent logs from the selected revision.
   Inference calls, including tool follow-ups, count toward usage.
@@ -78,7 +78,7 @@ replaces it with the document fields `id`, `spec`, `lean` and optional `bindings
   case-sensitive matches, falling back to the declaration name. It is a
   line-based outline and can miss attributes, nested syntax and multiline
   comments. Links express an interpretation for review.
-- **F6** sends just the Lean file to Functorial's compiler. Green indicates
+- **Ctrl+D** sends just the Lean file to Functorial's compiler. Green indicates
   successful compilation, red a failed check and gray an unchecked draft.
   Scroll over each pane independently. **Page Up/Down** scroll the log.
   **Esc** stops waiting for the newest job. **Ctrl+S** saves. **Ctrl+Q** quits.
@@ -93,14 +93,26 @@ logistic classifier fitted to bundled examples ranks other words using their
 context. Suggestions run locally without placing inference calls. They can
 miss important terms or suggest irrelevant ones.
 
-1. Click a suggestion or press **F3** to cycle through terms.
+1. Click a suggestion or press **Ctrl+U** to cycle through terms.
 2. Click a Lean declaration or use **Shift+Tab** and the arrow keys.
-3. Press **F4** to bind the selected phrase. **Tab** on a bound phrase
-   jumps to the declaration. **F4** on the bound text removes a manual link.
+3. Press **Ctrl+K** to bind the selected phrase. **Tab** on a bound phrase
+   jumps to the declaration. **Ctrl+K** on the bound text removes a manual link.
 
-Click a tab or use **F2** to cycle the full-width bottom pane through
-**Agent**, **Lean** diagnostics and **Links**. **F8** opens Agent chat.
-The Links tab flags unresolved bindings. **F9** there removes stale links
+The lower pane opens on **Agent**. Click a tab or use **Ctrl+T** to cycle
+through **Agent**, **Lean** code, **Checks** and **Links**. **Tab** on a
+bound term opens Lean at its declaration. Click **▼ Split** or press
+**Ctrl+L** for Lean above Agent. **▲ Join** returns to a single pane.
+Use **Ctrl+P/N** for previous/next line, **Ctrl+A/E** for line boundaries
+and **Ctrl+B/F** to move one character.
+
+**Ctrl+J** opens chat. The agent streams its reply while you edit.
+Click a stage summary to inspect the tools, results and diagnostics
+or use **Ctrl+W** to toggle the latest group. Folding is local to the view.
+The mouse wheel scrolls the pane under it. The buttons along the bottom
+also accept clicks. In regular chat the wheel scrolls the transcript,
+clicking the prompt positions the cursor, and tool groups expand on click.
+
+The Links tab flags unresolved bindings. **Ctrl+X** there removes stale links
 from the current revision. **Ctrl+Z** undoes that edit.
 
 **Ctrl+S** exports manual bindings in the spec JSON. Each binding stores
@@ -115,27 +127,30 @@ Compiler success does not establish that a link captures your intent.
 
 Endo keeps a private SQLite database per spec path in `~/.endo/projects/` (override with `ENDO_PROJECTS_DIR`). **Ctrl+Z**
 and **Ctrl+Y** restore the intent, Lean, logs, feedback candidate and check
-state together. **F7** opens the branch tree. Use the mouse or select a
-revision with the arrows and press Enter. Editing there creates a new
-branch. Other branches stay available in F7.
+state together. **Ctrl+O** opens a history modal. Click or use **Ctrl+P/N**
+to preview a revision. **Left/Right** follow the parent or preferred child.
+Scroll the preview with the wheel or **Shift+↑/↓**. Press **Enter** or
+click **Restore** to check out a revision. **Esc** dismisses the modal
+without moving the active revision. Editing an earlier revision creates a
+branch and leaves the other branches available.
 
 One generation and one compiler check can run concurrently while you
 edit. A result belongs to its starting revision. If you move on, find
-the result in F7. It cannot overwrite your draft or enter inference on
+the result in Ctrl+O. It cannot overwrite your draft or enter inference on
 another branch. Saving writes the selected document to JSON. Reopen the same path to resume the selected revision, including unexported edits.
 Changes made to the JSON outside Endo appear as a new revision.
 All branches, submitted messages, replies and diagnostics stay on disk in
 plaintext until you remove the database. History can include sensitive code.
 
-Click the chatbox below the agent log or press **F8**. **Enter** asks Ergo
+Click the chatbox below the agent log or press **Ctrl+J**. **Enter** asks Ergo
 about the current intent and Lean code, with recent logs from the selected
 branch. Chat leaves the code and compiler status intact. **Tab** returns
-to Intent. Questions and replies have their own entries in **F7**.
+to Intent. Questions and replies have their own entries in **Ctrl+O**.
 
 Ergo can request auxiliary Z3, Rocq or Dafny checks in chat and during
-F5 generation when the gateway has the [Nix service](services/nix/README.md)
+Ctrl+R generation when the gateway has the [Nix service](services/nix/README.md)
 enabled. Endo sends the requested checker source to that service. Package
-resolution and execution happen remotely. F6 uses Lean directly.
+resolution and execution happen remotely. Ctrl+D uses Lean directly.
 
 Use `endo auth login` before remote work. The spec harness uses no shell
 or file expansion. A successful check means the Lean service accepted the

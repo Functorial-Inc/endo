@@ -156,6 +156,7 @@ async fn chat(
     context: String,
     question: String,
     log: impl Fn(String),
+    delta: impl Fn(&str),
 ) -> Result<String> {
     let g = Gateway::open(false)?;
     let m = inference::models(&g)
@@ -168,7 +169,7 @@ async fn chat(
         You cannot edit this document or run Lean. Never claim an unchecked proof passed.";
     doc.retain_active_bindings();
     let data = json!({"document":doc,"history":context,"question":question});
-    let reply = ask(&g, &m, system, data, &log).await?;
+    let reply = ask(&g, &m, system, data, &log, &delta).await?;
     Ok(reply.text)
 }
 
@@ -178,6 +179,7 @@ async fn ask(
     system: &str,
     data: Value,
     log: &impl Fn(String),
+    delta: &impl Fn(&str),
 ) -> Result<Reply> {
     let mut messages = vec![
         json!({"role":"system","content":format!("{system}\n{}",crate::nix::PROMPT)}),
@@ -190,7 +192,7 @@ async fn ask(
             body["tools"] = json!([crate::nix::definition()]);
         }
         let mut usage = None;
-        let result = m.complete(g, &body, |_| {}, &mut usage).await;
+        let result = m.complete(g, &body, delta, &mut usage).await;
         if let Some(u) = usage {
             accounting::append(&m.id, u)?
         }
@@ -206,6 +208,11 @@ async fn ask(
         let call = &r.calls[0];
         let args: Value = serde_json::from_str(&call.arguments)?;
         messages.push(json!({"role":"assistant","content":r.text,"tool_calls":[{"id":call.id,"type":"function","function":{"name":"nix_check","arguments":call.arguments}}]}));
+        let tool = args["tool"].as_str().unwrap_or("verifier");
+        log(format!(
+            "Tool · {tool}\n{}",
+            args["code"].as_str().unwrap_or_default()
+        ));
         let result = crate::nix::check(g, &args).await;
         let output = match result {
             Ok(s) => format!("✓ {s}"),
@@ -269,6 +276,7 @@ async fn evaluate(
     generate: bool,
     context: String,
     log: impl Fn(String),
+    delta: impl Fn(&str),
 ) -> Result<Outcome> {
     let g = Gateway::open(false)?;
     ensure!(g.signed_in()?, "Run endo auth login first");
@@ -289,6 +297,7 @@ async fn evaluate(
             include_str!("properties.txt"),
             json!({"history":context,"spec":doc.spec,"bindings":doc.bindings}),
             &log,
+            &delta,
         )
         .await?;
         properties = clean(&plan.text);
@@ -300,9 +309,11 @@ async fn evaluate(
             include_str!("synthesis.txt"),
             json!({"history":context,"spec":doc.spec,"existing":doc.lean,"bindings":doc.bindings,"properties":properties}),
             &log,
+            &delta,
         )
         .await?;
         request_id = r.request_id;
+        log(format!("Candidate\n{}", clean(&r.text)));
         doc.lean = source(&r.text)?;
         ensure!(
             !doc.declarations().is_empty(),
@@ -363,7 +374,7 @@ async fn evaluate(
 pub async fn run(file: Option<PathBuf>, batch: bool) -> Result<()> {
     if batch {
         let mut d: Document = serde_json::from_reader(io::stdin())?;
-        let result = evaluate(d.clone(), true, String::new(), |s| eprintln!("{s}")).await?;
+        let result = evaluate(d.clone(), true, String::new(), |s| eprintln!("{s}"), |_| {}).await?;
         d.lean = result.lean.clone();
         let mut report = serde_json::to_value(result)?;
         report["declarations"] = json!(d.declarations());

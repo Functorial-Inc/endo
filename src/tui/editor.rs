@@ -516,6 +516,22 @@ impl Editor {
     }
 
     /// Up or Ctrl+P: a line up inside the text, and the older entry from the top line.
+    pub fn place(&mut self, width: usize, x: usize, y: usize) {
+        self.other();
+        self.cur = self
+            .cells(width)
+            .iter()
+            .rposition(|&(cx, cy)| cy < y || (cy == y && cx <= x))
+            .unwrap_or(0);
+    }
+    pub fn scroll_lines(&mut self, width: usize, delta: isize) {
+        self.other();
+        for _ in 0..delta.unsigned_abs() {
+            if !self.vertical(delta.signum(), width) {
+                break;
+            }
+        }
+    }
     pub fn up(&mut self, width: usize) {
         self.other();
         if self.vertical(-1, width) {

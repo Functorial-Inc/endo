@@ -5,6 +5,7 @@ mod feedback;
 pub(crate) mod highlight;
 mod input;
 mod latex;
+mod pointer;
 mod restart;
 pub(crate) mod screen;
 pub(crate) mod symbols;
@@ -18,7 +19,9 @@ use crate::shell;
 use anyhow::Result;
 use editor::Editor;
 use ratatui::crossterm::{
-    event::{self, DisableBracketedPaste, EnableBracketedPaste},
+    event::{
+        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    },
     execute,
 };
 use serde::{Deserialize, Serialize};
@@ -47,6 +50,10 @@ enum Action {
 
 #[derive(Default)]
 struct Chat {
+    pointer: pointer::Pointer,
+    tool_anchor: Option<usize>,
+    open_tools: std::collections::HashSet<usize>,
+    tool_results: std::collections::HashMap<usize, String>,
     items: Vec<Item>,
     feedback: feedback::Feedback,
     notes: String,
@@ -114,6 +121,7 @@ impl Chat {
             Update::Result { ok, text } => {
                 if let Some(Item::Tool(_, status)) = self.items.last_mut() {
                     *status = Some(ok);
+                    self.tool_results.insert(self.items.len() - 1, clean(&text));
                 }
                 if !ok {
                     let message = text.lines().take(6).collect::<Vec<_>>().join("\n");
@@ -173,6 +181,8 @@ impl Chat {
         self.meter = agent.session.meter;
         self.notes.clear();
         self.items.clear();
+        self.open_tools.clear();
+        self.tool_results.clear();
         self.scroll = 0;
         self.drawn = 0;
     }
@@ -207,7 +217,7 @@ async fn work(
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = execute!(stdout(), DisableBracketedPaste);
+        let _ = execute!(stdout(), DisableBracketedPaste, DisableMouseCapture);
         ratatui::restore();
     }
 }
@@ -217,7 +227,7 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
     theme::follow_system();
     let mut terminal = ratatui::try_init()?;
     let mut restore = Restore;
-    execute!(stdout(), EnableBracketedPaste)?;
+    execute!(stdout(), EnableBracketedPaste, EnableMouseCapture)?;
     loop {
         terminal.draw(|f| chat.draw(f, false))?;
         if !event::poll(Duration::from_millis(400))? {
@@ -238,7 +248,7 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
                     .await;
                 terminal = ratatui::try_init()?;
                 restore = Restore;
-                execute!(stdout(), EnableBracketedPaste)?;
+                execute!(stdout(), EnableBracketedPaste, EnableMouseCapture)?;
                 if !matches!(status,Ok(s) if s.success()) {
                     chat.items.push(Item::Error(format!(
                         "{} exited unsuccessfully",

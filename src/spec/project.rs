@@ -156,12 +156,21 @@ impl Project {
         Ok(())
     }
     pub fn adjacent(&self, redo: bool) -> Result<Option<i64>> {
+        self.neighbor(self.head, redo)
+    }
+    pub fn preview(&self, id: i64) -> Result<Snapshot> {
+        let data: Vec<u8> =
+            self.db
+                .query_row("SELECT state FROM revision WHERE id=?", [id], |r| r.get(0))?;
+        Ok(serde_json::from_slice(&data)?)
+    }
+    pub fn neighbor(&self, id: i64, redo: bool) -> Result<Option<i64>> {
         let query = if redo {
             "SELECT COALESCE(preferred,(SELECT max(id) FROM revision WHERE parent=?1)) FROM revision WHERE id=?1"
         } else {
             "SELECT parent FROM revision WHERE id=?1"
         };
-        Ok(self.db.query_row(query, [self.head], |r| r.get(0))?)
+        Ok(self.db.query_row(query, [id], |r| r.get(0))?)
     }
     pub fn checkout(&mut self, id: i64) -> Result<Snapshot> {
         let tx = self.db.transaction()?;

@@ -79,9 +79,10 @@ pub(crate) fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: u
 }
 
 impl Chat {
-    fn lines(&self, th: &Theme, width: usize) -> Vec<Line<'_>> {
+    fn lines(&self, th: &Theme, width: usize, groups: &mut Vec<(usize, usize)>) -> Vec<Line<'_>> {
         let mut lines = Vec::new();
-        for item in self.items.iter().chain(&self.shell_log) {
+        let mut end_group = 0;
+        for (i, item) in self.items.iter().chain(&self.shell_log).enumerate() {
             match item {
                 Item::User(s) => {
                     lines.push(Line::raw(""));
@@ -95,12 +96,63 @@ impl Chat {
                     answer(&mut lines, s, th, width);
                 }
                 Item::Tool(name, status) => {
+                    if i < self.items.len() && !name.starts_with('!') {
+                        if i >= end_group {
+                            let calls = &self.items[i..];
+                            let count = calls
+                                .iter()
+                                .take_while(|v| matches!(v,Item::Tool(n,_) if !n.starts_with('!')))
+                                .count();
+                            end_group = i + count;
+                            let mark = if self.open_tools.contains(&i) {
+                                "▾"
+                            } else {
+                                "▸"
+                            };
+                            let text = if count == 1 {
+                                name.lines().next().unwrap_or_default().to_owned()
+                            } else {
+                                format!(
+                                    "{count} tool calls · {}",
+                                    name.lines().next().unwrap_or_default()
+                                )
+                            };
+                            let active = calls[..count]
+                                .iter()
+                                .any(|v| matches!(v, Item::Tool(_, None)));
+                            let failed = calls[..count]
+                                .iter()
+                                .any(|v| matches!(v, Item::Tool(_, Some(false))));
+                            let state = if active {
+                                "running"
+                            } else if failed {
+                                "failed"
+                            } else {
+                                "done"
+                            };
+                            groups.push((lines.len(), i));
+                            lines.push(Line::styled(
+                                format!(" {mark} {text} · {state}"),
+                                th.base().fg(if failed { th.bad } else { th.lean }).bold(),
+                            ));
+                        }
+                        if !self.open_tools.contains(&groups.last().unwrap().1) {
+                            continue;
+                        }
+                    }
                     let icon = match status {
                         Some(true) => " ✓ ".fg(th.good),
                         Some(false) => " × ".fg(th.bad),
                         None => " · ".fg(th.lean),
                     };
                     lines.push(Line::from(vec![icon, name.as_str().fg(th.lean)]));
+                    if let Some(result) = self.tool_results.get(&i) {
+                        lines.extend(
+                            result
+                                .lines()
+                                .map(|s| Line::styled(format!("     {s}"), th.dim())),
+                        );
+                    }
                 }
                 Item::Notice(s) | Item::Error(s) => {
                     let st = if matches!(item, Item::Error(_)) {
@@ -131,6 +183,7 @@ impl Chat {
     pub(super) fn draw(&mut self, frame: &mut Frame, busy: bool) {
         let th = theme();
         let area = frame.area();
+        self.pointer = Default::default();
         // Leave digits to the editor when the question would be clipped.
         if area.width < 38 || area.height < 11 {
             self.feedback.dismiss();
@@ -171,7 +224,21 @@ impl Chat {
             brand,
         );
         self.page = usize::from(log.height.saturating_sub(1)).max(1);
-        let history = Paragraph::new(self.lines(th, log.width.into())).wrap(Wrap { trim: false });
+        let tool_anchor = self.tool_anchor.take();
+        let mut groups = vec![];
+        let lines = self.lines(th, log.width.into(), &mut groups);
+        let mut logical = 0;
+        let mut physical = 0;
+        for (row, _) in &mut groups {
+            if *row > logical {
+                physical += Paragraph::new(lines[logical..*row].to_vec())
+                    .wrap(Wrap { trim: false })
+                    .line_count(log.width);
+            }
+            logical = *row;
+            *row = physical;
+        }
+        let history = Paragraph::new(lines).wrap(Wrap { trim: false });
         let drawn = history.line_count(log.width);
         let end = drawn.saturating_sub(log.height.into());
         let more = if self.scroll > 0 {
@@ -179,13 +246,33 @@ impl Chat {
         } else {
             0
         };
-        let scroll = self.scroll.saturating_add(more).min(end);
+        let mut scroll = self.scroll.saturating_add(more).min(end);
+        if let Some(index) = tool_anchor {
+            if let Some((row, _)) = groups.iter().find(|(_, i)| *i == index) {
+                scroll = end.saturating_sub(*row);
+            }
+        }
         let offset = (end - scroll).min(u16::MAX.into()) as u16;
         frame.render_widget(history.scroll((offset, 0)), log);
+        for (row, id) in groups {
+            if let Some(y) = row
+                .checked_sub(offset as usize)
+                .filter(|&y| y < log.height as usize)
+            {
+                self.pointer
+                    .groups
+                    .push((Rect::new(log.x, log.y + y as u16, log.width, 1), id));
+            }
+        }
         self.drawn = drawn;
         self.scroll = scroll;
 
         let top = y.saturating_sub(usize::from(height - 1));
+        self.pointer.top = top;
+        self.pointer.prompt = prompt.inner(ratatui::layout::Margin {
+            horizontal: 1,
+            vertical: 1,
+        });
         let rows: Vec<_> = input
             .iter()
             .enumerate()
@@ -222,6 +309,11 @@ impl Chat {
         let mut border = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(th.neural);
+        if prompt.width >= 16 && (busy || !self.editor.is_empty()) {
+            let label = if busy { " Stop " } else { " Send " };
+            border = border.title(Line::styled(label, th.base().fg(th.neural)).right_aligned());
+            self.pointer.action = Rect::new(prompt.right() - 7, prompt.y, 6, 1);
+        }
         let note = if self.quit_armed {
             " Ctrl+C again to quit ".to_string()
         } else if let Some((name, symbol)) = self.editor.abbr_hint() {
@@ -243,7 +335,7 @@ impl Chat {
         self.status(frame, footer, busy, th);
     }
 
-    fn menu(&self, frame: &mut Frame, log: Rect, th: &Theme) {
+    fn menu(&mut self, frame: &mut Frame, log: Rect, th: &Theme) {
         let choices = self.choices();
         if choices.rows.is_empty() || log.height < 3 {
             return;
@@ -292,6 +384,11 @@ impl Chat {
             .border_style(th.rule)
             .title(Line::styled(title, th.dim()))
             .style(th.base().bg(th.panel));
+        self.pointer.menu = rect.inner(ratatui::layout::Margin {
+            horizontal: 1,
+            vertical: 1,
+        });
+        self.pointer.first = first;
         frame.render_widget(Clear, rect);
         frame.render_widget(Paragraph::new(rows).block(panel), rect);
     }

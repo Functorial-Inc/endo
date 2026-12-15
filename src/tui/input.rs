@@ -148,6 +148,9 @@ impl Chat {
     }
 
     pub(super) fn input(&mut self, event: Event, busy: bool) -> Option<Action> {
+        if let Event::Mouse(m) = event {
+            return self.pointer_input(m, busy);
+        }
         let armed = std::mem::take(&mut self.quit_armed);
         let key = match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => k,
