@@ -5,7 +5,7 @@ mod loopback;
 use anyhow::{bail, ensure, Context, Result};
 use creds::{Entry, Secret, Store};
 use loopback::{Callback, CLIENT_ID};
-use reqwest::{header, Client, RequestBuilder, Response, Url};
+use reqwest::{header, Client, Method, RequestBuilder, Response, Url};
 use serde::Deserialize;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -85,11 +85,16 @@ fn origin(s: &str) -> Result<String> {
 }
 
 pub fn http() -> Result<Client> {
+    client(Duration::from_secs(180))
+}
+
+/// `read` is the longest silence between two reads of an answer.
+fn client(read: Duration) -> Result<Client> {
     Ok(Client::builder()
         .user_agent(concat!("endo/", env!("CARGO_PKG_VERSION")))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(TIMEOUT)
-        .read_timeout(Duration::from_secs(180))
+        .read_timeout(read)
         .build()?)
 }
 
@@ -113,6 +118,19 @@ impl Gateway {
             store: Store::from_env()?,
             http: http()?,
         })
+    }
+
+    /// The same sign-in, for calls whose answer may take up to `limit` to start: a Lean session
+    /// command runs as long as the class allows before it says anything.
+    pub fn patient(&self, limit: Duration) -> Result<Self> {
+        Ok(Self {
+            http: client(limit)?,
+            ..self.clone()
+        })
+    }
+
+    pub fn origin(&self) -> &str {
+        &self.origin
     }
 
     pub fn signed_in(&self) -> Result<bool> {
@@ -236,6 +254,25 @@ impl Gateway {
                 .json(body),
         )
         .await
+    }
+
+    /// Any call, with a JSON body or none, that must be answered within `limit`.
+    pub async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        limit: Duration,
+    ) -> Result<Response> {
+        let mut req = self
+            .http
+            .request(method, format!("{}{path}", self.origin))
+            .header(header::ACCEPT, "application/json")
+            .timeout(limit);
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        self.send(req).await
     }
 
     fn userinfo(&self) -> RequestBuilder {
@@ -386,6 +423,14 @@ pub async fn read_bytes(mut r: Response, cap: usize) -> Result<Vec<u8>> {
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+/// The `Retry-After` of a busy answer, in seconds.
+pub fn retry_after(r: &Response) -> Option<u64> {
+    r.headers()
+        .get(header::RETRY_AFTER)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.trim().parse().ok())
 }
 
 pub async fn checked(r: Response) -> Result<Response> {

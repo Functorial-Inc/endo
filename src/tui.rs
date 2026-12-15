@@ -1,13 +1,13 @@
 //! One transcript. A turn, a shell command or model discovery can be stopped
 //! while the editor stays live for the next draft.
-mod editor;
-mod highlight;
+pub(crate) mod editor;
+pub(crate) mod highlight;
 mod input;
 mod latex;
 mod restart;
 mod screen;
-mod symbols;
-mod theme;
+pub(crate) mod symbols;
+pub(crate) mod theme;
 
 use crate::accounting::Meter;
 use crate::agent::{Agent, Update};
