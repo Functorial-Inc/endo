@@ -19,6 +19,22 @@ Start in a trusted project. **The agent can run shell commands with your permiss
 
 The footer shows the latest prompt size (`ctx`), session token counts and estimated spend. The gateway settles actual charges. Set `ENDO_THEME` to `light`, `dark` or `term` to override system appearance.
 
+## Rate an answer
+
+After the first complete gateway answer in an interactive session, Endo asks once.
+
+> How is endo doing?
+>
+> 0: Bad, 1: Fine, 2: Good, 3: Great!
+
+Use `/feedback 0` through `/feedback 3` to rate the latest answer. Keep chatting to skip. A plain digit is a chat message. Set `ENDO_FEEDBACK=off` to disable feedback. Shell commands and `endo run` never ask for ratings.
+
+A rating sends the score, the answer’s request ID and the Endo version to the same signed-in gateway. To contribute an example for future model training, run `/feedback preview`, check both messages for sensitive information, then use a command such as `/feedback 3 share`. Only that explicit choice includes your prompt as typed and the final answer. Attached file contents, shell notes and tool traces are excluded, though the answer itself may quote them.
+
+The gateway saves one rating per answer and queues it for private S3 storage. Endo needs no AWS credentials. Operators set `ENDO_FEEDBACK_BUCKET` on the gateway to enable delivery. The staging bucket expires objects after 62 days.
+
+Each S3 object contains one JSON line on the 0–3 scale. The `rlhf/v1/ratings/` prefix holds ratings without text. The `rlhf/v1/examples/` prefix holds explicitly shared examples with user and assistant messages.
+
 ## From the shell
 
 ```sh

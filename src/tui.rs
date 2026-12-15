@@ -1,6 +1,7 @@
 //! One transcript. A turn, a shell command or model discovery can be stopped
 //! while the editor stays live for the next draft.
 pub(crate) mod editor;
+mod feedback;
 pub(crate) mod highlight;
 mod input;
 mod latex;
@@ -12,6 +13,7 @@ pub(crate) mod theme;
 use crate::accounting::Meter;
 use crate::agent::{Agent, Update};
 use crate::auth::{self, clean};
+use crate::inference::Reply;
 use crate::shell;
 use anyhow::Result;
 use editor::Editor;
@@ -33,6 +35,7 @@ enum Item {
 
 enum Action {
     Send(String),
+    Feedback(serde_json::Value),
     Shell(String),
     Models(Option<String>),
     Restart,
@@ -44,6 +47,7 @@ enum Action {
 #[derive(Default)]
 struct Chat {
     items: Vec<Item>,
+    feedback: feedback::Feedback,
     notes: String,
     shell_log: Vec<Item>,
     running_shell: bool,
@@ -77,6 +81,7 @@ impl Chat {
         let mut chat = Self {
             root: agent.root.clone(),
             history_path,
+            feedback: feedback::Feedback::from_env(),
             ..Self::default()
         };
         if let Some(tag) = resume {
@@ -153,6 +158,7 @@ impl Chat {
     }
 
     fn stop(&mut self) {
+        self.feedback.clear();
         if let Some(Item::Tool(_, status @ None)) = self.items.last_mut() {
             *status = Some(false);
         }
@@ -162,6 +168,7 @@ impl Chat {
 
     fn clear(&mut self, agent: &mut Agent) {
         agent.clear();
+        self.feedback.clear();
         self.meter = agent.session.meter;
         self.notes.clear();
         self.items.clear();
@@ -175,19 +182,24 @@ async fn work(
     action: &Action,
     notes: &str,
     mut emit: impl FnMut(Update),
-) -> Result<String> {
-    if matches!(action, Action::Shell(_)) {
-        return Ok(String::new());
-    }
-    agent.sign_in(&mut emit).await?;
+) -> Result<Option<Reply>> {
     match action {
         Action::Send(prompt) => {
-            agent.turn(prompt.clone(), notes, emit).await?;
-            Ok(String::new())
+            agent.sign_in(&mut emit).await?;
+            return agent.turn(prompt.clone(), notes, emit).await.map(Some);
         }
-        Action::Models(pick) => agent.models(pick.as_deref()).await,
+        Action::Models(pick) => {
+            agent.sign_in(&mut emit).await?;
+            emit(Update::Notice(agent.models(pick.as_deref()).await?));
+        }
+        Action::Feedback(body) => {
+            let receipt = feedback::send(&agent.gateway, body).await?;
+            emit(Update::Notice(receipt.to_owned()));
+        }
+        Action::Shell(_) => (),
         _ => unreachable!(),
     }
+    Ok(None)
 }
 
 // Restore the terminal even if the outer Ctrl+C handler drops the UI future.
@@ -221,6 +233,7 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
                 continue;
             }
             Action::Restart => {
+                chat.feedback.clear();
                 auth::finish_refresh().await;
                 match restart::prepare(&agent, &chat) {
                     Ok(saved) => {
@@ -289,10 +302,11 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
         match (action, result) {
             (_, None) => chat.stop(),
             (_, Some(Err(e))) => chat.items.push(Item::Error(clean(&format!("{e:#}")))),
-            (Action::Send(_), Some(Ok(_))) => {
+            (Action::Send(prompt), Some(Ok(Some(reply)))) => {
                 chat.notes.drain(..notes.len());
+                chat.feedback.offer(prompt, reply);
             }
-            (Action::Models(_), Some(Ok(list))) => chat.items.push(Item::Notice(list)),
+            (Action::Feedback(_), Some(Ok(_))) => chat.feedback.clear(),
             _ => (),
         }
         chat.items.append(&mut chat.shell_log);
@@ -359,6 +373,63 @@ mod tests {
     }
 
     #[test]
+    fn feedback_is_optional_local_and_never_recalled_for_a_different_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history");
+        let mut chat = Chat {
+            history_path: Some(path.clone()),
+            ..Chat::default()
+        };
+        let offer = |c: &mut Chat| {
+            c.feedback.offer(
+                "question".into(),
+                Reply {
+                    request_id: Some("a".repeat(32)),
+                    text: "answer".into(),
+                    calls: vec![],
+                },
+            )
+        };
+        assert!(type_line(&mut chat, "/feedback 0").is_none());
+        offer(&mut chat);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| chat.draw(f, false)).unwrap();
+        let screen: String = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(screen.contains("How is endo doing?"));
+        assert!(screen.contains("0: Bad, 1: Fine, 2: Good, 3: Great!"));
+        assert!(type_line(&mut chat, "/feedback preview").is_none());
+        assert!(matches!(
+            type_line(&mut chat, "/feedback 0 share"),
+            Some(Action::Feedback(_))
+        ));
+        assert!(!path.exists());
+        chat.input(key(KeyCode::Up), false);
+        assert!(chat.editor.is_empty());
+        // A digit on its own is an ordinary prompt, and immediately retires the old ID.
+        assert!(matches!(type_line(&mut chat, "2"), Some(Action::Send(s)) if s == "2"));
+        assert!(type_line(&mut chat, "/feedback 1").is_none());
+        offer(&mut chat);
+        assert!(chat.feedback.notice.is_none(), "only ask once per session");
+        assert!(type_line(&mut chat, "/feedback 3 share").is_none());
+        assert!(matches!(
+            type_line(&mut chat, "/feedback 3"),
+            Some(Action::Feedback(_))
+        ));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "\"2\"\n");
+        chat.stop();
+        assert!(type_line(&mut chat, "/feedback 1").is_none());
+        offer(&mut chat);
+        chat.clear(&mut Agent::new().unwrap());
+        assert!(type_line(&mut chat, "/feedback 1").is_none());
+    }
+
+    #[test]
     fn command_menu_and_emacs_bindings() {
         let mut c = Chat {
             width: 74,
@@ -371,7 +442,15 @@ mod tests {
                 .iter()
                 .map(|(s, _)| s.as_str())
                 .collect::<Vec<_>>(),
-            ["/help", "/models", "/effort", "/clear", "/restart", "/quit"]
+            [
+                "/help",
+                "/models",
+                "/effort",
+                "/feedback",
+                "/clear",
+                "/restart",
+                "/quit"
+            ]
         );
         c.input(key(KeyCode::Down), false);
         c.input(key(KeyCode::Tab), false);

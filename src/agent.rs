@@ -42,7 +42,7 @@ pub struct Session {
 }
 
 pub struct Agent {
-    gateway: Gateway,
+    pub gateway: Gateway,
     pub root: PathBuf,
     model: Option<Model>,
     pub session: Session,
@@ -110,7 +110,7 @@ impl Agent {
         prompt: String,
         notes: &str,
         mut emit: impl FnMut(Update),
-    ) -> Result<()> {
+    ) -> Result<inference::Reply> {
         ensure!(!prompt.trim().is_empty(), "empty prompt");
         if self.model.is_none() {
             self.models(None).await?;
@@ -170,7 +170,7 @@ impl Agent {
                 turn.push(json!({"role":"assistant","content":reply.text}));
                 self.session.history.drain(..dropped);
                 self.session.history.push(turn);
-                return Ok(());
+                return Ok(reply);
             }
             if round + 1 == MAX_ROUNDS {
                 break;

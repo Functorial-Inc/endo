@@ -6,6 +6,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/help", "Show commands and keys"),
     ("/models", "List prices or use /models NAME to switch"),
     ("/effort", "Choose low, medium, high, xhigh, max or default"),
+    (
+        "/feedback",
+        "Rate the latest answer (0–3) or preview a training example",
+    ),
     ("/clear", "Clear the conversation and keep session spend"),
     ("/restart", "Reload Endo and resume this conversation"),
     ("/quit", "Exit Endo"),
@@ -78,6 +82,20 @@ impl Chat {
         }
         self.scroll = 0;
         self.selected = 0;
+        self.feedback.notice = None;
+        // A recalled rating could submit feedback about a different answer.
+        let (command, arg) = line
+            .split_once(char::is_whitespace)
+            .map_or((line, ""), |(cmd, a)| (cmd, a.trim()));
+        if command == "/feedback" {
+            return match self.feedback.command(arg) {
+                Ok(body) => body.map(Action::Feedback),
+                Err(e) => {
+                    self.items.push(Item::Error(e.to_string()));
+                    None
+                }
+            };
+        }
         self.editor.remember(line);
         if let Some(path) = &self.history_path {
             self.editor.save_history(path);
@@ -88,9 +106,6 @@ impl Chat {
                 return Some(Action::Shell(cmd));
             }
         } else if line.starts_with('/') {
-            let (command, arg) = line
-                .split_once(char::is_whitespace)
-                .map_or((line, ""), |(cmd, a)| (cmd, a.trim()));
             match (command, arg) {
                 ("/quit", "") => return Some(Action::Quit),
                 ("/restart", "") => return Some(Action::Restart),
@@ -102,7 +117,7 @@ impl Chat {
                     }
                     help.push_str(KEYS);
                     help.push_str(&format!(
-                        "\n\nSession · {} input · {} cached · {} output · ~${:.6}",
+                        "\nSession · {} input · {} cached · {} output · ~${:.6}",
                         self.meter.total.input,
                         self.meter.total.read,
                         self.meter.total.output,
@@ -128,6 +143,7 @@ impl Chat {
                     .push(Item::Error(format!("Unknown command {line}. Use /help."))),
             }
         } else {
+            self.feedback.clear();
             self.items.push(Item::User(prompt.clone()));
             return Some(Action::Send(prompt));
         }

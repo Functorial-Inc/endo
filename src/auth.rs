@@ -467,6 +467,27 @@ pub fn clean(s: &str) -> String {
 }
 
 #[cfg(test)]
+pub fn test_gateway(
+    listener: &tokio::net::TcpListener,
+    dir: &tempfile::TempDir,
+    expires_at: i64,
+) -> Gateway {
+    let id = Gateway {
+        origin: format!("http://{}", listener.local_addr().unwrap()),
+        store: Store::file(dir.path().join("credentials.json")),
+        http: http().unwrap(),
+    };
+    let entry = Entry {
+        access_token: Secret::new("old"),
+        refresh_token: Secret::new("once"),
+        expires_at,
+        email: String::new(),
+    };
+    id.store.save(&id.origin, &entry).unwrap();
+    id
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -477,18 +498,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let id = Gateway {
-            origin: format!("http://{}", listener.local_addr().unwrap()),
-            store: Store::file(dir.path().join("credentials.json")),
-            http: http().unwrap(),
-        };
-        let entry = Entry {
-            access_token: Secret::new("old"),
-            refresh_token: Secret::new("once"),
-            expires_at: 0,
-            email: String::new(),
-        };
-        id.store.save(&id.origin, &entry).unwrap();
+        let id = test_gateway(&listener, &dir, 0);
         let started = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
         let (begin, end) = (started.clone(), release.clone());

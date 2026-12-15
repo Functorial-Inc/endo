@@ -93,7 +93,10 @@ impl State {
                 };
                 let event = json!({"choices":[{"delta":delta,"finish_reason":reason}]});
                 let usage = json!({"choices":[],"usage":{"prompt_tokens":5000,"completion_tokens":300,"prompt_tokens_details":{"cached_tokens":4000}}});
-                return format!("data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n")
+                return (
+                    [("x-request-id", "0123456789abcdef0123456789abcdef")],
+                    format!("data: {event}\n\ndata: {usage}\n\ndata: [DONE]\n\n"),
+                )
                     .into_response();
             }
             "/lean/v1/eval" => {
@@ -188,6 +191,7 @@ async fn login_refresh_inference_lean_logout() {
         .status
         .success());
     let stats = String::from_utf8_lossy(&run.stderr);
+    assert!(!stats.contains("How is endo doing?"));
     assert!(
         stats.contains("ctx 5000/120000") && stats.contains("~$0.010400"),
         "{stats}"

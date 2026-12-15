@@ -56,7 +56,10 @@ impl Model {
     ) -> Result<Reply> {
         let response = id.post("/infer/v1/messages", body, SSE).await?;
         let mut response = auth::checked(response).await?;
-        let mut stream = Stream::default();
+        let mut stream = Stream {
+            request_id: request_id(response.headers()),
+            ..Stream::default()
+        };
         let mut line = Vec::new();
         let mut bytes = 0;
         while let Some(chunk) = response.chunk().await? {
@@ -83,6 +86,19 @@ impl Model {
     }
 }
 
+// Only a single ID issued by the gateway can identify a rateable answer.
+// A missing or malformed header must never break the conversation.
+fn request_id(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let mut ids = headers.get_all("x-request-id").iter();
+    let id = ids.next()?.to_str().ok()?;
+    (ids.next().is_none()
+        && id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then(|| id.to_owned())
+}
+
 #[derive(Debug, Default)]
 pub struct Call {
     pub id: String,
@@ -92,12 +108,14 @@ pub struct Call {
 
 #[derive(Debug)]
 pub struct Reply {
+    pub request_id: Option<String>,
     pub text: String,
     pub calls: Vec<Call>,
 }
 
 #[derive(Default)]
 struct Stream {
+    request_id: Option<String>,
     text: String,
     calls: BTreeMap<u64, Call>,
     stop: Option<String>,
@@ -194,6 +212,9 @@ impl Stream {
             calls.push(call);
         }
         Ok(Reply {
+            request_id: self
+                .request_id
+                .filter(|_| matches!(self.stop.as_deref(), Some("stop" | "end_turn"))),
             text: self.text,
             calls,
         })
@@ -203,6 +224,33 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_unambiguous_gateway_id_and_a_complete_answer_can_be_rated() {
+        let mut headers = reqwest::header::HeaderMap::new();
+        assert_eq!(request_id(&headers), None);
+        let id = "1234567890abcdef1234567890abcdef";
+        for invalid in [id.to_uppercase(), id[1..].to_owned(), "g".repeat(32)] {
+            headers.insert("x-request-id", invalid.parse().unwrap());
+            assert_eq!(request_id(&headers), None);
+        }
+        headers.insert("X-Request-Id", id.parse().unwrap());
+        assert_eq!(request_id(&headers).as_deref(), Some(id));
+        headers.append("x-request-id", id.parse().unwrap());
+        assert_eq!(request_id(&headers), None);
+        for stop in [None, Some("stop"), Some("end_turn")] {
+            let stream = Stream {
+                text: "answer".into(),
+                stop: stop.map(str::to_owned),
+                request_id: Some(id.into()),
+                ..Stream::default()
+            };
+            assert_eq!(
+                stream.finish().unwrap().request_id.as_deref(),
+                stop.map(|_| id)
+            );
+        }
+    }
 
     #[test]
     fn interleaved_calls_preserve_order_and_math() {

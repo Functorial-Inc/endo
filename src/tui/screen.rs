@@ -112,6 +112,13 @@ impl Chat {
                 }
             }
         }
+        if let Some(note) = &self.feedback.notice {
+            lines.push(Line::raw(""));
+            lines.extend(
+                note.lines()
+                    .map(|t| Line::styled(format!("   {t}"), th.dim())),
+            );
+        }
         if !self.login.is_empty() {
             lines.push(Line::from(
                 " Approve sign-in in your browser or open this link".fg(th.neural),
