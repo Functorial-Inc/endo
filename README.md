@@ -233,3 +233,22 @@ current revision and check state, edit and fold counts, versions and ratings.
 These can contain sensitive code. Nothing uploads these records. Delete the
 files to discard them or set `ENDO_FEEDBACK=off` to disable collection.
 Review revisions before using them as training targets.
+
+## Local Nix packages
+
+On Linux x86-64 and arm64, `endo package` runs a tool from a pinned nixpkgs
+revision. You do not need to install Nix.
+
+```sh
+endo package hello
+endo package gcc -- gcc --version
+```
+
+The first run downloads static Nix 2.35.6, checks its digest and keeps it in
+`~/.endo/tools`. Packages go into a
+[local chroot store](https://nix.dev/manual/nix/2.36/store/types/local-store)
+in `~/.endo/root`. The host must allow unprivileged user and mount namespaces.
+Ubuntu 23.10 and later can block them with the
+`kernel.apparmor_restrict_unprivileged_userns` setting.
+The command runs with your permissions: the store does not sandbox it. This is
+separate from the agent's `nix_check` tool, which runs on the gateway.

@@ -48,6 +48,9 @@ Input history, the keymap and local reviews.
 | Where | What crosses the boundary |
 | --- | --- |
 | [`spec::view::feedback`](../../src/spec/view.rs) | Writes reviews/endo-review-*.json |
+| [`toolchain::Binary::get`](../../src/toolchain.rs) | Reads and populates the local tool cache |
+| [`toolchain::package`](../../src/toolchain.rs) | Nix maps the private store for this command on Linux |
+| [`toolchain::prepare`](../../src/toolchain.rs) | Creates local tools and store directories |
 | [`tui::editor::Editor::load_history`](../../src/tui/editor.rs) | Reads history or lean_history |
 | [`tui::editor::Editor::save_history`](../../src/tui/editor.rs) | Appends to history or lean_history |
 | [`tui::editor::keymap::Keys::configured`](../../src/tui/editor/keymap.rs) | Reads keymap |
@@ -127,6 +130,16 @@ Reached through /usr/bin/security.
 | --- | --- |
 | [`accounting::append`](../../src/accounting.rs) | Appends one line |
 | [`accounting::report`](../../src/accounting.rs) | Reads every line |
+
+## Binary cache
+
+cache.nixos.org.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`toolchain::download`](../../src/toolchain.rs) | Downloads the pinned Nix archive without gateway credentials |
+| [`toolchain::package`](../../src/toolchain.rs) | Static Nix fetches signed closures for pinned nixpkgs |
+| [`toolchain::shell`](../../src/toolchain.rs) | Starts the embedded Linux Nix client |
 
 ## Project shell
 

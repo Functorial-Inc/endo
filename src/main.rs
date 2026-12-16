@@ -12,6 +12,7 @@ mod repl;
 mod session;
 mod shell;
 mod spec;
+mod toolchain;
 mod tools;
 mod tui;
 mod update;
@@ -37,6 +38,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run a nixpkgs tool in Endo’s private Linux chroot store
+    Package {
+        package: String,
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
     /// Open the standalone agent chat
     Agent,
     /// Edit a linked natural language and Lean specification, or evaluate JSON on stdin
@@ -199,6 +206,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 // @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
+        Some(Command::Package { package, args }) => toolchain::package(package, args).await,
         Some(Command::Spec { file, batch, sync }) => spec::run(file, batch, sync).await,
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {

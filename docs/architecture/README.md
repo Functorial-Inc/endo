@@ -29,6 +29,7 @@ flowchart LR
   ext_handoff(["Restart file"]):::external
   ext_keychain(["macOS Keychain"]):::external
   ext_ledger(["Spend ledger"]):::external
+  ext_packages(["Binary cache"]):::external
   ext_project_shell(["Project shell"]):::external
   ext_projects(["Project database"]):::external
   ext_releases(["Release site"]):::external
@@ -44,6 +45,7 @@ flowchart LR
   session["session"]:::remote
   shell["shell"]:::local
   spec["spec"]:::core
+  toolchain["toolchain"]:::local
   tools["tools"]:::local
   tui["tui"]:::ui
   update["update"]:::remote
@@ -70,6 +72,8 @@ flowchart LR
   spec --> ext_projects
   spec --> ext_user
   spec --> ext_worktree
+  toolchain --> ext_dot_endo
+  toolchain --> ext_packages
   tools --> ext_worktree
   tui --> ext_desktop
   tui --> ext_dot_endo
@@ -110,6 +114,7 @@ flowchart LR
   session["session"]:::remote
   shell["shell"]:::local
   spec["spec"]:::core
+  toolchain["toolchain"]:::local
   tools["tools"]:::local
   tui["tui"]:::ui
   update["update"]:::remote
@@ -132,6 +137,7 @@ flowchart LR
   main --> lean
   main --> repl
   main --> spec
+  main --> toolchain
   main --> tui
   main --> update
   mention --> auth
@@ -152,6 +158,7 @@ flowchart LR
   spec --> nix
   spec --> tools
   spec --> tui
+  toolchain --> auth
   tools --> auth
   tools --> lean
   tools --> nix
@@ -254,6 +261,7 @@ Touches this machine: files, processes, the ledger.
 | [`mention`](../../src/mention.rs) | Complete @paths and attach their contents |
 | [`shell`](../../src/shell.rs) | Run a command in the project, and stop all of it on cancel |
 | [`spec::project`](../../src/spec/project.rs) | Every revision of a spec, in a private SQLite database |
+| [`toolchain`](../../src/toolchain.rs) | Bootstrap a private Nix store without installing a system profile |
 | [`tools`](../../src/tools.rs) | The tools the model may call, confined to the working directory |
 | [`tui::restart`](../../src/tui/restart.rs) | Hand the conversation to a new executable |
 
@@ -345,6 +353,7 @@ The pages are compiled into [one interactive file](../architecture.html). `AGENT
 - [session](modules/session.md)
 - [shell](modules/shell.md)
 - [spec](modules/spec.md)
+- [toolchain](modules/toolchain.md)
 - [tools](modules/tools.md)
 - [tui](modules/tui.md)
 - [update](modules/update.md)

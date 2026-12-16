@@ -33,6 +33,7 @@ flowchart LR
   main__run_once["run_once"]:::entry
   repl__run["repl::run"]:::ui
   spec__run["spec::run"]:::core
+  toolchain__package["toolchain::package"]:::local
   tui__run["tui::run"]:::ui
   update__run["update::run"]:::remote
   main__lean_build --> auth__Gateway__open
@@ -56,6 +57,7 @@ flowchart LR
   main__run_once -.-> ext_user
   main__run_once --> lean__check
   main__run_once --> spec__run
+  main__run_once --> toolchain__package
   main__run_once --> tui__run
   main__run_once --> update__run
   classDef entry stroke:#6b4bd6,stroke-width:2px
