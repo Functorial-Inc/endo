@@ -134,7 +134,8 @@ and **Ctrl+B/F** to move one character. **Alt+B/F** moves by word.
 
 **Ctrl+J** opens chat. The agent streams its reply while you edit.
 Click a stage summary to inspect the tools, results and diagnostics
-or use **Ctrl+W** to toggle the latest group. Folding is local to the view.
+or use **Ctrl+W** to toggle the latest group. Click an underlined Lean
+diagnostic, such as `88:2: error: …`, to open that position in **Lean**. Folding is local to the view.
 The mouse wheel scrolls the pane under it. The buttons along the bottom
 also accept clicks. In regular chat the wheel scrolls the transcript,
 clicking the prompt positions the cursor, and **Ctrl+O** toggles the latest summary.
@@ -145,8 +146,10 @@ from the current revision. **Ctrl+Z** undoes that edit.
 Right-click a bound term in Intent or its link above the tabs to **Change
 binding of term**. Use **Tab** to choose among matching declarations. Type a
 new interpretation and press **Enter** to apply it, or **Esc** to cancel.
-Ergo can redirect the link or edit the selected declaration. After Lean
-accepts the file, one **Ctrl+Z** undoes the binding, code and log together.
+Ergo can redirect the link or edit the selected declaration. The change
+applies if Lean accepts the file or, when the file already failed, if it adds
+no new errors. A rejected change leaves its errors in **Agent**. One
+**Ctrl+Z** undoes the binding, code and log together.
 If you edit while it runs, the result appears on a separate history branch.
 
 **Ctrl+S** exports manual bindings in the spec JSON. Each binding stores
@@ -179,10 +182,24 @@ Changes made to the JSON outside Endo appear as a new revision.
 All branches, submitted messages, replies and diagnostics stay on disk in
 plaintext until you remove the database. History can include sensitive code.
 
-Click the chatbox below the agent log or press **Ctrl+J**. **Enter** asks Ergo
-about the current intent and Lean code, with recent logs from the selected
-branch. Chat leaves the code and compiler status intact. **Tab** returns
-to Intent. Questions and replies have their own entries in **Ctrl+O**.
+Click the chatbox below the agent log or press **Ctrl+J**. **Enter** sends
+Ergo a question or a request with the current intent, Lean code, links and
+recent logs from the selected branch. **Tab** returns to Intent. Questions and
+replies have their own entries in **Ctrl+O**.
+
+Ask for a fix or a change and Ergo edits the Lean file in place. It replaces
+exact text, checks the whole file after each edit and continues from the
+diagnostics. It can also reword the intent to match a change you asked for and
+repair the links between the two. Edits that add `sorry`, `admit`, `axiom` or
+`unsafe` are refused. The whole turn is one revision, so one **Ctrl+Z** undoes
+it. **Esc** discards it. A question alone changes nothing.
+
+When an edit changes a linked statement or definition, or a definition that one
+depends on, Endo adds **⚠ Review intent** below the reply with each affected
+phrase. Endo makes this comparison itself, whatever the reply says. It also
+runs after **Change binding of term**. Proof and comment edits do not trigger
+it. The comparison is textual. It can flag a phrase that still holds, and it
+does not judge whether the intent and Lean agree.
 
 Ergo can request auxiliary Z3, Rocq or Dafny checks in chat and during
 Ctrl+R generation when the gateway has the [Nix service](services/nix/README.md)

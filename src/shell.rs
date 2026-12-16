@@ -1,3 +1,4 @@
+// @arch module local: Run a command in the project, and stop all of it on cancel
 //! The same shell runs explicit !commands and agent tool calls in the project.
 use crate::{auth::clean, tools::clip};
 use anyhow::{bail, ensure, Context, Result};
@@ -7,6 +8,7 @@ use tokio::{
     process::{Child, Command},
 };
 
+// @arch node: A process group that dies when dropped
 // Esc and Ctrl+C stop the entire pipeline, even while the shell waits on a child.
 struct Pipeline(Child);
 
@@ -28,6 +30,9 @@ async fn read(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// @arch node: Run a command with captured, clipped output
+// @arch external project-shell: Project shell · $SHELL -c in its own process group, with the user's permissions
+// @arch io project-shell: Runs the command and reads stdout and stderr
 pub async fn run(root: &Path, command: &str) -> Result<String> {
     ensure!(!command.trim().is_empty(), "empty shell command");
     let shell = std::env::var_os("SHELL")

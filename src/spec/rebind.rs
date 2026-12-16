@@ -1,6 +1,8 @@
+// @arch module core: Change what one phrase means, without replacing the file
 //! A targeted interpretation change. The model never replaces the whole file.
 use super::*;
 
+// @arch node: One linked occurrence of a phrase
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Target {
     pub start: usize,
@@ -15,6 +17,7 @@ impl Target {
             .context("Binding changed. Select the term again")
     }
 
+    // @arch node: Accept `LINK n` or one safe declaration with the same name
     pub fn apply(self, mut doc: Document, instruction: &str, answer: &str) -> Result<Document> {
         let ds = doc.declarations();
         let old = self.resolve(&ds)?;
@@ -85,6 +88,8 @@ impl Target {
         Ok(doc)
     }
 
+    // @arch node: Ask for the change, and keep it only if Lean gets no worse
+    // @arch sequence rebind: Changing the binding of a term
     pub async fn run(
         self,
         doc: Document,
@@ -92,7 +97,7 @@ impl Target {
         context: String,
         log: impl Fn(String),
         delta: impl Fn(&str),
-    ) -> Result<Document> {
+    ) -> Result<(Document, bool)> {
         let ds = doc.declarations();
         let d = self.resolve(&ds)?;
         let term = Binding::new(&doc, self.start..self.end, d).exact;
@@ -116,12 +121,55 @@ impl Target {
             "start":self.start, "end":self.end, "instruction":instruction,
             "declarations":ds.iter().map(|d|(d.line+1,&d.name)).collect::<Vec<_>>()
         });
+        // @arch step rebind 30: spec::rebind -> inference: the term, the document and the new interpretation
+        // @arch step rebind 40: inference --> spec::rebind: LINK n, or one declaration
         let reply = ask(&g, &m, system, data, &log, &delta).await?;
-        let updated = self.apply(doc, &instruction, &reply.text)?;
+        let before = doc.clone();
         log(format!("Change\n{}", clean(&reply.text)));
-        let diagnostics = lean::check(&g, &updated.lean).await?;
-        log(format!("✓ Lean passed\n{diagnostics}"));
-        Ok(updated)
+        // @arch step rebind 50: spec::rebind -> spec::rebind: require the same name and kind, and no sorry or axiom
+        let updated = self.apply(doc, &instruction, &reply.text)?;
+        // @arch step rebind 60: spec::rebind -> lean: check the changed file
+        let error = match lean::check(&g, &updated.lean).await {
+            Ok(diagnostics) => {
+                log(format!("✓ Lean passed\n{diagnostics}"));
+                warn(&before, &updated, &term, &log);
+                return Ok((updated, true));
+            }
+            Err(e) => e,
+        };
+        // The file may have been broken before this change. Only blame the
+        // change for failures that the original file does not have.
+        let after = error.to_string();
+        if !after.starts_with("Lean failed") || lean::failures(&after).is_empty() {
+            return Err(error);
+        }
+        if updated.lean != before.lean {
+            // @arch step rebind 70: opt it fails
+            // @arch step rebind 80: spec::rebind -> lean: check the original file
+            let original = match lean::check(&g, &before.lean).await {
+                Ok(_) => return Err(error),
+                Err(e) => e.to_string(),
+            };
+            ensure!(original.starts_with("Lean failed"), "{original}");
+            // @arch step rebind 90: spec::rebind -> spec::rebind: reject if there are new failures
+            // @arch step rebind 100: end
+            let new = lean::new_failures(&original, &after);
+            ensure!(
+                new.is_empty(),
+                "Change adds Lean errors\n{}",
+                new.join("\n")
+            );
+        }
+        log(format!("No new Lean errors. Already failing:\n{after}"));
+        warn(&before, &updated, &term, &log);
+        Ok((updated, false))
+    }
+}
+
+/// The user has just settled this term. Other phrases may share its declaration.
+fn warn(before: &Document, after: &Document, term: &str, log: &impl Fn(String)) {
+    if let Some(s) = impact::review(before, after, Some(term)) {
+        log(s);
     }
 }
 

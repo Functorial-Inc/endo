@@ -1,3 +1,4 @@
+// @arch module ui: The standalone chat: its state and event loop
 //! One transcript. A turn, a shell command or model discovery can be stopped
 //! while the editor stays live for the next draft.
 pub(crate) mod editor;
@@ -36,6 +37,7 @@ enum Item {
     Error(String),
 }
 
+// @arch node: What a key press asks the loop to do
 enum Action {
     Open(&'static [&'static str]),
     Send(String),
@@ -48,6 +50,7 @@ enum Action {
     Quit,
 }
 
+// @arch node: The transcript, the draft and everything drawn around them
 #[derive(Default)]
 struct Chat {
     pointer: pointer::Pointer,
@@ -79,6 +82,7 @@ struct Chat {
 }
 
 impl Chat {
+    // @arch node: Set up the chat, and resume after /restart
     fn start(agent: &mut Agent, resume: Option<String>) -> Result<Self> {
         let history_path = std::env::var_os("ENDO_HISTORY")
             .or_else(|| {
@@ -134,6 +138,7 @@ impl Chat {
         }
     }
 
+    // @arch node: Run a !command beside whatever the model is doing
     fn start_shell(
         &mut self,
         cmd: String,
@@ -191,6 +196,7 @@ impl Chat {
     }
 }
 
+// @arch node: Do one action against the agent
 async fn work(
     agent: &mut Agent,
     action: &Action,
@@ -200,6 +206,7 @@ async fn work(
     match action {
         Action::Send(prompt) => {
             agent.sign_in(&mut emit).await?;
+            // @arch step turn 20: tui -> agent: turn(prompt, notes)
             return agent.turn(prompt.clone(), notes, emit).await.map(Some);
         }
         Action::Models(pick) => {
@@ -225,6 +232,9 @@ impl Drop for Restore {
     }
 }
 
+// @arch node: The event loop: draw, read a key, and stay live while work runs
+// @arch io user: Keys, pastes and mouse events
+// @arch io executable: /spec and /lean repl run Endo again in this terminal
 pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
     let mut chat = Chat::start(&mut agent, resume)?;
     theme::follow_system();
@@ -265,8 +275,11 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
                 continue;
             }
             Action::Restart => {
+                // @arch step feedback 10: tui -> tui::feedback: offer(prompt, reply)
                 chat.feedback.clear();
+                // @arch step restart 20: tui -> auth: finish_refresh()
                 auth::finish_refresh().await;
+                // @arch step restart 30: tui -> tui::restart: prepare(agent, chat)
                 match restart::prepare(&agent, &chat) {
                     Ok(saved) => {
                         drop(restore);

@@ -1,3 +1,4 @@
+// @arch module ui: Keys, buttons, tabs and the pane layout
 use super::*;
 
 fn ctrl(c: char) -> KeyEvent {
@@ -38,6 +39,7 @@ pub(super) fn normalize(k: KeyEvent) -> KeyEvent {
 }
 
 impl Desk {
+    // @arch node: Turn clicks on buttons into the keys they stand for
     pub(super) fn input(&mut self, event: Event) -> Event {
         match event {
             Event::Key(k) => Event::Key(normalize(k)),

@@ -1,3 +1,4 @@
+// @arch module ui: The inline prompt: editing, highlighting and history
 //! The REPL's prompt: `tui::editor::Editor` drawn inline below what is already on the terminal,
 //! not on a screen of its own, so a session reads like a shell's. The input is highlighted as Lean
 //! as it is typed, a pending `\name` is underlined with its symbol shown below, and Enter adds a
@@ -172,6 +173,7 @@ fn continues(line: &str) -> bool {
         .any(|s| last.ends_with(s))
 }
 
+// @arch node: Whether Enter should add a line instead of running
 /// The input is visibly unfinished: a bracket, string or block comment open, a last line that
 /// ends in `:=`, `by`, `where` or the like, or an indented block under such a line that no empty
 /// line has ended yet.
@@ -259,6 +261,7 @@ pub enum Did {
     Redraw,
 }
 
+// @arch node: Apply one key to the editor
 /// A key on the editor. `w` is the width the editor wraps at.
 pub fn key(ed: &mut Editor, k: KeyEvent, w: usize) -> Did {
     use KeyCode::*;
@@ -330,6 +333,7 @@ pub fn paste(ed: &mut Editor, s: &str) {
     ed.insert_str(&clean(&s).replace('\t', "  "));
 }
 
+// @arch node: The prompt and its history file
 pub struct Reader {
     ed: Editor,
     history: Option<PathBuf>,
@@ -357,6 +361,7 @@ impl Drop for Raw {
 }
 
 impl Reader {
+    // @arch node: Load history and start an empty prompt
     pub fn new(history: Option<PathBuf>, colors: Colors) -> Reader {
         let mut ed = Editor::configured();
         if let Some(p) = &history {
@@ -454,6 +459,8 @@ impl Reader {
         so.flush()
     }
 
+    // @arch node: Read one input in raw mode, then restore the terminal
+    // @arch io user: Keys and pastes
     /// One input from the person.
     pub fn read(&mut self) -> std::io::Result<Got> {
         let _raw = Raw::on()?;

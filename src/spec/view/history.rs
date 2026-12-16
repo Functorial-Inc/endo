@@ -1,3 +1,4 @@
+// @arch module ui: The history window: browse revisions without checking them out
 mod preview;
 use super::*;
 pub(super) use preview::Preview;
@@ -123,6 +124,7 @@ impl Desk {
         }
         Ok(())
     }
+    // @arch node: Move through the tree, and return a revision to restore
     pub(super) fn graph_event(&mut self, event: Event, project: &Project) -> Result<Option<i64>> {
         let mut step = 0;
         match event {

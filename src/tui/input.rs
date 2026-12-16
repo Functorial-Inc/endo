@@ -1,3 +1,4 @@
+// @arch module ui: Keys, commands and completion in the chat
 use super::{Action, Chat, Item};
 use crate::{auth::clean, mention};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -72,6 +73,7 @@ impl Chat {
         Choices { kind, rows }
     }
 
+    // @arch node: Sort a submission into a command, a shell command or a prompt
     fn submit(&mut self, prompt: String) -> Option<Action> {
         let line = prompt.trim();
         if line.is_empty() {
@@ -96,6 +98,7 @@ impl Chat {
                 ("/spec", "") => return Some(Action::Open(&["spec"])),
                 ("/lean", "repl") => return Some(Action::Open(&["lean", "repl"])),
                 ("/quit", "") => return Some(Action::Quit),
+                // @arch step restart 10: user -> tui: /restart
                 ("/restart", "") => return Some(Action::Restart),
                 ("/clear", "") => return Some(Action::Clear),
                 ("/help", "") => {
@@ -133,6 +136,7 @@ impl Chat {
         } else {
             self.feedback.clear();
             self.items.push(Item::User(prompt.clone()));
+            // @arch step turn 10: user -> tui: a prompt
             return Some(Action::Send(prompt));
         }
         None
@@ -147,6 +151,7 @@ impl Chat {
         }
     }
 
+    // @arch node: Turn one terminal event into an edit or an action
     pub(super) fn input(&mut self, event: Event, busy: bool) -> Option<Action> {
         if let Event::Mouse(m) = event {
             return self.pointer_input(m, busy);
@@ -336,6 +341,9 @@ impl Chat {
     }
 }
 
+// @arch node: Paste from the system clipboard
+// @arch external desktop: Desktop · Appearance and clipboard, read through system commands
+// @arch io desktop: pbpaste, wl-paste or xclip
 fn clipboard() -> Option<String> {
     use std::process::Command;
     let tries: &[(&str, &[&str])] = if cfg!(target_os = "macos") {

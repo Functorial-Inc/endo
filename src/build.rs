@@ -1,3 +1,4 @@
+// @arch module remote: Build a Lake project on the cluster
 //! `endo lean build`: a whole Lake project built from a git repository on the cluster
 //! (`/lean/v1/builds`). The service runs the build and keeps its state; endo starts it, shows it,
 //! and stops it. A finished build is a Lean environment of its own, and its key opens a REPL on it.
@@ -54,6 +55,7 @@ fn path_id(id: &str) -> Result<&str> {
     Ok(id)
 }
 
+// @arch node: JSON, or one sentence for why there is none
 /// The answer as JSON, or one sentence for why there is none.
 async fn answer(gw: &Gateway, r: Response) -> Result<Value> {
     let status = r.status().as_u16();
@@ -132,6 +134,9 @@ fn pick(listing: &str, rev: &str) -> Option<String> {
     .map(|(sha, _)| sha.to_ascii_lowercase())
 }
 
+// @arch node: Turn a branch or tag into the commit the service needs
+// @arch external git: git · The git command on this machine
+// @arch io git: git ls-remote
 /// The commit for `rev` (the remote's HEAD when none is given).
 async fn resolve(git: &str, rev: Option<&str>) -> Result<String> {
     let rev = rev
@@ -146,6 +151,7 @@ async fn resolve(git: &str, rev: Option<&str>) -> Result<String> {
         "{} is not a branch, tag or commit",
         clean(rev)
     );
+    // @arch step lean-build 20: build -> git: ls-remote, unless given a full commit
     let run = tokio::process::Command::new("git")
         .args(["ls-remote", "--", git, rev, &format!("{rev}^{{}}")])
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -161,6 +167,7 @@ async fn resolve(git: &str, rev: Option<&str>) -> Result<String> {
         "git ls-remote {git} failed: {}",
         clean(String::from_utf8_lossy(&out.stderr).trim())
     );
+    // @arch step lean-build 30: git --> build: the commit
     pick(&String::from_utf8_lossy(&out.stdout), rev).with_context(|| {
         format!(
             "{} is not a branch or tag of {git}. Pass a branch, a tag or the full 40-hex commit.",
@@ -354,14 +361,18 @@ fn change(v: &Value) -> String {
     summary(&quiet, 0)
 }
 
+// @arch node: Print each change until the build ends
+// @arch io gateway: GET /lean/v1/builds/{id}, every 15 s
 /// Print a line whenever the build changes, and the whole status once it ends.
 async fn watch(gw: &Gateway, id: &str, mut v: Value) -> Result<ExitCode> {
     eprintln!(
         "Watching. Ctrl-C stops watching, not the build; `endo lean build cancel {id}` stops it."
     );
     let mut last = change(&v);
+    // @arch step lean-build 60: loop with --watch, until it is ok, failed or canceled
     while !finished(&v) {
         tokio::time::sleep(poll()).await;
+        // @arch step lean-build 70: build -> gateway: GET /lean/v1/builds/{id}
         v = get(gw, &format!("/lean/v1/builds/{id}")).await?;
         let now_line = change(&v);
         if now_line != last {
@@ -369,10 +380,15 @@ async fn watch(gw: &Gateway, id: &str, mut v: Value) -> Result<ExitCode> {
             last = now_line;
         }
     }
+    // @arch step lean-build 80: end
+    // @arch step lean-build 90: build -> user: status, and the key that opens a REPL
     println!("\n{}", render(&v, now()));
     Ok(exit(&v))
 }
 
+// @arch node: Start a build, and perhaps follow it
+// @arch sequence lean-build: Building a Lake project
+// @arch io gateway: POST /lean/v1/builds
 pub async fn start(gw: &Gateway, s: Start) -> Result<ExitCode> {
     let git = git_url(&s.git)?;
     let rev = resolve(&git, s.rev.as_deref()).await?;
@@ -383,6 +399,8 @@ pub async fn start(gw: &Gateway, s: Start) -> Result<ExitCode> {
     if let Some(size) = s.size.filter(|s| !s.trim().is_empty()) {
         body["size"] = json!(size.trim());
     }
+    // @arch step lean-build 40: build -> gateway: POST /lean/v1/builds with git and commit
+    // @arch step lean-build 50: gateway --> build: build ID and state
     let r = gw
         .request(Method::POST, "/lean/v1/builds", Some(&body), TIMEOUT)
         .await?;
@@ -399,6 +417,8 @@ pub async fn start(gw: &Gateway, s: Start) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+// @arch node: Show one build
+// @arch io gateway: GET /lean/v1/builds/{id}
 pub async fn status(gw: &Gateway, id: &str, follow: bool) -> Result<ExitCode> {
     let id = path_id(id)?;
     let v = get(gw, &format!("/lean/v1/builds/{id}")).await?;
@@ -410,6 +430,8 @@ pub async fn status(gw: &Gateway, id: &str, follow: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+// @arch node: Print the end of a log
+// @arch io gateway: GET /lean/v1/builds/{id}/log
 pub async fn log(gw: &Gateway, id: &str) -> Result<ExitCode> {
     let id = path_id(id)?;
     let v = get(gw, &format!("/lean/v1/builds/{id}/log?tail={LOG_TAIL}")).await?;
@@ -421,6 +443,8 @@ pub async fn log(gw: &Gateway, id: &str) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+// @arch node: List builds
+// @arch io gateway: GET /lean/v1/builds
 pub async fn list(gw: &Gateway) -> Result<ExitCode> {
     let v = get(gw, "/lean/v1/builds").await?;
     let builds = v["builds"].as_array().cloned().unwrap_or_default();
@@ -441,6 +465,8 @@ pub async fn list(gw: &Gateway) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+// @arch node: Stop a build and keep its volume
+// @arch io gateway: DELETE /lean/v1/builds/{id}
 pub async fn cancel(gw: &Gateway, id: &str) -> Result<ExitCode> {
     let id = path_id(id)?;
     let r = gw

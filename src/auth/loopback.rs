@@ -1,3 +1,4 @@
+// @arch module remote: PKCE values, and the local listener that receives the redirect
 //! The pieces of the browser sign-in that need no network: PKCE (RFC 7636), the authorize address,
 //! and the listener on `127.0.0.1` that waits for the redirect (RFC 8252).
 
@@ -45,6 +46,8 @@ pub fn redirect_uri(port: u16) -> String {
     format!("http://127.0.0.1:{port}/callback")
 }
 
+// @arch node: The address the browser opens
+// @arch io gateway: Builds the /oauth/authorize URL
 pub fn authorize_url(base: &str, redirect_uri: &str, challenge: &str, state: &str) -> String {
     let mut u =
         url::Url::parse(&format!("{base}/oauth/authorize")).expect("the base was validated");
@@ -58,6 +61,7 @@ pub fn authorize_url(base: &str, redirect_uri: &str, challenge: &str, state: &st
     u.to_string()
 }
 
+// @arch node: How the browser came back: a code, a denial or an error
 #[derive(Debug)]
 pub enum Callback {
     Code(Secret),
@@ -83,10 +87,13 @@ fn page(status: StatusCode, text: &'static str) -> Response {
         .into_response()
 }
 
+// @arch node: Answer one callback, and only with the right state
+// @arch io browser: GET /callback on 127.0.0.1
 async fn handle(State(s): State<Arc<Shared>>, req: Request) -> Response {
     if req.uri().path() != "/callback" || req.method() != Method::GET {
         return page(StatusCode::NOT_FOUND, "Not found.");
     }
+    // @arch step login 50: browser -> auth::loopback: GET /callback with code and state
     let q: HashMap<String, String> =
         url::form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes())
             .into_owned()
@@ -136,6 +143,7 @@ async fn handle(State(s): State<Arc<Shared>>, req: Request) -> Response {
     }
 }
 
+// @arch node: Serve the callback until it arrives or 15 minutes pass
 /// Serve `/callback` on the listener until one valid callback arrives or `timeout` passes.
 /// A wrong or missing `state` gets a 400 page and the wait goes on. `None` is a timeout.
 pub async fn wait_for_callback(
@@ -157,6 +165,7 @@ pub async fn wait_for_callback(
             })
             .await;
     });
+    // @arch step login 60: auth::loopback --> auth: the code
     let got = tokio::time::timeout(timeout, rx)
         .await
         .ok()

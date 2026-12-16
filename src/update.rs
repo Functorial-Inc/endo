@@ -1,3 +1,4 @@
+// @arch module remote: Replace this executable with a published release
 //! Install a published build over the executable that invoked this command.
 use crate::auth;
 use anyhow::{bail, ensure, Context, Result};
@@ -14,6 +15,7 @@ use std::time::Duration;
 const METADATA_LIMIT: usize = 64 * 1024;
 const ARCHIVE_LIMIT: usize = 64 * 1024 * 1024;
 
+// @arch node: Pick the release site and find this executable
 pub async fn run(staging: bool) -> Result<()> {
     let site = if staging {
         "https://staging.endo.sh"
@@ -24,6 +26,9 @@ pub async fn run(staging: bool) -> Result<()> {
     install(site, &exe).await
 }
 
+// @arch node: Download with a size limit
+// @arch external releases: Release site · endo.sh or staging.endo.sh, without sign-in
+// @arch io releases: GET /releases/…
 async fn fetch(http: &Client, url: String, limit: usize) -> Result<Vec<u8>> {
     let response = http
         .get(&url)
@@ -71,8 +76,15 @@ fn checksum<'a>(sums: &'a str, file: &str) -> Result<&'a str> {
     Ok(hash)
 }
 
+// @arch node: Verify a newer release, then swap it in atomically
+// @arch sequence update: Updating Endo
+// @arch external executable: Endo executable · The installed binary on disk
+// @arch io releases: latest, SHA256SUMS and the archive for this platform
+// @arch io executable: Unpacks beside it, tests it and renames it over the old one
 async fn install(site: &str, exe: &Path) -> Result<()> {
     let http = auth::http()?;
+    // @arch step update 10: update -> releases: GET /releases/latest
+    // @arch step update 20: releases --> update: vX.Y.Z
     let latest =
         String::from_utf8(fetch(&http, format!("{site}/releases/latest"), METADATA_LIMIT).await?)?;
     let version = latest
@@ -93,11 +105,15 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
 
     let release = format!("{site}/releases/v{version}");
     let file = format!("endo-{}.tar.gz", target(OS, ARCH)?);
+    // @arch step update 30: opt it is newer than this build
+    // @arch step update 40: update -> releases: GET SHA256SUMS
     let sums =
         String::from_utf8(fetch(&http, format!("{release}/SHA256SUMS"), METADATA_LIMIT).await?)?;
     let expected = checksum(&sums, &file)?;
     println!("⟳ Downloading endo {version} from {site}");
+    // @arch step update 50: update -> releases: GET endo-TARGET.tar.gz
     let archive = fetch(&http, format!("{release}/{file}"), ARCHIVE_LIMIT).await?;
+    // @arch step update 60: update -> update: compare SHA-256
     let digest = format!("{:x}", Sha256::digest(&archive));
     ensure!(
         digest.eq_ignore_ascii_case(expected),
@@ -111,6 +127,7 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
     let tgz = temp.path().join(&file);
     let binary = temp.path().join("endo");
     fs::write(&tgz, archive)?;
+    // @arch step update 70: update -> executable: unpack beside it and run --version
     let status = Command::new("tar")
         .arg("-xzOf")
         .arg(&tgz)
@@ -130,6 +147,8 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
             && String::from_utf8_lossy(&check.stdout).trim() == format!("endo {version}"),
         "{file} did not report endo {version}"
     );
+    // @arch step update 80: update -> executable: rename over it
+    // @arch step update 90: end
     fs::rename(&binary, exe).with_context(|| format!("cannot replace {}", exe.display()))?;
     println!("⟳ Updated endo {current} → {version} at {}", exe.display());
     Ok(())

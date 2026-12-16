@@ -1,3 +1,4 @@
+// @arch module core: Run a turn: a request, its tool rounds and the final answer
 //! One turn is a user request, zero or more tool rounds, and a final answer.
 use crate::accounting::{self, Meter};
 use crate::auth::{clean, Gateway};
@@ -20,6 +21,7 @@ Use shell for project commands. Run Lean only through lean_check on Functorial. 
 Each check is a standalone file with Mathlib. Local project modules are unavailable. \
 Keep answers concise. Use Unicode math or $...$ for formulas and fenced lean blocks for code.";
 
+// @arch node: What a turn reports while it runs, for whichever UI is listening
 pub enum Update {
     Text(String),
     Tool(String),
@@ -31,6 +33,7 @@ pub enum Update {
 
 type Turn = Vec<Value>;
 
+// @arch node: The conversation, model choice and meter. Holds no credentials
 // The serializable part of a session contains no OAuth credentials.
 #[derive(Serialize, Deserialize)]
 pub struct Session {
@@ -41,6 +44,7 @@ pub struct Session {
     pub meter: Meter,
 }
 
+// @arch node: A signed-in gateway, a working directory and one session
 pub struct Agent {
     pub gateway: Gateway,
     pub root: PathBuf,
@@ -69,6 +73,7 @@ impl Agent {
         self.session.meter.clear_context();
     }
 
+    // @arch node: Sign in through the browser if there is no credential yet
     pub async fn sign_in(&self, mut emit: impl FnMut(Update)) -> Result<()> {
         if !self.gateway.signed_in()? {
             let result = self
@@ -81,6 +86,7 @@ impl Agent {
         Ok(())
     }
 
+    // @arch node: List the catalog, and select a model
     pub async fn models(&mut self, pick: Option<&str>) -> Result<String> {
         let models = inference::models(&self.gateway).await?;
         let id = pick.unwrap_or(&self.session.model);
@@ -104,6 +110,8 @@ impl Agent {
         Ok(lines.join("\n"))
     }
 
+    // @arch node: Alternate model calls and tool calls until the model answers
+    // @arch sequence turn: One agent turn
     /// Keep completed turns only. Esc cannot leave dangling tool calls.
     pub async fn turn(
         &mut self,
@@ -112,6 +120,9 @@ impl Agent {
         mut emit: impl FnMut(Update),
     ) -> Result<inference::Reply> {
         ensure!(!prompt.trim().is_empty(), "empty prompt");
+        // @arch step turn 22: opt no model is selected yet
+        // @arch step turn 24: agent -> inference: models()
+        // @arch step turn 28: end
         if self.model.is_none() {
             self.models(None).await?;
         }
@@ -121,10 +132,12 @@ impl Agent {
             .context("model unavailable. Select one with /models NAME.")?;
         let system = json!({"role":"system", "content":format!("{PROMPT} {}",crate::nix::PROMPT)});
         let tools = tools::definitions();
+        // @arch step turn 30: agent -> mention: expand(prompt)
         let prompt = format!("{notes}{}", mention::expand(&prompt, &self.root)?);
         let mut turn = vec![json!({"role":"user", "content":prompt})];
         let meter = &mut self.session.meter;
 
+        // @arch step turn 40: loop until a reply asks for no tools, at most 64 rounds
         for round in 0..MAX_ROUNDS {
             let (body, dropped, est) = request(
                 model,
@@ -141,6 +154,7 @@ impl Agent {
                 total: meter.total,
             };
             emit(Update::Meter(estimate, model.window));
+            // @arch step turn 60: agent -> inference: complete(body)
             let mut usage = None;
             let result = model
                 .complete(
@@ -150,6 +164,7 @@ impl Agent {
                     &mut usage,
                 )
                 .await;
+            // @arch step turn 100: agent -> accounting: append(model, usage)
             if let Some(call) = usage {
                 meter.record(call);
                 meter.dropped = dropped;
@@ -170,6 +185,7 @@ impl Agent {
                 turn.push(json!({"role":"assistant","content":reply.text}));
                 self.session.history.drain(..dropped);
                 self.session.history.push(turn);
+                // @arch step turn 220: agent --> tui: the final Reply
                 return Ok(reply);
             }
             if round + 1 == MAX_ROUNDS {
@@ -181,6 +197,8 @@ impl Agent {
             let content = (!reply.text.is_empty()).then_some(reply.text);
             turn.push(json!({"role":"assistant","content":content,"tool_calls":calls}));
 
+            // @arch step turn 110: opt the reply asks for tools
+            // @arch step turn 115: loop each call, in order
             for call in reply.calls {
                 let args = serde_json::from_str::<Value>(&call.arguments)
                     .context("invalid tool arguments");
@@ -195,6 +213,7 @@ impl Agent {
                         .to_owned(),
                 ));
                 let result = match args {
+                    // @arch step turn 120: agent -> tools: call(name, args)
                     Ok(args) => tools::call(&self.root, &self.gateway, &call.name, &args).await,
                     Err(e) => Err(e),
                 };
@@ -207,6 +226,9 @@ impl Agent {
                 turn.push(json!({"role":"tool","tool_call_id":call.id,"content":output}));
             }
         }
+        // @arch step turn 190: end
+        // @arch step turn 200: end
+        // @arch step turn 210: end
         bail!("stopped after {MAX_ROUNDS} model calls")
     }
 }
@@ -230,6 +252,7 @@ fn event(msg: &Value) -> Result<Event> {
     })
 }
 
+// @arch node: Build the request body from the turns that fit the context window
 /// Drop old turns whole. Check the actual messages immediately before sending.
 fn request(
     model: &Model,
@@ -241,6 +264,7 @@ fn request(
 ) -> Result<(Value, usize, u64)> {
     let costs: Vec<_> = history.iter().chain([turn]).map(cost).collect();
     let fixed = cost(system) + cost(tools);
+    // @arch step turn 50: agent -> kernel: plan what fits, then check the transcript is admissible
     let dropped = kernel::plan(model.window, model.max_output, fixed, &costs)
         .context("system prompt and tools exceed the context window")?;
     ensure!(

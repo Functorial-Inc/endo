@@ -1,3 +1,4 @@
+// @arch module remote: Check one Lean file on the cluster and read its diagnostics
 //! Both the agent and `endo lean` send a complete file to Functorial.
 //! `endo lean repl` keeps a session instead (`session.rs`, `repl.rs`), and `endo lean build`
 //! builds a whole Lake project on the cluster (`build.rs`).
@@ -10,6 +11,7 @@ use std::time::Duration;
 pub const DEFAULT_ENV: &str = "v4.35.0-56a005855ea1";
 const LIMIT: usize = 4 * 1024 * 1024;
 
+// @arch node: The Lean environment: flag, LEAN_ENV or the default
 /// The Lean environment: `--env`, else `LEAN_ENV`, else the default toolchain with Mathlib.
 pub fn env_key(flag: Option<String>) -> String {
     flag.or_else(|| std::env::var("LEAN_ENV").ok())
@@ -18,6 +20,8 @@ pub fn env_key(flag: Option<String>) -> String {
         .unwrap_or_else(|| DEFAULT_ENV.into())
 }
 
+// @arch node: Compile one file. A failure or a `sorry` is an error
+// @arch sequence lean-check: Checking one Lean file
 pub async fn check(id: &Gateway, code: &str) -> Result<String> {
     ensure!(!code.trim().is_empty(), "empty Lean input");
     let output = tokio::time::timeout(Duration::from_secs(130), evaluate(id, code))
@@ -30,19 +34,26 @@ pub async fn check(id: &Gateway, code: &str) -> Result<String> {
     })
 }
 
+// @arch node: Post the file, waiting while every worker is busy
+// @arch io gateway: POST /lean/v1/eval
 async fn evaluate(id: &Gateway, code: &str) -> Result<String> {
     let env = env_key(None);
     let body = json!({"env":env, "code":code});
     let mut delay = 2;
+    // @arch step lean-check 10: loop while every worker is busy (503)
     loop {
+        // @arch step lean-check 20: lean -> gateway: POST /lean/v1/eval with env and code
         let r = id.post("/lean/v1/eval", &body, "application/json").await?;
         // A busy pool has no available worker yet. No code has run.
         if r.status() == 503 && delay <= 32 {
             let secs = retry_after(&r).unwrap_or(delay).min(30);
+            // @arch step lean-check 30: lean -> lean: wait for Retry-After, or 2 to 32 s
+            // @arch step lean-check 40: end
             tokio::time::sleep(Duration::from_secs(secs)).await;
             delay *= 2;
             continue;
         }
+        // @arch step lean-check 50: gateway --> lean: messages with severity and position
         let reply = read_capped(checked(r).await?, LIMIT).await?;
         return diagnostics(&reply);
     }
@@ -64,6 +75,7 @@ struct Message {
     text: String,
 }
 
+// @arch node: Render messages, and decide whether the check failed
 fn diagnostics(body: &str) -> Result<String> {
     let report: Report = serde_json::from_str(body).context("invalid Lean response")?;
     let mut failed = report.failed;
@@ -88,9 +100,84 @@ fn diagnostics(body: &str) -> Result<String> {
     Ok(output)
 }
 
+// @arch node: Failures an edit added, ignoring moved lines
+/// Failures in `after` that `before` lacks, ignoring positions since edits shift lines.
+/// Both are `diagnostics` output. Repeated messages count separately.
+pub fn new_failures(before: &str, after: &str) -> Vec<String> {
+    let mut known: Vec<_> = failures(before).into_iter().map(|(_, m)| m).collect();
+    failures(after)
+        .into_iter()
+        .filter(|(_, m)| match known.iter().position(|k| k == m) {
+            Some(i) => {
+                known.swap_remove(i);
+                false
+            }
+            None => true,
+        })
+        .map(|(pos, m)| format!("{pos}{m}"))
+        .collect()
+}
+
+/// The (line, column, message) of a diagnostic's first line, as `diagnostics` prints it.
+/// Lean counts lines from one and columns, in Unicode scalars, from zero.
+pub fn position(line: &str) -> Option<(usize, usize, &str)> {
+    let (pos, message) = line.split_once(": ")?;
+    let (line, col) = pos.split_once(':')?;
+    let number = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| s.parse().ok())?
+    };
+    SEVERITIES
+        .iter()
+        .any(|s| message.starts_with(s))
+        .then_some((number(line)?, number(col)?, message))
+}
+
+const SEVERITIES: [&str; 3] = ["error: ", "warning: ", "info: "];
+
+/// Split `diagnostics` output into (position, message) and keep what fails a check.
+pub fn failures(output: &str) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = vec![];
+    for line in output.lines() {
+        let (pos, rest) = match position(line) {
+            Some((l, c, rest)) => (format!("{l}:{c}: "), rest),
+            None => (String::new(), line),
+        };
+        if SEVERITIES.iter().any(|s| rest.starts_with(s)) {
+            all.push((pos, rest.to_owned()));
+        } else if let Some((_, m)) = all.last_mut() {
+            m.push('\n');
+            m.push_str(line);
+        }
+    }
+    all.retain(|(_, m)| {
+        m.starts_with("error: ")
+            || (m.starts_with("warning: ")
+                && (m.contains("declaration uses `sorry`")
+                    || m.contains("declaration uses 'sorry'")))
+    });
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_failures_ignore_shifted_positions_and_lints() {
+        let before = "Lean failed\n136:27: error: mismatch\n  hresolve\n187:6: warning: lint";
+        let shifted = "Lean failed\n2:1: warning: other\n138:27: error: mismatch\n  hresolve";
+        assert!(new_failures(before, shifted).is_empty());
+        let twice = format!("{shifted}\n140:2: error: mismatch\n  hresolve");
+        assert_eq!(
+            new_failures(before, &twice),
+            ["140:2: error: mismatch\n  hresolve"]
+        );
+        let sorry = format!("{shifted}\n4:0: warning: declaration uses `sorry`");
+        assert_eq!(new_failures(before, &sorry).len(), 1);
+        assert!(failures("Lean failed\n").is_empty());
+    }
 
     #[test]
     fn require_success_and_keep_source_positions() {

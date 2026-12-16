@@ -1,3 +1,4 @@
+// @arch module ui: A revision, or its difference from its parent
 use super::*;
 use similar::{ChangeTag, TextDiff};
 
@@ -40,6 +41,7 @@ fn tint(ink: Color) -> Color {
 }
 
 impl Preview {
+    // @arch node: Read a revision and its parent, and compare them
     pub fn load(p: &Project, id: i64, full: bool) -> Result<Self> {
         let current = p.preview(id)?;
         let parent = p.neighbor(id, false)?;

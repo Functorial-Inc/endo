@@ -1,3 +1,4 @@
+// @arch module local: Hand the conversation to a new executable
 //! Hand the session to the executable now on disk. Only the one-use random
 //! file name is passed on the command line. The file is private and short lived.
 use super::{Chat, Item};
@@ -11,6 +12,7 @@ use std::os::unix::{
 };
 use std::process::Command;
 
+// @arch node: What survives a restart. No credentials
 #[derive(Serialize, Deserialize)]
 struct Saved {
     session: Session,
@@ -20,11 +22,16 @@ struct Saved {
 
 const PREFIX: &str = "endo-restart-";
 
+// @arch node: Write the conversation to a private file
+// @arch sequence restart: Reloading Endo with /restart
+// @arch external handoff: Restart file · A one-use private file in the temporary folder
+// @arch io handoff: Writes the conversation
 pub(super) fn prepare(agent: &Agent, chat: &Chat) -> Result<tempfile::NamedTempFile> {
     let mut file = tempfile::Builder::new()
         .prefix(PREFIX)
         .rand_bytes(24)
         .tempfile()?;
+    // @arch step restart 40: tui::restart -> handoff: write the conversation
     serde_json::to_writer(
         file.as_file_mut(),
         &serde_json::json!({
@@ -36,10 +43,13 @@ pub(super) fn prepare(agent: &Agent, chat: &Chat) -> Result<tempfile::NamedTempF
     Ok(file)
 }
 
+// @arch node: Become the executable now on disk
+// @arch io executable: exec with --resume NAME
 pub(super) fn exec(file: tempfile::NamedTempFile) -> Result<()> {
     let exe = std::env::current_exe()?;
     let path = exe.to_string_lossy();
     let mut cmd = Command::new(path.strip_suffix(" (deleted)").unwrap_or(&path));
+    // @arch step restart 50: tui::restart -> executable: exec with --resume NAME
     let error = cmd
         .arg("--resume")
         .arg(file.path().file_name().unwrap())
@@ -47,6 +57,8 @@ pub(super) fn exec(file: tempfile::NamedTempFile) -> Result<()> {
     Err(error).context("reload Endo")
 }
 
+// @arch node: Check the file is ours, delete it and resume
+// @arch io handoff: Reads and deletes the conversation
 pub(super) fn load(tag: &str, agent: &mut Agent, chat: &mut Chat) -> Result<()> {
     ensure!(
         tag.strip_prefix(PREFIX)
@@ -64,6 +76,7 @@ pub(super) fn load(tag: &str, agent: &mut Agent, chat: &mut Chat) -> Result<()> 
         meta.is_file() && meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 == 0,
         "insecure restart file"
     );
+    // @arch step restart 60: tui::restart -> handoff: check the owner and mode, delete it and resume
     fs::remove_file(path)?;
     let saved: Saved =
         serde_json::from_reader(std::io::BufReader::new(file)).context("read restart session")?;

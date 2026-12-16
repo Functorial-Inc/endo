@@ -1,3 +1,4 @@
+// @arch module ui: Lean syntax colors
 //! Lean 4 highlighting for comments, strings,
 //! numbers, keywords, tactics, attributes, type-like names and the unicode operators.
 //! Block comments nest and span lines, so the caller carries a `LeanState` across them.

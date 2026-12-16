@@ -1,3 +1,4 @@
+// @arch module ui: Light and dark palettes that follow the system
 //! Functorial's light and dark palettes.
 //! Navy paper and cream ink at night, cream paper and navy ink by day: the palette follows
 //! the system appearance, and switches while endo runs when the system switches.
@@ -126,6 +127,7 @@ fn pinned(name: Option<&str>) -> bool {
     )
 }
 
+// @arch node: Watch the appearance from a background thread
 /// Watch the system appearance for as long as the process runs, and switch palettes when it
 /// changes. Does nothing when ENDO_THEME pins a palette.
 pub fn follow_system() {
@@ -144,6 +146,8 @@ pub fn follow_system() {
     });
 }
 
+// @arch node: Ask the desktop for its appearance
+// @arch io desktop: defaults read, or gsettings get
 /// Whether the system is set to a light appearance. None when it does not say.
 pub fn system_is_light() -> Option<bool> {
     #[cfg(target_os = "macos")]

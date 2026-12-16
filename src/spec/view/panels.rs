@@ -1,3 +1,4 @@
+// @arch module ui: Suggestions, manual links, and the Checks and Links tabs
 use super::*;
 
 impl Desk {
@@ -9,6 +10,7 @@ impl Desk {
             self.notice = "Choose a Lean declaration · ^K bind".into();
         }
     }
+    // @arch node: Link the selected phrase to the declaration under the cursor
     pub(super) fn bind(&mut self, doc: &Document, ds: &[Decl]) {
         if self.focus == 0 {
             let pos = self.editors[0].cur;

@@ -1,3 +1,4 @@
+// @arch module ui: Ask for a rating, and send only what was agreed to
 //! A local question about the most recent complete answer. Neither the target
 //! nor the preview belongs in the conversation, history or restart file.
 use crate::auth::{self, Gateway};
@@ -21,6 +22,8 @@ pub(super) struct Feedback {
     panel: Panel,
 }
 
+// @arch node: How far the question has gone
+// @arch states feedback-panel: The rating question
 #[derive(Default)]
 enum Panel {
     #[default]
@@ -48,7 +51,11 @@ impl Feedback {
         self.dismiss();
     }
 
+    // @arch node: Hide the question
     pub(super) fn dismiss(&mut self) {
+        // @arch state feedback-panel: Question -> Hidden: 0–3 or Esc
+        // @arch state feedback-panel: Preview -> Hidden: 0–3 or Esc
+        // @arch state feedback-panel: Sharing -> Hidden: 0–3 or Esc
         self.panel = Panel::Hidden;
     }
 
@@ -64,6 +71,7 @@ impl Feedback {
         }
     }
 
+    // @arch node: Remember the latest rateable answer, and perhaps ask
     pub(super) fn offer(&mut self, prompt: String, reply: Reply, show: bool) {
         self.clear();
         if self.disabled {
@@ -88,13 +96,17 @@ impl Feedback {
         }
     }
 
+    // @arch node: Show the question
     pub(super) fn open(&mut self) {
         if self.target.is_some() {
+            // @arch state feedback-panel: [*] -> Hidden: start
+            // @arch state feedback-panel: Hidden -> Question: a complete answer, or Ctrl+G
             self.panel = Panel::Question;
             self.asked = true;
         }
     }
 
+    // @arch node: Show exactly what sharing would send
     pub(super) fn preview(&mut self) -> Result<()> {
         let target = self
             .target
@@ -103,6 +115,7 @@ impl Feedback {
         // Check the encoded size, including JSON escaping, before offering to share.
         target.body(0, true)?;
         let (prompt, response) = target.example.as_ref().ok_or_else(|| anyhow!(TOO_LARGE))?;
+        // @arch state feedback-panel: Question -> Preview: Tab
         self.panel = Panel::Preview(format!(
             "Your prompt\n{prompt}\n\nEndo’s answer\n{response}\n\n\
              Check both messages for sensitive information.\n\
@@ -111,14 +124,17 @@ impl Feedback {
         Ok(())
     }
 
+    // @arch node: Record the choice to share
     pub(super) fn allow_sharing(&mut self) -> bool {
         if !matches!(self.panel, Panel::Preview(_)) {
             return false;
         }
+        // @arch state feedback-panel: Preview -> Sharing: y
         self.panel = Panel::Sharing;
         true
     }
 
+    // @arch node: Build the body for a score
     pub(super) fn rate(&mut self, score: u8) -> Result<Value> {
         ensure!(
             self.notice().is_some() && score <= 3,
@@ -128,6 +144,7 @@ impl Feedback {
             .target
             .as_ref()
             .ok_or_else(|| anyhow!("No answer available to rate."))?;
+        // @arch step feedback 20: user -> tui::feedback: 0 to 3, after Tab and y to share the text
         let body = target.body(score, matches!(self.panel, Panel::Sharing))?;
         self.dismiss();
         Ok(body)
@@ -152,15 +169,20 @@ impl Target {
     }
 }
 
+// @arch node: Send a rating, retrying while the call settles
+// @arch sequence feedback: Rating an answer
+// @arch io gateway: POST /infer/v1/feedback
 pub(super) async fn send(gateway: &Gateway, body: &Value) -> Result<&'static str> {
     // Settlement can race the end of the stream. Retry only this specific conflict.
     // Never echo a server error, which could contain the submitted example.
     let failed =
         || anyhow!("Could not confirm feedback. Press Ctrl+G to retry before your next message.");
+    // @arch step feedback 30: loop while the call is still settling, three tries
     for delay in [0, 250, 750] {
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+        // @arch step feedback 40: tui::feedback -> gateway: POST /infer/v1/feedback
         let response = gateway
             .request(
                 Method::POST,
@@ -175,6 +197,8 @@ pub(super) async fn send(gateway: &Gateway, body: &Value) -> Result<&'static str
             .await
             .map_err(|_| failed())?;
         let data: Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
+        // @arch step feedback 50: gateway --> tui::feedback: saved, already rated or call_pending
+        // @arch step feedback 60: end
         match status {
             200 if data["ok"] == true => return Ok("Thanks! Feedback saved."),
             409 if data["error"]["code"] == "already_rated" => {

@@ -1,3 +1,4 @@
+// @arch module core: A tiny classifier for terms the rules do not know
 //! Tiny binary classifier for terms outside the high-priority decision list.
 //! The training examples mark candidate words with +. Training runs once
 //! locally. Features include lexical identity, adjacent words and morphology.

@@ -1,3 +1,4 @@
+// @arch module ui: Mouse input in the chat
 use super::*;
 use ratatui::{
     crossterm::event::{

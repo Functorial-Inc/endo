@@ -1,0 +1,28 @@
+# Checking one Lean file
+
+A 503 means no worker took the file, so asking again never runs it twice. `lean::check` gives up after 130 seconds.
+
+<!-- arch:begin diagram -->
+```mermaid
+sequenceDiagram
+  autonumber
+  participant lean as lean
+  participant ext_gateway as Functorial gateway
+  loop while every worker is busy (503)
+  %% lean::evaluate
+  lean->>ext_gateway: POST /lean/v1/eval with env and code
+  %% lean::evaluate
+  lean->>lean: wait for Retry-After, or 2 to 32 s
+  end
+  %% lean::evaluate
+  ext_gateway-->>lean: messages with severity and position
+```
+<!-- arch:end diagram -->
+
+<!-- arch:begin steps -->
+| # | Step | In the code |
+| --- | --- | --- |
+| 1 | `lean` → Functorial gateway: POST /lean/v1/eval with env and code | [`lean::evaluate`](../../../src/lean.rs) |
+| 2 | `lean` → `lean`: wait for Retry-After, or 2 to 32 s | [`lean::evaluate`](../../../src/lean.rs) |
+| 3 | Functorial gateway → `lean`: messages with severity and position | [`lean::evaluate`](../../../src/lean.rs) |
+<!-- arch:end steps -->

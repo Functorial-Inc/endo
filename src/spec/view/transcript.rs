@@ -1,3 +1,4 @@
+// @arch module ui: The agent log, folded into stages
 use super::*;
 
 fn stage(msg: &str) -> Option<&'static str> {
@@ -11,6 +12,12 @@ fn stage(msg: &str) -> Option<&'static str> {
         Some("Check Lean file")
     } else if msg.starts_with("Tool ·") {
         Some("Run verifier")
+    } else if msg == "Lean edit" {
+        Some("Edit Lean")
+    } else if msg == "Intent edit" {
+        Some("Edit intent")
+    } else if msg == "Intent link" {
+        Some("Link intent")
     } else {
         None
     }
@@ -30,6 +37,7 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
                 if s.starts_with("› ")
                     || s.starts_with("Ergo\n")
                     || s.starts_with("Ergo ·")
+                    || s.starts_with('⚠')
                     || (stage(s).is_some() && !s.starts_with("Tool ·"))
                 {
                     break;
@@ -74,6 +82,23 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
     out
 }
 
+/// Underline a diagnostic's first line and return where it points in the Lean file.
+fn diagnostic(line: &mut Line) -> Option<Hit> {
+    let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+    let (row, col, message) = crate::lean::position(text.strip_prefix(' ')?)?;
+    let t = theme();
+    let color = if message.starts_with("error") {
+        t.bad
+    } else {
+        t.lean
+    };
+    // The first span is the margin.
+    for span in line.spans.iter_mut().skip(1) {
+        span.style = Style::new().fg(color).patch(span.style).underlined();
+    }
+    Some(Hit::Diagnostic(row.checked_sub(1)?, col))
+}
+
 impl Desk {
     pub(super) fn toggle_log(&mut self, i: usize) {
         if !self.expanded.insert(i) {
@@ -81,6 +106,7 @@ impl Desk {
         }
         self.anchor = Some(i);
     }
+    // @arch node: Draw the log, with clickable diagnostics
     pub(super) fn transcript(&mut self, f: &mut Frame, area: Rect, ds: &[Decl]) {
         if area.is_empty() {
             return;
@@ -138,7 +164,7 @@ impl Desk {
                     t.bad
                 } else if msg.starts_with('✓') || msg.contains("compiled") {
                     t.good
-                } else if msg.starts_with('0') || msg.starts_with('L') {
+                } else if msg.starts_with(['0', 'L', '⚠']) {
                     t.lean
                 } else {
                     t.neural
@@ -186,15 +212,26 @@ impl Desk {
                     }
                     entry
                 };
-                let entry = if nested {
-                    screen::indent(entry, inner.width.into())
-                } else {
-                    entry
-                };
-                rows += Paragraph::new(entry.clone())
-                    .wrap(wrap)
-                    .line_count(inner.width);
-                lines.extend(entry);
+                // Positions in a rejected binding change refer to a file that was discarded.
+                let checked = ["× Lean", "✓ Lean", "No new Lean errors"]
+                    .iter()
+                    .any(|s| msg.starts_with(s));
+                for mut line in entry {
+                    let hit = checked.then(|| diagnostic(&mut line)).flatten();
+                    let wrapped = if nested {
+                        screen::indent(vec![line], inner.width.into())
+                    } else {
+                        vec![line]
+                    };
+                    let height = Paragraph::new(wrapped.clone())
+                        .wrap(wrap)
+                        .line_count(inner.width);
+                    if let Some(hit) = hit {
+                        buttons.extend((rows..rows + height).map(|row| (row, hit)));
+                    }
+                    rows += height;
+                    lines.extend(wrapped);
+                }
             }
         }
         let end = rows
@@ -300,6 +337,58 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             });
             assert_eq!(d.snapshot("").context(), before);
+        }
+        Ok(())
+    }
+    #[test]
+    fn diagnostics_link_to_their_lean_position() -> Result<()> {
+        let lean = "def a := 1\n\ntheorem b : a = 1 := by\n  skip\n  decide\n\ndef c := 2";
+        let log = "× Lean failed\nLean failed\n5:2: error: failed to synthesize\n  Decidable p\n99:7: error: stale";
+        for (nested, tab) in [(false, 0), (true, 0), (false, 2)] {
+            let mut d = Desk::default();
+            d.editors[1].set(lean);
+            if nested {
+                d.log("03  Lean · whole file");
+                d.expanded.insert(0);
+            }
+            d.log(log);
+            d.log("× Binding unchanged · Change adds Lean errors\n1:0: error: discarded");
+            d.show_tab(tab);
+            let ds = d.doc("").declarations();
+            // Narrow enough to wrap the first error onto a second row.
+            let mut t = Terminal::new(TestBackend::new(30, 50))?;
+            t.draw(|f| d.draw(f, &ds, false))?;
+            let links: Vec<_> = d
+                .hits
+                .iter()
+                .filter_map(|&(r, h)| match h {
+                    Hit::Diagnostic(line, col) => Some((r, line, col)),
+                    _ => None,
+                })
+                .collect();
+            assert!(links
+                .iter()
+                .all(|l| [(4, 2), (98, 7)].contains(&(l.1, l.2))));
+            let first: Vec<_> = links.iter().filter(|l| l.1 == 4).collect();
+            assert_eq!(first.len(), 2);
+            let row: String = (0..30)
+                .map(|x| t.backend().buffer()[(x, first[0].0.y)].symbol())
+                .collect();
+            assert!(row.contains("5:2: error"), "{row}");
+            let stale = links.iter().find(|l| l.1 == 98).unwrap().0;
+            for (r, cursor) in [
+                (first[1].0, lean.find("decide").unwrap()),
+                (stale, lean.rfind("def c").unwrap() + 7),
+            ] {
+                d.mouse(MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column: r.x + 4,
+                    row: r.y,
+                    modifiers: KeyModifiers::NONE,
+                });
+                assert_eq!((d.focus, d.bottom, d.editors[1].cur), (1, 1, cursor));
+                assert!(d.open.contains(&2));
+            }
         }
         Ok(())
     }

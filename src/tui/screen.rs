@@ -1,3 +1,4 @@
+// @arch module ui: Draw the chat: replies, tool groups, composer and footer
 use super::{
     highlight,
     input::MenuType,
@@ -422,6 +423,7 @@ impl Chat {
         lines
     }
 
+    // @arch node: Lay out and paint one frame
     pub(super) fn draw(&mut self, frame: &mut Frame, busy: bool) {
         let th = theme();
         let area = frame.area();

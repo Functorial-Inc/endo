@@ -1,3 +1,4 @@
+// @arch module remote: A Lean session that survives being lost
 //! A Lean session on the cluster (`/lean/v1/sessions`): a warm REPL held for one user, where each
 //! command runs on an environment an earlier one left. `endo lean repl` runs each input on the
 //! environment of the last one that succeeded.
@@ -23,6 +24,7 @@ const LIMIT: usize = 4 * 1024 * 1024;
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 
+// @arch node: What Lean said about one input
 /// One command's answer, as the service gives it.
 #[derive(Debug, Default, Deserialize)]
 pub struct Answer {
@@ -76,6 +78,7 @@ impl Reply {
         self.body["error"]["code"].as_str().unwrap_or("")
     }
 
+    // @arch node: Tell a lost session from any other failure
     /// Why the session, or the environment asked for, is not there any more, if that is the answer.
     fn gone(&self) -> Option<String> {
         match (self.status, self.code()) {
@@ -129,6 +132,8 @@ fn busy_delay(attempt: u32, retry_after: Option<u64>) -> Duration {
     )
 }
 
+// @arch node: Send a request, and ask again while Lean is busy
+// @arch io gateway: Any session request, repeated on 503
 /// A call, asked again while the answer is `503`. A `503` means the call reached no slot, so
 /// asking again never runs a command twice.
 async fn call(
@@ -170,6 +175,8 @@ fn valid_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))
 }
 
+// @arch node: A session ID and the journal of inputs that can rebuild it
+// @arch states lean-session: Lean session
 pub struct Session {
     gw: Gateway,
     key: String,
@@ -185,8 +192,10 @@ pub struct Session {
 }
 
 impl Session {
+    // @arch node: Remember the environment. Nothing is opened yet
     /// A session for the environment `key`, not opened yet.
     pub fn new(gw: &Gateway, key: &str) -> Result<Session> {
+        // @arch state lean-session: [*] -> Unopened: new
         Ok(Session {
             gw: gw.patient(COMMAND_TIMEOUT)?,
             key: key.to_owned(),
@@ -222,6 +231,7 @@ impl Session {
         self.journal.last().map_or(self.base, |(_, e)| *e)
     }
 
+    // @arch node: Make sure there is a live session
     /// Open the session now, so a key the service does not know is said at once.
     pub async fn open(&mut self) -> Result<()> {
         if self.id.is_none() || self.lost.is_some() {
@@ -230,7 +240,10 @@ impl Session {
         Ok(())
     }
 
+    // @arch node: Ask for a session on an environment
+    // @arch io gateway: POST /lean/v1/sessions
     async fn create(&mut self) -> Result<()> {
+        // @arch step lean-repl 40: session -> gateway: POST /lean/v1/sessions
         let r = call(
             &self.gw,
             Method::POST,
@@ -246,6 +259,8 @@ impl Session {
             r.body["session"].as_str().filter(|s| valid_id(s)),
             r.body["env"].as_u64(),
         ) {
+            // @arch step lean-repl 50: gateway --> session: a session ID and the base environment
+            // @arch state lean-session: Unopened -> Open: create
             (Some(id), Some(env)) => {
                 self.id = Some(id.to_owned());
                 self.base = env;
@@ -255,8 +270,10 @@ impl Session {
         }
     }
 
+    // @arch node: Open a new session and run the journal again
     /// Open a session, and when one was there before, run the journal again in the new one.
     async fn reopen(&mut self) -> Result<()> {
+        // @arch step lean-repl 30: opt there is no session, or it was lost
         let old = self.id.take();
         if let Some(old) = &old {
             // A session that only forgot an environment may still hold a slot: give it back.
@@ -264,6 +281,7 @@ impl Session {
         }
         self.create().await?;
         let n = self.journal.len();
+        // @arch step lean-repl 60: loop each input in the journal
         for i in 0..n {
             let on = if i == 0 {
                 self.base
@@ -271,6 +289,7 @@ impl Session {
                 self.journal[i - 1].1
             };
             let (cmd, _) = &self.journal[i];
+            // @arch step lean-repl 70: session -> gateway: run it again
             let r = self.command(cmd, on).await?;
             let answer = match r.status {
                 200 => serde_json::from_value::<Answer>(r.body).ok(),
@@ -287,6 +306,9 @@ impl Session {
                 ),
             }
         }
+        // @arch step lean-repl 80: end
+        // @arch step lean-repl 90: end
+        // @arch state lean-session: Lost -> Open: reopen, and replay the journal
         if old.is_some() {
             let why = self.lost.take().unwrap_or_else(|| "lost".into());
             self.notes.push(format!(
@@ -298,6 +320,8 @@ impl Session {
         Ok(())
     }
 
+    // @arch node: Run Lean on an environment
+    // @arch io gateway: POST /lean/v1/sessions/{id}/commands
     async fn command(&self, cmd: &str, env: u64) -> Result<Reply> {
         let id = self.id.as_deref().context("no Lean session")?;
         call(
@@ -310,6 +334,8 @@ impl Session {
         .await
     }
 
+    // @arch node: Run one input, restoring a lost session once
+    // @arch sequence lean-repl: Lean REPL input and session recovery
     /// Run `cmd` on the environment the last good input left. When it succeeds, the next input
     /// runs on the environment it left. A failed input changes nothing.
     pub async fn run(&mut self, cmd: &str) -> Result<Answer> {
@@ -322,10 +348,13 @@ impl Session {
         let mut retried = false;
         loop {
             self.open().await?;
+            // @arch step lean-repl 100: session -> gateway: POST the command with the last good environment
             let r = self.command(cmd, self.tip()).await?;
             if let Some(why) = r.gone() {
                 ensure!(!retried, "The Lean session was lost again ({why}).");
                 retried = true;
+                // @arch step lean-repl 115: note session: 410, 404 or 409 means lost. Reopen and try once more
+                // @arch state lean-session: Open -> Lost: 410, or an unknown session or environment
                 self.lost = Some(why);
                 continue;
             }
@@ -337,6 +366,7 @@ impl Session {
             if !answer.done() {
                 // The command took the slot with it: the next input restores the session.
                 let end = clean(answer.end.as_deref().unwrap_or_default());
+                // @arch state lean-session: Open -> Lost: the input ran out of time or memory
                 self.lost = Some(format!("the last input ended: {end}"));
             } else if answer.ok() {
                 let env = answer
@@ -344,11 +374,16 @@ impl Session {
                     .context("the Lean service did not say which environment the input left")?;
                 self.journal.push((cmd.to_owned(), env));
             }
+            // @arch step lean-repl 110: gateway --> session: messages and the new environment
+            // @arch step lean-repl 120: session --> repl: Answer
             return Ok(answer);
         }
     }
 
+    // @arch node: Give the slot back. Failure is fine
+    // @arch io gateway: DELETE /lean/v1/sessions/{id}
     async fn delete(&self, id: &str) {
+        // @arch step lean-repl 140: session -> gateway: DELETE the session
         let _ = self
             .gw
             .request(
@@ -360,9 +395,11 @@ impl Session {
             .await;
     }
 
+    // @arch node: End the session at the service
     /// End the session at the service. A failure is ignored: an idle session ends by itself.
     pub async fn close(&mut self) {
         if let Some(id) = self.id.take() {
+            // @arch state lean-session: Open -> Closed: close
             self.delete(&id).await;
         }
         self.journal.clear();

@@ -1,3 +1,4 @@
+// @arch module local: The tools the model may call, confined to the working directory
 //! Tools run in call order so an edit is visible to the next Lean check.
 use crate::{auth::Gateway, lean, shell};
 use anyhow::{bail, ensure, Context, Result};
@@ -9,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 const FILE_LIMIT: usize = 2 * 1024 * 1024;
 const RESULT_LIMIT: usize = 16 * 1024;
 
+// @arch node: The tool schemas sent with every request
 pub fn definitions() -> Value {
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({"type":"function","function":{
@@ -35,6 +37,7 @@ pub fn definitions() -> Value {
     ])
 }
 
+// @arch node: Accept only relative paths with no symbolic links
 pub fn path(root: &Path, name: &str) -> Result<PathBuf> {
     let mut path = root.to_owned();
     for component in Path::new(name).components() {
@@ -51,6 +54,9 @@ pub fn path(root: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+// @arch node: Read a regular file of at most 2 MiB
+// @arch external worktree: Working directory · The project Endo was started in
+// @arch io worktree: Reads a file
 pub fn read(path: &Path) -> Result<String> {
     ensure!(
         path.is_file(),
@@ -65,6 +71,8 @@ pub fn read(path: &Path) -> Result<String> {
     Ok(s)
 }
 
+// @arch node: Create or replace a file atomically
+// @arch io worktree: Writes through a temporary file
 fn save(path: &Path, content: &str, create: bool) -> Result<String> {
     ensure!(!path.is_dir(), "expected a file path, got a directory");
     ensure!(content.len() <= FILE_LIMIT, "file exceeds 2 MiB");
@@ -91,6 +99,8 @@ pub fn clip(mut s: String) -> String {
     s
 }
 
+// @arch node: Run one tool call and clip its output to 16 KiB
+// @arch io worktree: Lists a directory
 pub async fn call(root: &Path, id: &Gateway, name: &str, args: &Value) -> Result<String> {
     let arg = |key: &str| {
         args[key]
@@ -99,7 +109,11 @@ pub async fn call(root: &Path, id: &Gateway, name: &str, args: &Value) -> Result
     };
     let file = || path(root, arg("path")?);
     let result = match name {
+        // @arch step turn 130: alt nix_check
+        // @arch step turn 132: tools -> nix: check(tool, code)
         "nix_check" => crate::nix::check(id, args).await?,
+        // @arch step turn 134: else list, read, write or edit a file
+        // @arch step turn 136: tools -> worktree: relative paths only
         "list_dir" => {
             let mut names = Vec::new();
             for item in fs::read_dir(file()?)? {
@@ -138,7 +152,12 @@ pub async fn call(root: &Path, id: &Gateway, name: &str, args: &Value) -> Result
             source.replace_range(start..start + old.len(), arg("new")?);
             save(&path, &source, false)?
         }
+        // @arch step turn 138: else shell
+        // @arch step turn 140: tools -> shell: run(command)
         "shell" => shell::run(root, arg("command")?).await?,
+        // @arch step turn 142: else lean_check
+        // @arch step turn 144: tools -> lean: check(code)
+        // @arch step turn 146: end
         "lean_check" => {
             let code = match (args.get("code"), args.get("path")) {
                 (Some(_), None) => arg("code")?.to_owned(),
@@ -149,6 +168,7 @@ pub async fn call(root: &Path, id: &Gateway, name: &str, args: &Value) -> Result
         }
         _ => bail!("unknown tool {name}"),
     };
+    // @arch step turn 180: tools --> agent: output, at most 16 KiB
     Ok(clip(result))
 }
 

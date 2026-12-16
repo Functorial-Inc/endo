@@ -1,3 +1,4 @@
+// @arch module ui: The Lean `\name` abbreviation table
 //! Lean's `\name` abbreviations for the input box: `\N` is ℕ, `\forall` is ∀, `\<>` is ⟨⟩.
 //! The table is `abbreviations.json` of the Lean 4 VS Code extension (Apache 2.0), unchanged,
 //! so a name typed here gives what it gives in a Lean file. `\^c` and `\_c` are added from

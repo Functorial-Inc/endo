@@ -1,3 +1,4 @@
+// @arch module core: Rank the phrases worth clarifying, offline
 //! Offline, hand-authored decision list. Predict a clarification type for
 //! an unbound phrase. Priority orders the review queue, not confidence.
 use super::Decl;
@@ -85,6 +86,7 @@ fn classify(words: &[&str], i: usize) -> Option<(usize, u8, &'static str)> {
     Some(prediction)
 }
 
+// @arch node: Up to twelve open terms, most important first
 pub(super) fn suggest(text: &str, ds: &[Decl]) -> Vec<Suggestion> {
     let chars: Vec<_> = text.chars().collect();
     let mut tokens = vec![];

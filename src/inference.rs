@@ -1,3 +1,4 @@
+// @arch module remote: Model catalog and the streamed messages API
 //! Functorial's model catalog and streamed messages API.
 use crate::accounting::{Price, Usage};
 use crate::auth::{self, Gateway};
@@ -10,6 +11,7 @@ pub const MODEL: &str = "ergo-1.0";
 const SSE: &str = "text/event-stream";
 const LIMIT: usize = 16 * 1024 * 1024;
 
+// @arch node: One catalog entry: window, output limit and price
 #[derive(Debug, Clone, Deserialize)]
 pub struct Model {
     pub id: String,
@@ -18,11 +20,14 @@ pub struct Model {
     pub price: Price,
 }
 
+// @arch node: Fetch and validate the model catalog
+// @arch io gateway: GET /infer/v1/models
 pub async fn models(id: &Gateway) -> Result<Vec<Model>> {
     #[derive(Deserialize)]
     struct Catalog {
         data: Vec<Model>,
     }
+    // @arch step turn 26: inference -> gateway: GET /infer/v1/models
     let r = auth::checked(id.get("/infer/v1/models").await?).await?;
     let body = auth::read_capped(r, 1024 * 1024).await?;
     let models = serde_json::from_str::<Catalog>(&body)
@@ -47,6 +52,8 @@ pub async fn models(id: &Gateway) -> Result<Vec<Model>> {
 }
 
 impl Model {
+    // @arch node: Stream one model call, and report its usage even when it fails
+    // @arch io gateway: POST /infer/v1/messages, answered as server-sent events
     pub async fn complete(
         &self,
         id: &Gateway,
@@ -54,6 +61,7 @@ impl Model {
         mut on_text: impl FnMut(&str),
         usage: &mut Option<Usage>,
     ) -> Result<Reply> {
+        // @arch step turn 70: inference -> gateway: POST /infer/v1/messages
         let response = id.post("/infer/v1/messages", body, SSE).await?;
         let mut response = auth::checked(response).await?;
         let mut stream = Stream {
@@ -62,6 +70,7 @@ impl Model {
         };
         let mut line = Vec::new();
         let mut bytes = 0;
+        // @arch step turn 80: gateway --> inference: SSE deltas until [DONE]
         while let Some(chunk) = response.chunk().await? {
             bytes += chunk.len();
             ensure!(bytes <= LIMIT, "model response exceeds 16 MiB");
@@ -70,6 +79,7 @@ impl Model {
                 line.extend_from_slice(piece);
                 if piece.ends_with(b"\n") {
                     if stream.feed(&line, &mut on_text)? {
+                        // @arch step turn 90: inference --> agent: text as it arrives, then a Reply
                         return stream.finish_with_usage(self.price, usage);
                     }
                     line.clear();
@@ -106,6 +116,7 @@ pub struct Call {
     pub arguments: String,
 }
 
+// @arch node: A complete answer: text, tool calls and a rateable request ID
 #[derive(Debug)]
 pub struct Reply {
     pub request_id: Option<String>,
@@ -123,6 +134,7 @@ struct Stream {
 }
 
 impl Stream {
+    // @arch node: Fold one SSE line into text, tool calls and usage
     /// Returns true on the terminal SSE marker.
     fn feed(&mut self, line: &[u8], on_text: &mut impl FnMut(&str)) -> Result<bool> {
         let Some(data) = std::str::from_utf8(line)?.strip_prefix("data:") else {
@@ -183,6 +195,7 @@ impl Stream {
         self.finish()
     }
 
+    // @arch node: Accept a reply only if the stream ended in a usable state
     fn finish(self) -> Result<Reply> {
         match self.stop.as_deref() {
             Some("length") => bail!("model reached its output limit"),

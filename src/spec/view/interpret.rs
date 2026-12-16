@@ -1,3 +1,4 @@
+// @arch module ui: The dialog that changes the binding of a term
 use super::*;
 
 pub(super) struct Dialog {
@@ -117,6 +118,7 @@ impl Desk {
         f.set_cursor_position((field.x + 1 + x as u16, field.y + 1 + (y - d.top) as u16));
     }
 
+    // @arch node: Edit the new interpretation, and return it on Enter
     pub(super) fn dialog_event(&mut self, event: Event) -> Option<(Target, String)> {
         let dialog = self.dialog.as_mut()?;
         let e = &mut dialog.input;
@@ -145,6 +147,7 @@ impl Desk {
                         if !text.is_empty() {
                             let target = dialog.options[dialog.selected].0;
                             self.dialog = None;
+                            // @arch step rebind 10: user -> spec::view: right-click a term and describe it
                             return Some((target, text));
                         }
                     }
@@ -223,19 +226,23 @@ mod tests {
         )?;
         assert_eq!(project.graph()?.len(), 1);
         assert!(d.doc("") == original);
+        assert_eq!(d.logs.len(), 2);
+        assert!(d.logs[1].contains("Lean failed"));
+        task.log = vec!["Rebind · returns zero\nReturn 0".into()];
         let changed = target.apply(
             original.clone(),
             &instruction,
             "def outcome := 0 -- @spec returns zero",
         )?;
         task.commit(
-            Ok(Response::Bound(changed.clone())),
+            Ok(Response::Bound(changed.clone(), false)),
             false,
             &mut project,
             &mut d,
             &original,
         )?;
         assert_eq!(project.graph()?.len(), 2);
+        assert_eq!(d.checked, Some(false));
         assert_eq!(
             d.editors[1].string(),
             "def outcome := 0 -- @spec returns zero\n\ndef untouched := 7"

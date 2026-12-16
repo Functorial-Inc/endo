@@ -1,3 +1,4 @@
+// @arch module ui: The spec editor: its state, drawing and event loop
 mod controls;
 mod interpret;
 use super::rebind::Target;
@@ -6,6 +7,7 @@ mod panels;
 mod resize;
 mod transcript;
 use super::project::{Project, Snapshot};
+use super::workspace::{chat, Answer};
 use super::*;
 use crate::tui::{editor::Editor, highlight, screen, theme::theme};
 use ratatui::{
@@ -27,9 +29,13 @@ enum Hit {
     Revision(usize),
     Move(usize, usize),
     Jump(usize),
+    // A Lean diagnostic: zero-based line and column.
+    Diagnostic(usize, usize),
     Fold(usize),
 }
 
+// @arch node: Everything on screen: three editors, panels, links and the log
+// @arch states check-status: Lean status of the open document
 #[derive(Default)]
 struct Desk {
     editors: [Editor; 3],
@@ -83,6 +89,7 @@ fn tint(i: usize) -> Color {
 }
 
 impl Desk {
+    // @arch node: Capture the screen as a revision
     fn snapshot(&self, id: &str) -> Snapshot {
         Snapshot {
             doc: self.doc(id),
@@ -95,6 +102,7 @@ impl Desk {
             focus: self.focus,
         }
     }
+    // @arch node: Put a revision on screen
     fn restore(&mut self, s: Snapshot, saved: &Document) {
         self.dirty = &s.doc != saved;
         self.bindings = s.doc.bindings;
@@ -166,6 +174,23 @@ impl Desk {
             Hit::Suggestion(i) => self.pick(i),
             Hit::Revision(_) => (),
             Hit::Move(p, i) => self.select(p, i),
+            Hit::Diagnostic(line, col) => {
+                // The file may have changed since the check, so clamp to what is there.
+                let text = &self.editors[1].text;
+                let newline = |from: usize| text[from..].iter().position(|&c| c == '\n');
+                let mut start = 0;
+                for _ in 0..line {
+                    let Some(n) = newline(start) else { break };
+                    start += n + 1;
+                }
+                let len = newline(start).unwrap_or(text.len() - start);
+                let i = start + col.min(len);
+                let ds = self.doc("").declarations();
+                if let Some(d) = ds.iter().find(|d| (d.line..d.end).contains(&line)) {
+                    self.open.insert(d.line);
+                }
+                self.select(1, i);
+            }
             Hit::Jump(line) | Hit::Fold(line) => {
                 let i = self.editors[1]
                     .text
@@ -285,6 +310,7 @@ impl Desk {
         }
     }
 
+    // @arch node: Lay out and paint one frame
     fn draw(&mut self, f: &mut Frame, ds: &[Decl], busy: bool) {
         self.hits.clear();
         self.terms.clear();
@@ -379,6 +405,8 @@ impl Desk {
                 self.notice.as_str(),
                 t.base().fg(if self.notice.starts_with('×') {
                     t.bad
+                } else if self.notice.starts_with('⚠') {
+                    t.lean
                 } else {
                     t.good
                 }),
@@ -702,8 +730,9 @@ enum Job {
 }
 enum Response {
     Verification(Outcome),
-    Chat(String),
-    Bound(Document),
+    Chat(Answer),
+    // The flag is whether the whole file passed Lean.
+    Bound(Document, bool),
 }
 enum EventMsg {
     Delta(String),
@@ -711,6 +740,9 @@ enum EventMsg {
     Done(Result<Response>),
 }
 
+// @arch node: Save a local training record
+// @arch external dot-endo: ~/.endo · Input history, the keymap and local reviews
+// @arch io dot-endo: Writes reviews/endo-review-*.json
 fn feedback(d: &Desk, id: &str, model: u8, editor: u8) -> Result<PathBuf> {
     let (input, outcome) = d.sample.as_ref().context("generate a candidate first")?;
     let dir =
@@ -731,6 +763,7 @@ fn feedback(d: &Desk, id: &str, model: u8, editor: u8) -> Result<PathBuf> {
     Ok(f.keep()?.1)
 }
 
+// @arch node: Take over the terminal, and give it back on any exit
 pub(super) async fn run(path: PathBuf, doc: Document) -> Result<()> {
     crate::tui::theme::follow_system();
     let mut terminal = ratatui::try_init()?;
@@ -746,6 +779,34 @@ pub(super) async fn run(path: PathBuf, doc: Document) -> Result<()> {
     session(&mut terminal, path, doc).await
 }
 
+/// Keep the same declarations unfolded when an edit moves them, and show edited ones.
+fn unfolded(open: HashSet<usize>, before: &Document, after: &Document) -> HashSet<usize> {
+    if before.lean == after.lean {
+        return open;
+    }
+    let body = |doc: &Document, d: &Decl| {
+        let lines: Vec<_> = doc.lean.split('\n').collect();
+        lines[d.line..d.end].join("\n").trim_end().to_owned()
+    };
+    let old: Vec<_> = before
+        .declarations()
+        .into_iter()
+        .map(|d| (body(before, &d), open.contains(&d.line)))
+        .collect();
+    after
+        .declarations()
+        .iter()
+        .filter(|d| {
+            let text = body(after, d);
+            old.iter()
+                .find(|(s, _)| *s == text)
+                .is_none_or(|(_, open)| *open)
+        })
+        .map(|d| d.line)
+        .collect()
+}
+
+// @arch node: One background job and the revision it started from
 // Each task owns its input revision and transient log. A late result becomes
 // another child of that revision instead of overwriting the active document.
 struct Work {
@@ -768,8 +829,11 @@ impl Work {
     fn start(base: i64, kind: Job, state: Snapshot) -> Self {
         Self::launch(base, kind, state, String::new())
     }
+    // @arch node: Spawn a job on a snapshot, and stream its log back
+    // @arch calls: spec::rebind::Target::run · `target` is bound by a match pattern
     fn launch(base: i64, kind: Job, state: Snapshot, instruction: String) -> Self {
         let input = state.doc.clone();
+        let checked = state.checked;
         let (context, question) = if kind == Job::Chat {
             let (question, prior) = state.logs.split_last().expect("submitted chat question");
             (
@@ -788,17 +852,22 @@ impl Work {
                 let _ = tx.send(EventMsg::Delta(clean(s)));
             };
             let result = match kind {
+                // @arch step rebind 20: spec::view -> spec::rebind: run in a task, on a snapshot
                 Job::Rebind(target) => target
                     .run(input, instruction, context, log, delta)
                     .await
-                    .map(Response::Bound),
-                Job::Chat => chat(input, context, question, log, delta)
+                    .map(|(doc, compiled)| Response::Bound(doc, compiled)),
+                // @arch step spec-chat 20: spec::view -> spec::workspace: chat in a task, on a snapshot
+                Job::Chat => chat(input, checked, context, question, log, delta)
                     .await
                     .map(Response::Chat),
+                // @arch step generate 20: spec::view -> spec: evaluate in a task, on a snapshot
                 _ => evaluate(input, kind == Job::Generate, context, log, delta)
                     .await
                     .map(Response::Verification),
             };
+            // @arch step generate 130: spec --> spec::view: Done(Outcome)
+            // @arch step rebind 110: spec::rebind --> spec::view: Done(Bound)
             let _ = tx.send(EventMsg::Done(result));
         });
         Self {
@@ -811,6 +880,7 @@ impl Work {
             task,
         }
     }
+    // @arch node: Drain a job's channel without waiting
     fn poll(&mut self) -> Option<Result<Response>> {
         loop {
             match self.rx.try_recv() {
@@ -825,6 +895,7 @@ impl Work {
             }
         }
     }
+    // @arch node: Record a result, on a side branch if the person moved on
     fn commit(
         &mut self,
         result: Result<Response>,
@@ -835,11 +906,19 @@ impl Work {
     ) -> Result<()> {
         if matches!(self.kind, Job::Rebind(_)) {
             if let Err(e) = &result {
-                d.notice = clean(&format!("× Binding unchanged · {e:#}"));
+                let error = clean(&format!("{e:#}"));
+                // No revision to record, but keep the attempt visible in Agent.
+                d.logs.append(&mut self.log);
+                d.log(format!("× Binding unchanged · {error}"));
+                let summary: Vec<_> = error.lines().take(2).collect();
+                d.notice = format!("× Binding unchanged · {}", summary.join(" · "));
                 return Ok(());
             }
         }
         let label = self.finish(result, enabled);
+        // @arch step generate 140: spec::view -> spec::project: record
+        // @arch step generate 145: note spec::view: If the head moved, the result becomes a side branch
+        // @arch step spec-chat 90: spec::view -> spec::project: record every edit as one revision
         let follow =
             project.head == self.base && d.graph.is_empty() && !d.rating && d.dialog.is_none();
 
@@ -854,11 +933,16 @@ impl Work {
             let open = std::mem::take(&mut d.open);
             let manual = d.manual;
             let reading = (d.scroll, d.previous_end);
+            let before = d.doc("");
+            let review = self.state.logs.last().is_some_and(|s| s.starts_with('⚠'));
             d.restore(std::mem::take(&mut self.state), saved);
             (d.scroll, d.previous_end) = reading;
             if self.kind != Job::Generate {
-                d.open = open;
+                d.open = unfolded(open, &before, &d.doc(""));
                 d.manual = manual
+            }
+            if review && self.kind != Job::Check {
+                d.notice = "⚠ Review intent · see Agent".into();
             }
         } else {
             let n = project.record(self.base, &label, &self.state, false)?;
@@ -877,6 +961,7 @@ impl Work {
         Ok(())
     }
 
+    // @arch node: Fold a result into its snapshot
     fn finish(&mut self, result: Result<Response>, enabled: bool) -> String {
         let s = &mut self.state;
         if result.is_err() && !self.partial.is_empty() {
@@ -893,24 +978,52 @@ impl Work {
         match result {
             Err(e) => {
                 if self.kind == Job::Check {
+                    // @arch state check-status: Unchecked -> Unchecked: the check could not finish
                     s.checked = None;
                 }
-                s.logs.push(clean(&format!("× {label} · {e:#}")));
+                let edited = s.logs.iter().rev().take_while(|m| !m.starts_with("› "));
+                let lost = if self.kind == Job::Chat
+                    && edited
+                        .into_iter()
+                        .any(|m| m == "Lean edit" || m.starts_with("Intent "))
+                {
+                    " · edits discarded"
+                } else {
+                    ""
+                };
+                s.logs.push(clean(&format!("× {label} · {e:#}{lost}")));
                 format!("{label} · error")
             }
-            Ok(Response::Bound(doc)) => {
+            Ok(Response::Bound(doc, compiled)) => {
                 let b = doc.bindings.last().expect("validated binding");
                 let label = format!("Rebind · {} → {}", b.exact, b.declaration);
                 s.doc = doc;
-                s.checked = Some(true);
+                s.checked = Some(compiled);
                 s.sample = None;
                 label
             }
-            Ok(Response::Chat(answer)) => {
-                s.logs.push(format!("Ergo\n{}", clean(&answer)));
-                "Ergo · reply".into()
+            Ok(Response::Chat(a)) => {
+                let label = match (a.doc.spec != s.doc.spec, a.doc.lean != s.doc.lean) {
+                    (true, true) => "Ergo · edit intent and Lean",
+                    (true, false) => "Ergo · edit intent",
+                    (false, true) => "Ergo · edit Lean",
+                    _ if a.doc != s.doc => "Ergo · edit links",
+                    _ => "Ergo · reply",
+                };
+                if a.doc != s.doc {
+                    s.sample = None;
+                }
+                s.doc = a.doc;
+                s.checked = a.checked;
+                s.logs.push(format!("Ergo\n{}", clean(&a.text)));
+                // Last, so the newest thing on screen is what needs attention.
+                s.logs.extend(a.review.map(|r| clean(&r)));
+                label.into()
             }
             Ok(Response::Verification(out)) => {
+                // @arch state check-status: [*] -> Unchecked: open
+                // @arch state check-status: Unchecked -> Passed: Lean accepts the file
+                // @arch state check-status: Unchecked -> Failed: Lean rejects it
                 s.checked = Some(out.compiled);
                 let status = if out.compiled { "passed" } else { "failed" };
                 s.logs.push(format!(
@@ -975,6 +1088,8 @@ impl Desk {
     }
 }
 
+// @arch node: The event loop: draw, poll jobs, apply one event, record the edit
+// @arch io user: Keys, pastes and mouse events
 async fn session(
     terminal: &mut ratatui::DefaultTerminal,
     path: PathBuf,
@@ -990,6 +1105,7 @@ async fn session(
         e.text = s.chars().collect()
     }
     d.log("Write a task, then ^R to synthesize. ^D checks only Lean.");
+    // @arch step history 10: spec::view -> spec::project: open(path, document)
     let mut project = Project::open(&path, &d.snapshot(&id))?;
     d.restore(project.checkout(project.head)?, &saved);
     d.bottom = 0;
@@ -1176,6 +1292,7 @@ async fn session(
                         d.manual[2] = false;
                     }
                     KeyCode::Char('r' | 'd') => {
+                        // @arch step generate 10: user -> spec::view: Ctrl+R
                         let generate = k.code == KeyCode::Char('r');
                         if generate {
                             d.show_tab(0);
@@ -1207,6 +1324,9 @@ async fn session(
                     }
                     KeyCode::Char('s') => match before.save(&path) {
                         Ok(()) => {
+                            // @arch step history 100: opt Ctrl+S
+                            // @arch step history 120: spec::view -> spec::project: remember what was exported
+                            // @arch step history 130: end
                             project.saved(&before)?;
                             saved = before;
                             d.dirty = false;
@@ -1215,6 +1335,9 @@ async fn session(
                         Err(e) => d.notice = clean(&e.to_string()),
                     },
                     KeyCode::Char('z' | 'y') => {
+                        // @arch step history 60: opt Ctrl+Z, Ctrl+Y or a pick in Ctrl+O
+                        // @arch step history 70: spec::view -> spec::project: checkout(revision)
+                        // @arch step history 90: end
                         if let Some(n) = project.adjacent(k.code == KeyCode::Char('y'))? {
                             d.expanded.clear();
                             d.restore(project.checkout(n)?, &saved);
@@ -1258,6 +1381,7 @@ async fn session(
                 KeyCode::PageDown => d.scroll = d.scroll.saturating_sub(4),
                 KeyCode::Enter if d.focus == 2 && k.modifiers.is_empty() => {
                     d.focus = 2;
+                    // @arch step spec-chat 10: user -> spec::view: Ctrl+J, a message, Enter
                     let question = d.editors[2].string();
                     if jobs.iter().any(|j| j.kind != Job::Check) {
                         d.notice = "Ergo busy · draft kept".into();
@@ -1266,6 +1390,7 @@ async fn session(
                         d.editors[2].take();
                         d.notice.clear();
                         let state = d.snapshot(&id);
+                        // @arch step spec-chat 15: spec::view -> spec::project: record the question
                         project.record(project.head, "You · chat", &state, true)?;
                         jobs.push(Work::start(project.head, Job::Chat, state));
                     }
@@ -1282,6 +1407,8 @@ async fn session(
             d.suggestion_start = 0;
         }
         if d.doc(&id) != before {
+            // @arch state check-status: Passed -> Unchecked: edit
+            // @arch state check-status: Failed -> Unchecked: edit
             if mapped_edit {
                 d.checked = None;
                 d.edits += 1;
@@ -1308,6 +1435,9 @@ async fn session(
                 )
             };
             let now = std::time::Instant::now();
+            // @arch step history 30: loop each edit
+            // @arch step history 40: spec::view -> spec::project: record, or amend_typing within 750 ms
+            // @arch step history 50: end
             if text
                 && typing.is_some_and(|(p, last)| {
                     p == d.focus && now.duration_since(last) < Duration::from_millis(750)
@@ -1512,7 +1642,12 @@ mod interaction {
         };
         d.edit(KeyCode::Char('x'), None);
         work.commit(
-            Ok(Response::Chat("Reason".into())),
+            Ok(Response::Chat(Answer {
+                text: "Reason".into(),
+                doc: saved.clone(),
+                checked: Some(true),
+                review: None,
+            })),
             true,
             &mut p,
             &mut d,
@@ -1525,6 +1660,73 @@ mod interaction {
         assert_eq!(d.snapshot("").context(), "› Why?");
         d.restore(p.checkout(1)?, &saved);
         assert!(d.logs.is_empty());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn agent_edits_are_one_revision_with_a_visible_warning() -> Result<()> {
+        let mut d = Desk::default();
+        d.editors[0].set("exit with 0 status");
+        d.editors[1].set("def a := 0 -- @spec 0 status\n\ntheorem t : 1 = 1 := by\n  rfl");
+        d.open.insert(2);
+        let saved = d.doc("");
+        let mut p = Project::new(Path::new("edit"), &d.snapshot(""))?;
+        d.log("› return 1");
+        let state = d.snapshot("");
+        let base = p.record(p.head, "question", &state, true)?;
+        let work = |log: &[&str]| Work {
+            base,
+            kind: Job::Chat,
+            state: d.snapshot(""),
+            log: log.iter().map(|s| s.to_string()).collect(),
+            partial: String::new(),
+            rx: mpsc::unbounded_channel().1,
+            task: tokio::spawn(std::future::pending()),
+        };
+        let mut cancelled = work(&["Lean edit", "Change\n-a\n+b"]);
+        let label = cancelled.finish(Err(anyhow::anyhow!("Cancelled")), false);
+        assert_eq!(label, "Chat · error");
+        assert!(cancelled
+            .state
+            .logs
+            .last()
+            .unwrap()
+            .ends_with("edits discarded"));
+        assert!(cancelled.state.doc == saved);
+
+        let mut done = work(&["Lean edit", "Change\n-a\n+b", "✓ Lean passed\n"]);
+        let mut doc = saved.clone();
+        doc.lean = format!("-- header\n{}", doc.lean.replace(":= 0", ":= 1"));
+        let review = impact::review(&saved, &doc, None);
+        assert!(review.is_some());
+        let answer = Answer {
+            text: "Done".into(),
+            doc: doc.clone(),
+            checked: Some(true),
+            review,
+        };
+        done.commit(Ok(Response::Chat(answer)), false, &mut p, &mut d, &saved)?;
+        assert!(d.doc("") == doc && d.checked == Some(true) && d.dirty);
+        assert_eq!(d.open, HashSet::from([1, 3]));
+        assert!(p.graph()?.last().unwrap().1.contains("Ergo · edit Lean"));
+        let mut t = Terminal::new(ratatui::backend::TestBackend::new(140, 40))?;
+        let ds = doc.declarations();
+        t.draw(|f| d.draw(f, &ds, false))?;
+        let screen: String = t
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        for s in [
+            "⚠ Review intent · see Agent",
+            "Edit Lean · passed",
+            "0 status still reads the same",
+        ] {
+            assert!(screen.contains(s), "{s}");
+        }
+        d.restore(p.checkout(p.adjacent(false)?.unwrap())?, &saved);
+        assert!(d.doc("") == saved);
         Ok(())
     }
 }

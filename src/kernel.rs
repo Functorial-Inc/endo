@@ -1,3 +1,4 @@
+// @arch module core: Conversation protocol and context planning, with no I/O
 //! Endo's conversation protocol and context planner, kept independent of I/O.
 //! Adapted from the original endo-kernel.
 
@@ -12,6 +13,7 @@ pub enum Phase {
     Tools,
 }
 
+// @arch node: Who speaks next, and how many tool results are missing
 /// The state of a conversation, as far as the wire protocol cares.
 #[derive(Clone, Copy)]
 pub struct Protocol {
@@ -41,10 +43,13 @@ pub fn start() -> Protocol {
     }
 }
 
+// @arch node: Append one event, or refuse it
+// @arch states protocol: Conversation protocol
 /// Append one event. `None` means the event is illegal here and must not be recorded.
 pub fn step(p: Protocol, e: Event) -> Option<Protocol> {
     match p.phase {
         Phase::User => match e {
+            // @arch state protocol: User -> Assistant: UserText
             Event::UserText => Some(Protocol {
                 phase: Phase::Assistant,
                 pending: 0,
@@ -52,11 +57,13 @@ pub fn step(p: Protocol, e: Event) -> Option<Protocol> {
             _ => None,
         },
         Phase::Assistant => match e {
+            // @arch state protocol: Assistant -> User: AssistantText
             Event::AssistantText => Some(Protocol {
                 phase: Phase::User,
                 pending: 0,
             }),
             Event::AssistantCalls(n) => {
+                // @arch state protocol: Assistant -> Tools: AssistantCalls(n)
                 if n == 0 {
                     None
                 } else {
@@ -70,6 +77,8 @@ pub fn step(p: Protocol, e: Event) -> Option<Protocol> {
         },
         Phase::Tools => match e {
             Event::ToolResult => {
+                // @arch state protocol: Tools -> Tools: ToolResult, more pending
+                // @arch state protocol: Tools -> Assistant: the last ToolResult
                 if p.pending == 0 {
                     None
                 } else if p.pending == 1 {
@@ -94,6 +103,7 @@ pub fn may_send(p: Protocol) -> bool {
     matches!(p.phase, Phase::Assistant)
 }
 
+// @arch node: The guard on every request: replay the transcript and require the model to speak next
 /// The guard run on every request before it leaves the process: replay the whole
 /// transcript from the start, and allow the send only if every event was legal and
 /// the model speaks next.
@@ -126,6 +136,7 @@ pub fn fit(costs: &[u32], budget: u32) -> usize {
     k
 }
 
+// @arch node: Decide which old turns to drop so the request fits
 /// Plan one request. `window` is the model's context size, `reserve_out` the room kept
 /// for the answer, `fixed` the cost of what is always sent (system prompt, tool
 /// definitions), `costs` the cost of each history turn, oldest first.

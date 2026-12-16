@@ -1,8 +1,11 @@
+// @arch module local: Complete @paths and attach their contents
 //! Complete @paths and attach their contents to a prompt once per file.
 use crate::tools;
 use anyhow::{ensure, Result};
 use std::{path::Path, process::Command};
 
+// @arch node: Files a mention can complete to
+// @arch io git: git ls-files
 /// Files under `cwd` that a mention can complete to, as relative paths. In a git checkout
 /// this is what git tracks plus what it does not ignore. Elsewhere it is a bounded walk.
 pub fn list(cwd: &Path) -> Vec<String> {
@@ -41,6 +44,8 @@ pub fn list(cwd: &Path) -> Vec<String> {
     files
 }
 
+// @arch node: List files where there is no git checkout
+// @arch io worktree: Walks directories, with limits
 fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
@@ -94,6 +99,8 @@ pub fn rank(files: &[String], query: &str, max: usize) -> Vec<String> {
         .collect()
 }
 
+// @arch node: Append the contents of each @path once
+// @arch io worktree: Reads the mentioned files and directories
 /// Whitespace delimits a mention. Quotes allow spaces in a filename.
 pub fn expand(text: &str, root: &Path) -> Result<String> {
     let mut prompt = text.to_owned();
@@ -122,6 +129,7 @@ pub fn expand(text: &str, root: &Path) -> Result<String> {
         if !file.exists() {
             continue;
         }
+        // @arch step turn 35: mention -> worktree: read each @path
         let content = if file.is_dir() {
             let mut names = std::fs::read_dir(&file)?
                 .take(1000)

@@ -1,3 +1,4 @@
+// @arch module ui: The Lean REPL: prompts, commands and printed answers
 //! `endo lean repl`: Lean inputs, one after another, in a session on the cluster (`session.rs`).
 //! Each input runs on the environment the last input that succeeded left; a failed one changes
 //! nothing. On a terminal the input is edited inline (`line.rs`) with Lean's `\name` abbreviations
@@ -124,6 +125,7 @@ fn position(line: Option<u64>, col: Option<u64>) -> String {
         .unwrap_or_default()
 }
 
+// @arch node: Messages, goals and one status line
 /// What a person reads for one answer: each message with its position and severity, each
 /// `sorry` with its goal, then one status line.
 pub fn render(a: &Answer, elapsed: Duration, th: &Theme) -> Vec<Line<'static>> {
@@ -184,6 +186,7 @@ pub enum Step {
     Quit,
 }
 
+// @arch node: A session and the output it prints to
 pub struct Repl {
     gw: Gateway,
     session: Session,
@@ -211,6 +214,7 @@ impl Repl {
         }
     }
 
+    // @arch node: Run a `:command` or Lean
     /// One input: a `:command`, or Lean to run.
     pub async fn input(&mut self, text: &str) -> Step {
         let t = text.trim();
@@ -224,8 +228,10 @@ impl Repl {
         Step::Go
     }
 
+    // @arch node: Run Lean and print the answer
     async fn run(&mut self, code: &str) {
         let t0 = Instant::now();
+        // @arch step lean-repl 20: repl -> session: run(input)
         let result = self.session.run(code).await;
         self.notes();
         match result {
@@ -240,6 +246,8 @@ impl Repl {
         }
     }
 
+    // @arch node: :reset, :env, :load and the rest
+    // @arch io worktree: :load reads a file
     async fn command(&mut self, t: &str) -> Step {
         let (cmd, arg) = t
             .split_once(char::is_whitespace)
@@ -300,8 +308,10 @@ impl Repl {
         Ok(())
     }
 
+    // @arch node: End the session on the way out
     /// End the session at the service.
     pub async fn close(&mut self) {
+        // @arch step lean-repl 130: repl -> session: close on exit
         self.session.close().await;
     }
 }
@@ -337,6 +347,9 @@ async fn unless_interrupted<T>(
     }
 }
 
+// @arch node: Read inputs from a terminal or a pipe until the end
+// @arch calls: Repl::input, Repl::close · `repl` is bound through a match on Ctrl-C
+// @arch io user: Inputs from a terminal or stdin, answers on stdout
 pub async fn run(gw: &Gateway, key: Option<String>) -> Result<ExitCode> {
     let key = crate::lean::env_key(key);
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
@@ -358,6 +371,7 @@ pub async fn run(gw: &Gateway, key: Option<String>) -> Result<ExitCode> {
     let code = if interactive {
         let mut reader = line::Reader::new(history_path(), Colors::detect());
         loop {
+            // @arch step lean-repl 10: user -> repl: an input
             let got = tokio::task::block_in_place(|| reader.read());
             match got {
                 Ok(Got::Input(s)) => {

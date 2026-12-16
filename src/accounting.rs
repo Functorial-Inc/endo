@@ -1,3 +1,4 @@
+// @arch module local: Estimate spend and keep the local ledger
 //! Client estimates using the gateway's price per million tokens. The gateway
 //! settles the bill and may have more detail (in particular cache writes).
 use anyhow::{Context, Result};
@@ -17,6 +18,7 @@ pub struct Price {
     pub cache_write: f64,
 }
 
+// @arch node: Tokens and estimated cost of one call
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Usage {
     #[serde(rename = "in")]
@@ -74,6 +76,7 @@ impl Usage {
     }
 }
 
+// @arch node: What the footer shows: context size and session totals
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
 pub struct Meter {
     pub total: Usage,
@@ -116,6 +119,9 @@ fn ledger() -> Result<PathBuf> {
         .context("set ENDO_LEDGER or XDG_DATA_HOME for accounting")
 }
 
+// @arch node: Record one model call. Never its text
+// @arch external ledger: Spend ledger · ~/.local/share/endo/ledger/spend.jsonl, one JSON line per model call
+// @arch io ledger: Appends one line
 // One append per inference, including intermediate rounds. Never store prompts,
 // tool arguments, responses or authentication information in the ledger.
 pub fn append(model: &str, usage: Usage) -> Result<()> {
@@ -134,10 +140,13 @@ pub fn append(model: &str, usage: Usage) -> Result<()> {
     entry["v"] = json!(env!("CARGO_PKG_VERSION"));
     entry["model"] = json!(model);
     entry["ts"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs_f64());
+    // @arch step turn 105: accounting -> ledger: one JSON line
     file.write_all(format!("{entry}\n").as_bytes())?;
     Ok(())
 }
 
+// @arch node: Total the ledger for `endo accounting`
+// @arch io ledger: Reads every line
 pub fn report() -> Result<()> {
     let path = ledger()?;
     let mut total = Usage::default();

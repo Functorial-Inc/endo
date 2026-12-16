@@ -1,3 +1,4 @@
+// @arch module entry: Parse the command line and pick a mode
 mod accounting;
 mod agent;
 mod auth;
@@ -144,6 +145,7 @@ fn input(mut s: String) -> Result<String> {
     Ok(s)
 }
 
+// @arch node: Route `endo lean build` and its subcommands
 async fn lean_build(args: BuildArgs) -> Result<ExitCode> {
     let gw = Gateway::open(false)?;
     match (args.command, args.git) {
@@ -152,6 +154,7 @@ async fn lean_build(args: BuildArgs) -> Result<ExitCode> {
         (Some(BuildCommand::List), _) => build::list(&gw).await,
         (Some(BuildCommand::Cancel { id }), _) => build::cancel(&gw, &id).await,
         (None, Some(git)) => {
+            // @arch step lean-build 10: main -> build: start(git, rev, targets)
             build::start(
                 &gw,
                 build::Start {
@@ -168,6 +171,7 @@ async fn lean_build(args: BuildArgs) -> Result<ExitCode> {
     }
 }
 
+// @arch node: Route the Lean REPL and builds, which choose their own exit code
 async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Some(Command::Lean {
@@ -187,6 +191,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
+// @arch node: Route every other command, and print a one-shot answer
+// @arch external user: Person · Types in the terminal, or pipes text into Endo
+// @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Spec { file, batch }) => spec::run(file, batch).await,
@@ -195,6 +202,8 @@ async fn run_once(cli: Cli) -> Result<()> {
                 staging,
                 no_browser,
             } => {
+                // @arch step login 10: user -> main: endo auth login
+                // @arch step login 15: main -> auth: login
                 let message = Gateway::open(staging)?
                     .login(no_browser, |url| {
                         println!("Open this address to sign in\n{url}")
@@ -271,6 +280,7 @@ fn failed(e: anyhow::Error) -> ExitCode {
     ExitCode::FAILURE
 }
 
+// @arch node: Run one command, stop it on Ctrl+C, and let a token refresh finish
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();

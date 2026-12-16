@@ -1,3 +1,4 @@
+// @arch module ui: TeX math as Unicode
 //! TeX math to Unicode, for a terminal that cannot draw TeX.
 //! `\sum_{i=1}^{n} i^2` becomes `∑ᵢ₌₁ⁿ i²`, `\mathbb{R}^3` becomes `ℝ³`,
 //! `\frac{1}{2}` becomes `½`. What has no Unicode form degrades to something

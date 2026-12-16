@@ -1,3 +1,4 @@
+// @arch module ui: Emacs and Vim keys for every editor
 //! Shared key handling for the chat, spec and REPL editors.
 use super::{is_word, Editor};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -11,6 +12,8 @@ pub(super) struct Keys {
 }
 
 impl Keys {
+    // @arch node: Pick a keymap from ENDO_KEYMAP or ~/.endo/keymap
+    // @arch io dot-endo: Reads keymap
     fn configured() -> Self {
         let value = std::env::var("ENDO_KEYMAP")
             .ok()
@@ -143,6 +146,8 @@ impl Editor {
         }
     }
 
+    // @arch node: Handle a key here, or pass it on
+    // @arch states vim: Vim modes
     /// Consume buffer-local commands. Return keys that need the host's
     /// layout, history or application shortcuts.
     pub fn map_key(&mut self, k: KeyEvent) -> Option<KeyEvent> {
@@ -163,6 +168,7 @@ impl Editor {
             return Some(k);
         }
         if k.code == Esc {
+            // @arch state vim: Pending -> Normal: Esc, or a finished d or y
             if self.keys.pending.take().is_some() {
                 return None;
             }
@@ -171,6 +177,8 @@ impl Editor {
                 if self.cur > self.line_start() {
                     self.cur -= 1;
                 }
+                // @arch state vim: [*] -> Insert: open
+                // @arch state vim: Insert -> Normal: Esc
                 self.keys.normal = true;
                 return None;
             }
@@ -196,11 +204,14 @@ impl Editor {
                     self.cur = 0;
                     self.first_nonblank();
                 }
+                // @arch state vim: Pending -> Insert: cc, cw or c$
                 ('d' | 'c' | 'y', _) => self.operator(op, c),
                 _ => {}
             }
         } else {
             match c {
+                // @arch state vim: Normal -> Insert: i a o I A O C
+                // @arch state vim: Normal -> Pending: d c y g
                 'i' => self.keys.normal = false,
                 'a' => {
                     self.cur = (self.cur + 1).min(self.line_end());

@@ -1,3 +1,4 @@
+// @arch module ui: The line editor under every prompt, with no terminal in it
 //! The input box as a line editor: readline's Emacs keys, a kill ring, undo, and a
 //! history that keeps the draft you left. No terminal in here, so every key is testable.
 
@@ -12,6 +13,7 @@ const UNDO: usize = 200;
 
 type Runs = Vec<Vec<(String, bool)>>;
 
+// @arch node: Text, cursor, undo, kill ring and history
 #[derive(Default)]
 pub struct Editor {
     keys: keymap::Keys,
@@ -575,6 +577,8 @@ impl Editor {
         self.cur = self.text.len();
     }
 
+    // @arch node: Read earlier submissions
+    // @arch io dot-endo: Reads history or lean_history
     /// History is one JSON string per line, so an entry can hold line breaks.
     pub fn load_history(&mut self, path: &std::path::Path) {
         use std::io::BufRead;
@@ -588,6 +592,8 @@ impl Editor {
             self.hist.dedup();
         }
     }
+    // @arch node: Append new submissions
+    // @arch io dot-endo: Appends to history or lean_history
     pub fn save_history(&mut self, path: &std::path::Path) {
         use std::io::Write;
         if self.pending_history.is_empty() {

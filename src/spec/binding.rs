@@ -1,7 +1,9 @@
+// @arch module core: Links a person confirmed between a phrase and a declaration
 //! User-confirmed links. Positions use Unicode scalars, like the editor.
 use super::*;
 use std::ops::Range;
 
+// @arch node: An exact quote, its position and its declaration
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub(super) struct Binding {
     pub start: usize,
@@ -33,6 +35,7 @@ impl Binding {
             review: false,
         }
     }
+    // @arch node: The declaration it points at, unless that is ambiguous or stale
     pub fn target(&self, doc: &Document, ds: &[Decl]) -> Option<usize> {
         if self.review
             || self.language != "lean"
@@ -60,6 +63,7 @@ impl Binding {
     }
 }
 
+// @arch node: Move bindings with an edit, and flag the ones it touched
 // Shift anchors outside an edit. Never silently attach a changed quote to a
 // different occurrence, even if it happens to be identical.
 pub(super) fn rebase(links: &mut [Binding], old: &str, new: &str) {

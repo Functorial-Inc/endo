@@ -1,3 +1,4 @@
+// @arch module local: Keep one credential per gateway, in the Keychain or a private file
 //! The sign-in credential store: one entry per id base address.
 //!
 //! On macOS the entry lives in the login Keychain (`/usr/bin/security`, service `endo-functorial`,
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 const KEYCHAIN_SERVICE: &str = "endo-functorial";
 const SECURITY: &str = "/usr/bin/security";
 
+// @arch node: A token that never prints itself
 /// A token. `Debug` never shows it, there is no `Display`, and the only way to read it is `expose`.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -54,6 +56,9 @@ struct Db {
     entries: BTreeMap<String, Entry>,
 }
 
+// @arch node: Where credentials live
+// @arch external keychain: macOS Keychain · Reached through /usr/bin/security
+// @arch external credentials: Credentials file · ~/.config/endo/credentials.json, mode 0600, with a lock file beside it
 #[derive(Debug, Clone)]
 pub struct Store {
     file: PathBuf,
@@ -104,6 +109,7 @@ impl Store {
         }
     }
 
+    // @arch node: Read an entry, the Keychain first
     pub fn load(&self, base: &str) -> Result<Option<Entry>> {
         if self.keychain {
             if let Some(e) = keychain_read(base) {
@@ -113,6 +119,7 @@ impl Store {
         Ok(self.read_db()?.entries.remove(base))
     }
 
+    // @arch node: Write an entry, and remove the stale copy in the other place
     pub fn save(&self, base: &str, entry: &Entry) -> Result<()> {
         if self.keychain && keychain_write(base, entry).is_ok() {
             // An older copy in the file would be stale.
@@ -143,6 +150,8 @@ impl Store {
         Ok(())
     }
 
+    // @arch node: Read the file, refusing symbolic links and other owners
+    // @arch io credentials: Reads every entry
     fn read_db(&self) -> Result<Db> {
         check_file(&self.file)?;
         let read = std::fs::OpenOptions::new()
@@ -169,9 +178,14 @@ impl Store {
         }
     }
 
+    // @arch node: Replace the file atomically
+    // @arch io credentials: Replaces the file through a temporary one
     fn write_db(&self, db: &Db) -> Result<()> {
         self.ensure_dir()?;
         check_file(&self.file)?;
+        // @arch step login 115: opt the Keychain is not available
+        // @arch step login 120: auth::creds -> credentials: replace the file
+        // @arch step login 125: end
         let mut tmp = tempfile::NamedTempFile::new_in(self.directory())?;
         serde_json::to_writer(tmp.as_file_mut(), db)?;
         tmp.as_file().sync_all()?;
@@ -191,6 +205,8 @@ impl Store {
         check_dir(self.directory(), self.default_dir)
     }
 
+    // @arch node: Hold an exclusive lock across "re-read, refresh, write"
+    // @arch io credentials: Locks credentials.json.lock
     /// An exclusive lock around "re-read, refresh if still needed, write". Held until dropped.
     /// A lock file next to the credentials file, so every endo that shares the store shares the lock.
     pub fn lock(&self) -> Result<File> {
@@ -243,6 +259,8 @@ fn check_file(path: &Path) -> Result<()> {
     }
 }
 
+// @arch node: Require a directory only this user can write
+// @arch io credentials: Creates or tightens the directory
 /// Create the directory (mode 0700) if it is missing. Refuse one that is not ours, or that group or others can
 /// write. With `tighten`, a wider mode is cut to 0700, and a failure to do so is an error.
 fn check_dir(dir: &Path, tighten: bool) -> Result<()> {
@@ -281,6 +299,8 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
+// @arch node: Read an entry from the Keychain
+// @arch io keychain: security find-generic-password
 fn keychain_read(base: &str) -> Option<Entry> {
     let out = std::process::Command::new(SECURITY)
         .args([
@@ -302,6 +322,8 @@ fn keychain_read(base: &str) -> Option<Entry> {
     serde_json::from_slice(&bytes).ok()
 }
 
+// @arch node: Write an entry through stdin, then read it back
+// @arch io keychain: security -i, so a token is never an argument
 fn keychain_write(base: &str, entry: &Entry) -> Result<()> {
     if base
         .chars()
@@ -317,6 +339,7 @@ fn keychain_write(base: &str, entry: &Entry) -> Result<()> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .context("run security")?;
+    // @arch step login 110: auth::creds -> keychain: add-generic-password through stdin
     let cmd = format!("add-generic-password -s {KEYCHAIN_SERVICE} -a \"{base}\" -U -w {value}\n");
     child
         .stdin
@@ -333,6 +356,8 @@ fn keychain_write(base: &str, entry: &Entry) -> Result<()> {
     }
 }
 
+// @arch node: Remove an entry from the Keychain
+// @arch io keychain: security delete-generic-password
 fn keychain_delete(base: &str) {
     let _ = std::process::Command::new(SECURITY)
         .args([

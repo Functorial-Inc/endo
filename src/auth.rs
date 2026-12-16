@@ -1,3 +1,4 @@
+// @arch module remote: Browser sign-in and every authenticated request to the gateway
 //! Browser login and authenticated requests to the Functorial gateway.
 mod creds;
 mod loopback;
@@ -20,10 +21,13 @@ const SMALL_BODY: usize = 64 * 1024;
 // enough to save its replacement, even on Ctrl+C. No other request survives.
 static ROTATING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+// @arch node: Wait for a token rotation to be saved before the process ends
 pub async fn finish_refresh() {
     drop(ROTATING.lock().await);
 }
 
+// @arch node: One gateway origin, its credential store and an HTTP client
+// @arch external gateway: Functorial gateway · One origin for OAuth, inference, Lean and feedback: id.functorial.inc or its staging twin
 #[derive(Clone)]
 pub struct Gateway {
     origin: String,
@@ -99,6 +103,7 @@ fn client(read: Duration) -> Result<Client> {
 }
 
 impl Gateway {
+    // @arch node: Choose the origin from the flag and the environment
     // Only staging currently serves both Endo routes. Keep credentials keyed
     // by the exact ID origin, including when switching between environments.
     pub fn open(staging: bool) -> Result<Self> {
@@ -148,6 +153,8 @@ impl Gateway {
         tokio::task::spawn_blocking(move || store.lock()).await?
     }
 
+    // @arch node: Trade a code or a refresh token for tokens
+    // @arch io gateway: POST /oauth/token
     async fn exchange(&self, form: &[(&str, &str)]) -> Result<Tokens> {
         let r = self
             .http
@@ -188,20 +195,25 @@ impl Gateway {
         Ok(tokens)
     }
 
+    // @arch node: A usable access token, refreshed under a lock that every Endo process shares
     // The gateway rotates single-use refresh tokens. Re-read under the lock in
     // case another process already refreshed the token rejected by the server.
     async fn token(&self, rejected: Option<&Secret>) -> Result<Secret> {
+        // @arch step request 10: auth -> auth::creds: lock, then read the entry
         let guard = self.lock().await?;
         let entry = self.credential()?;
         if entry.expires_at > now() + 60 && rejected != Some(&entry.access_token) {
             return Ok(entry.access_token);
         }
         // Let rotation finish even if Esc cancels the request that needed it.
+        // @arch step request 20: opt the token ends within 60 s, or was just rejected
         let id = self.clone();
         let rotation = ROTATING.lock().await;
         tokio::spawn(async move {
             let _rotation = rotation;
             let _guard = guard;
+            // @arch step request 30: auth -> gateway: POST /oauth/token with the single-use refresh token
+            // @arch step request 40: gateway --> auth: a new pair of tokens
             let tokens = id
                 .exchange(&[
                     ("grant_type", "refresh_token"),
@@ -210,14 +222,19 @@ impl Gateway {
                 ])
                 .await?;
             let entry = tokens.entry(entry.email);
+            // @arch step request 50: auth -> auth::creds: save, even if the caller was cancelled
+            // @arch step request 60: end
             id.store.save(&id.origin, &entry)?;
             Ok(entry.access_token)
         })
         .await?
     }
 
+    // @arch node: Attach the token, and retry once if the gateway calls it invalid
+    // @arch sequence request: Authenticated request and token rotation
     async fn send(&self, req: RequestBuilder) -> Result<Response> {
         let token = self.token(None).await?;
+        // @arch step request 70: auth -> gateway: the request with a bearer token
         let first = req.try_clone().context("request body cannot be replayed")?;
         let r = first.bearer_auth(token.expose()).send().await?;
         if r.status() == 401
@@ -226,9 +243,14 @@ impl Gateway {
                 .iter()
                 .any(|h| h.to_str().is_ok_and(|s| s.contains("invalid_token")))
         {
+            // @arch step request 80: opt 401 invalid_token
+            // @arch step request 90: auth -> auth: token(rejected)
+            // @arch step request 100: auth -> gateway: the same request with a fresh token
+            // @arch step request 110: end
             let fresh = self.token(Some(&token)).await?;
             return Ok(req.bearer_auth(fresh.expose()).send().await?);
         }
+        // @arch step request 120: gateway --> auth: the response
         Ok(r)
     }
 
@@ -275,15 +297,23 @@ impl Gateway {
         self.send(req).await
     }
 
+    // @arch node: Ask who is signed in
+    // @arch io gateway: GET /oauth/userinfo
     fn userinfo(&self) -> RequestBuilder {
         self.http
             .get(format!("{}/oauth/userinfo", self.origin))
             .timeout(TIMEOUT)
     }
 
+    // @arch node: Sign in through the browser and store the tokens
+    // @arch sequence login: Browser sign-in (OAuth with PKCE)
+    // @arch external browser: Browser · Opened for sign-in, sign-up and checkout
+    // @arch io browser: `open` or `xdg-open` with the authorize URL
+    // @arch io gateway: The browser visits /oauth/authorize
     pub async fn login(&self, no_browser: bool, show_url: impl FnOnce(&str)) -> Result<String> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let redirect = loopback::redirect_uri(listener.local_addr()?.port());
+        // @arch step login 20: auth -> auth::loopback: verifier, state and challenge
         let verifier = loopback::new_verifier()?;
         let state = loopback::new_state()?;
         let url = loopback::authorize_url(
@@ -299,6 +329,8 @@ impl Gateway {
             } else {
                 "xdg-open"
             };
+            // @arch step login 30: auth -> browser: open /oauth/authorize
+            // @arch step login 40: note browser: Sign in, or create an account and subscribe
             let _ = tokio::process::Command::new(opener)
                 .arg(&url)
                 .stdin(std::process::Stdio::null())
@@ -312,6 +344,8 @@ impl Gateway {
             Some(Callback::Error(e)) => bail!("Sign-in failed ({e})."),
             None => bail!("Sign-in timed out. Run `endo auth login` again."),
         };
+        // @arch step login 70: auth -> gateway: POST /oauth/token with the code and verifier
+        // @arch step login 80: gateway --> auth: access and refresh tokens
         let tokens = self
             .exchange(&[
                 ("grant_type", "authorization_code"),
@@ -321,6 +355,7 @@ impl Gateway {
                 ("code_verifier", verifier.expose()),
             ])
             .await?;
+        // @arch step login 90: auth -> gateway: GET /oauth/userinfo
         let user = async {
             let response = self
                 .userinfo()
@@ -332,8 +367,10 @@ impl Gateway {
         .await;
         let email = user.as_ref().map(|u| u.email.clone()).unwrap_or_default();
         let _lock = self.lock().await?;
+        // @arch step login 100: auth -> auth::creds: save under the lock
         self.store.save(&self.origin, &tokens.entry(email))?;
         let user = user.context("sign-in stored, but the account could not be read")?;
+        // @arch step login 130: auth --> main: Signed in as EMAIL
         Ok(format!(
             "Signed in as {} at {}.",
             clean(&user.email),
@@ -341,6 +378,7 @@ impl Gateway {
         ))
     }
 
+    // @arch node: Print the account, its roles and plans
     pub async fn status(&self) -> Result<()> {
         let user = user_info(self.send(self.userinfo()).await?).await?;
         println!("{} at {}", clean(&user.email), self.origin);
@@ -364,6 +402,8 @@ impl Gateway {
         Ok(())
     }
 
+    // @arch node: Revoke the refresh token and forget the credential
+    // @arch io gateway: POST /oauth/revoke
     pub async fn logout(&self) -> Result<()> {
         let _lock = self.lock().await?;
         if let Some(entry) = self.store.load(&self.origin)? {
@@ -433,6 +473,7 @@ pub fn retry_after(r: &Response) -> Option<u64> {
         .and_then(|s| s.trim().parse().ok())
 }
 
+// @arch node: Turn an HTTP failure into one sentence with a next step
 pub async fn checked(r: Response) -> Result<Response> {
     let status = r.status();
     if status.is_success() {

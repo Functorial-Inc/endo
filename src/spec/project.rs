@@ -1,8 +1,10 @@
+// @arch module local: Every revision of a spec, in a private SQLite database
 //! One private SQLite workspace per specification path. A revision has one parent
 //! and any number of children. Moving the head never deletes a branch.
 use super::*;
 use rusqlite::{params, Connection, OptionalExtension};
 
+// @arch node: The whole editor state at one revision
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Snapshot {
     pub doc: Document,
@@ -26,12 +28,16 @@ impl Snapshot {
     }
 }
 
+// @arch node: A revision tree and its head
+// @arch external projects: Project database · One SQLite file per spec path in ~/.endo/projects
 pub(super) struct Project {
     db: Connection,
     pub head: i64,
 }
 
 impl Project {
+    // @arch node: Find the database for a path
+    // @arch sequence history: Revisions: open, edit, undo and save
     pub fn open(path: &Path, initial: &Snapshot) -> Result<Self> {
         let dir = match std::env::var_os("ENDO_PROJECTS_DIR") {
             Some(root) => PathBuf::from(root),
@@ -41,6 +47,8 @@ impl Project {
         };
         Self::open_in(&dir, path, initial)
     }
+    // @arch node: Create the private folder and file, and open them
+    // @arch io projects: Opens the database, mode 0600
     fn open_in(dir: &Path, path: &Path, initial: &Snapshot) -> Result<Self> {
         use sha2::{Digest, Sha256};
         let mut builder = std::fs::DirBuilder::new();
@@ -73,6 +81,8 @@ impl Project {
     pub fn new(path: &Path, initial: &Snapshot) -> Result<Self> {
         Self::init(Connection::open_in_memory()?, path, initial)
     }
+    // @arch node: Resume the head, or record an edit made outside Endo
+    // @arch io projects: Creates the schema and compares the last exported document
     fn init(mut db: Connection, path: &Path, initial: &Snapshot) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(3))?;
         db.execute_batch("PRAGMA foreign_keys=ON;
@@ -82,6 +92,8 @@ impl Project {
             CREATE TABLE IF NOT EXISTS project(id INTEGER PRIMARY KEY CHECK(id=1),path TEXT NOT NULL,head INTEGER REFERENCES revision,disk BLOB NOT NULL);")?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let disk = serde_json::to_vec(&initial.doc)?;
+        // @arch step history 20: spec::project -> projects: compare the file with the last export
+        // @arch step history 25: note projects: A file changed outside Endo becomes a new revision
         let row: Option<(i64, Vec<u8>)> = tx
             .query_row("SELECT head,disk FROM project WHERE id=1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -120,6 +132,8 @@ impl Project {
             .execute("UPDATE project SET disk=?", [serde_json::to_vec(doc)?])?;
         Ok(())
     }
+    // @arch node: Add a child revision, and perhaps move the head to it
+    // @arch io projects: INSERT a revision
     pub fn record(
         &mut self,
         base: i64,
@@ -128,6 +142,7 @@ impl Project {
         follow: bool,
     ) -> Result<i64> {
         let tx = self.db.transaction()?;
+        // @arch step generate 150: spec::project -> projects: INSERT the revision
         tx.execute(
             "INSERT INTO revision(parent,label,state) VALUES(NULLIF(?,0),?,?)",
             params![base, label, serde_json::to_vec(state)?],
@@ -146,6 +161,8 @@ impl Project {
         }
         Ok(id)
     }
+    // @arch node: Fold a burst of typing into one revision
+    // @arch io projects: UPDATE a leaf revision
     pub fn amend_typing(&self, label: &str, state: &Snapshot) -> Result<()> {
         let changed = self.db.execute(
             "UPDATE revision SET state=?1,label=?2 WHERE id=?3 AND parent IS NOT NULL
@@ -172,7 +189,10 @@ impl Project {
         };
         Ok(self.db.query_row(query, [id], |r| r.get(0))?)
     }
+    // @arch node: Move the head. No branch is ever deleted
+    // @arch io projects: Reads a revision and moves the head
     pub fn checkout(&mut self, id: i64) -> Result<Snapshot> {
+        // @arch step history 80: spec::project -> projects: move the head, and keep every branch
         let tx = self.db.transaction()?;
         let data: Vec<u8> = tx
             .query_row("SELECT state FROM revision WHERE id=?", [id], |r| r.get(0))
@@ -188,6 +208,8 @@ impl Project {
         self.head = id;
         Ok(state)
     }
+    // @arch node: The revision tree as text
+    // @arch io projects: Reads every revision label
     pub fn graph(&self) -> Result<Vec<(i64, String)>> {
         let mut q = self
             .db

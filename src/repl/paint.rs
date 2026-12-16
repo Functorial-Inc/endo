@@ -1,3 +1,4 @@
+// @arch module ui: Styled text as plain SGR escapes
 //! Styled text for a terminal that is not ratatui's: the REPL draws inline, so its colours are
 //! plain SGR escapes. 24-bit colour when the terminal says it has it (`COLORTERM`), else the
 //! nearest of the 256 xterm colours. No colour at all when `NO_COLOR` is set or nobody is looking.
@@ -14,6 +15,7 @@ pub enum Colors {
 }
 
 impl Colors {
+    // @arch node: How many colors this terminal shows
     /// What a terminal on stdout can show, as https://no-color.org asks.
     pub fn detect() -> Colors {
         let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());

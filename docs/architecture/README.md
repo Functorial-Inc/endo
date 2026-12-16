@@ -1,0 +1,354 @@
+# Endo architecture
+
+Endo is one Rust binary with three faces: a spec editor, a chat and a Lean REPL. It runs no model and no Lean itself. Both live behind the Functorial gateway, and `auth::Gateway` is the only type that carries a credential there.
+
+Three ideas explain most of the code:
+
+- **Work happens on a copy.** `agent::Agent::turn` adds a turn to the conversation only when the turn is complete. `spec::view::Work` runs each job on a snapshot, and records the result as a revision. Stopping either one leaves nothing half done.
+- **The model is kept on rails.** `kernel::admissible` replays the transcript before every request an agent turn makes. `spec::rebind::Target::apply` accepts one declaration, never a whole file.
+- **Text from outside is data.** `auth::clean` strips terminal escapes from everything a service, a model or a command returns before it reaches the screen.
+
+## What Endo touches
+
+An arrow means the module uses what it points at. [Outside the program](externals.md) lists every crossing. The worker `nix_service` is a separate program: the gateway calls it, and Endo never does.
+
+<!-- arch:begin context -->
+```mermaid
+flowchart LR
+  accounting["accounting"]:::local
+  auth["auth"]:::remote
+  build["build"]:::remote
+  ext_browser(["Browser"]):::external
+  ext_credentials(["Credentials file"]):::external
+  ext_desktop(["Desktop"]):::external
+  ext_docker(["Docker"]):::external
+  ext_dot_endo(["~/.endo"]):::external
+  ext_executable(["Endo executable"]):::external
+  ext_gateway(["Functorial gateway"]):::external
+  ext_git(["git"]):::external
+  ext_handoff(["Restart file"]):::external
+  ext_keychain(["macOS Keychain"]):::external
+  ext_ledger(["Spend ledger"]):::external
+  ext_project_shell(["Project shell"]):::external
+  ext_projects(["Project database"]):::external
+  ext_releases(["Release site"]):::external
+  ext_user(["Person"]):::external
+  ext_worktree(["Working directory"]):::external
+  inference["inference"]:::remote
+  lean["lean"]:::remote
+  main["main"]:::entry
+  mention["mention"]:::local
+  nix["nix"]:::remote
+  nix_service["nix_service"]:::service
+  repl["repl"]:::ui
+  session["session"]:::remote
+  shell["shell"]:::local
+  spec["spec"]:::core
+  tools["tools"]:::local
+  tui["tui"]:::ui
+  update["update"]:::remote
+  accounting --> ext_ledger
+  auth --> ext_browser
+  auth --> ext_credentials
+  auth --> ext_gateway
+  auth --> ext_keychain
+  build --> ext_gateway
+  build --> ext_git
+  inference --> ext_gateway
+  lean --> ext_gateway
+  main --> ext_user
+  mention --> ext_git
+  mention --> ext_worktree
+  nix --> ext_gateway
+  nix_service --> ext_docker
+  nix_service --> ext_gateway
+  repl --> ext_user
+  repl --> ext_worktree
+  session --> ext_gateway
+  shell --> ext_project_shell
+  spec --> ext_dot_endo
+  spec --> ext_projects
+  spec --> ext_user
+  spec --> ext_worktree
+  tools --> ext_worktree
+  tui --> ext_desktop
+  tui --> ext_dot_endo
+  tui --> ext_executable
+  tui --> ext_gateway
+  tui --> ext_handoff
+  tui --> ext_user
+  update --> ext_executable
+  update --> ext_releases
+  classDef entry stroke:#6b4bd6,stroke-width:2px
+  classDef ui stroke:#2f6bff,stroke-width:2px
+  classDef core stroke:#1d6b45,stroke-width:2px
+  classDef remote stroke:#c4742b,stroke-width:2px
+  classDef local stroke:#8a5a00,stroke-width:2px
+  classDef service stroke:#c43b45,stroke-width:2px
+  classDef external stroke:#7b7f8c,stroke-width:2px
+```
+<!-- arch:end context -->
+
+## How the modules depend on each other
+
+An arrow means the module names something in the other one. Helpers count, so `auth` and `tools` have many arrows because they own `auth::clean` and `tools::clip`.
+
+<!-- arch:begin dependencies -->
+```mermaid
+flowchart LR
+  accounting["accounting"]:::local
+  agent["agent"]:::core
+  auth["auth"]:::remote
+  build["build"]:::remote
+  inference["inference"]:::remote
+  kernel["kernel"]:::core
+  lean["lean"]:::remote
+  main["main"]:::entry
+  mention["mention"]:::local
+  nix["nix"]:::remote
+  repl["repl"]:::ui
+  session["session"]:::remote
+  shell["shell"]:::local
+  spec["spec"]:::core
+  tools["tools"]:::local
+  tui["tui"]:::ui
+  update["update"]:::remote
+  accounting --> auth
+  agent --> accounting
+  agent --> auth
+  agent --> inference
+  agent --> kernel
+  agent --> mention
+  agent --> nix
+  agent --> tools
+  build --> auth
+  inference --> accounting
+  inference --> auth
+  lean --> auth
+  main --> accounting
+  main --> agent
+  main --> auth
+  main --> build
+  main --> lean
+  main --> repl
+  main --> spec
+  main --> tui
+  main --> update
+  mention --> auth
+  mention --> tools
+  nix --> auth
+  nix --> tools
+  repl --> auth
+  repl --> lean
+  repl --> session
+  repl --> tui
+  session --> auth
+  shell --> auth
+  shell --> tools
+  spec --> accounting
+  spec --> auth
+  spec --> inference
+  spec --> lean
+  spec --> nix
+  spec --> tools
+  spec --> tui
+  tools --> auth
+  tools --> lean
+  tools --> nix
+  tools --> shell
+  tui --> accounting
+  tui --> agent
+  tui --> auth
+  tui --> inference
+  tui --> mention
+  tui --> shell
+  update --> auth
+  classDef entry stroke:#6b4bd6,stroke-width:2px
+  classDef ui stroke:#2f6bff,stroke-width:2px
+  classDef core stroke:#1d6b45,stroke-width:2px
+  classDef remote stroke:#c4742b,stroke-width:2px
+  classDef local stroke:#8a5a00,stroke-width:2px
+```
+<!-- arch:end dependencies -->
+
+## Modules by layer
+
+<!-- arch:begin modules -->
+### entry
+
+Parses the command line and picks a mode.
+
+| Module | Role |
+| --- | --- |
+| [`main`](../../src/main.rs) | Parse the command line and pick a mode |
+
+### ui
+
+Draws the terminal and turns keys into actions.
+
+| Module | Role |
+| --- | --- |
+| [`repl`](../../src/repl.rs) | The Lean REPL: prompts, commands and printed answers |
+| [`repl::line`](../../src/repl/line.rs) | The inline prompt: editing, highlighting and history |
+| [`repl::paint`](../../src/repl/paint.rs) | Styled text as plain SGR escapes |
+| [`spec::view`](../../src/spec/view.rs) | The spec editor: its state, drawing and event loop |
+| [`spec::view::controls`](../../src/spec/view/controls.rs) | Keys, buttons, tabs and the pane layout |
+| [`spec::view::history`](../../src/spec/view/history.rs) | The history window: browse revisions without checking them out |
+| [`spec::view::history::preview`](../../src/spec/view/history/preview.rs) | A revision, or its difference from its parent |
+| [`spec::view::interpret`](../../src/spec/view/interpret.rs) | The dialog that changes the binding of a term |
+| [`spec::view::panels`](../../src/spec/view/panels.rs) | Suggestions, manual links, and the Checks and Links tabs |
+| [`spec::view::resize`](../../src/spec/view/resize.rs) | Draggable borders between panes |
+| [`spec::view::transcript`](../../src/spec/view/transcript.rs) | The agent log, folded into stages |
+| [`tui`](../../src/tui.rs) | The standalone chat: its state and event loop |
+| [`tui::editor`](../../src/tui/editor.rs) | The line editor under every prompt, with no terminal in it |
+| [`tui::editor::keymap`](../../src/tui/editor/keymap.rs) | Emacs and Vim keys for every editor |
+| [`tui::feedback`](../../src/tui/feedback.rs) | Ask for a rating, and send only what was agreed to |
+| [`tui::highlight`](../../src/tui/highlight.rs) | Lean syntax colors |
+| [`tui::input`](../../src/tui/input.rs) | Keys, commands and completion in the chat |
+| [`tui::latex`](../../src/tui/latex.rs) | TeX math as Unicode |
+| [`tui::pointer`](../../src/tui/pointer.rs) | Mouse input in the chat |
+| [`tui::screen`](../../src/tui/screen.rs) | Draw the chat: replies, tool groups, composer and footer |
+| [`tui::symbols`](../../src/tui/symbols.rs) | The Lean `\name` abbreviation table |
+| [`tui::theme`](../../src/tui/theme.rs) | Light and dark palettes that follow the system |
+
+### core
+
+Decides what happens: turns, specs, revisions, limits.
+
+| Module | Role |
+| --- | --- |
+| [`agent`](../../src/agent.rs) | Run a turn: a request, its tool rounds and the final answer |
+| [`kernel`](../../src/kernel.rs) | Conversation protocol and context planning, with no I/O |
+| [`spec::binding`](../../src/spec/binding.rs) | Links a person confirmed between a phrase and a declaration |
+| [`spec::decision`](../../src/spec/decision.rs) | Rank the phrases worth clarifying, offline |
+| [`spec::impact`](../../src/spec/impact.rs) | Find the intent phrases an edit to Lean may have left behind |
+| [`spec`](../../src/spec/mod.rs) | The spec document, and the model and Lean calls that work on it |
+| [`spec::rebind`](../../src/spec/rebind.rs) | Change what one phrase means, without replacing the file |
+| [`spec::terms`](../../src/spec/terms.rs) | A tiny classifier for terms the rules do not know |
+| [`spec::workspace`](../../src/spec/workspace.rs) | Let Ergo edit Lean, intent and links in one chat turn |
+
+### remote
+
+Talks to a network service.
+
+| Module | Role |
+| --- | --- |
+| [`auth`](../../src/auth.rs) | Browser sign-in and every authenticated request to the gateway |
+| [`auth::loopback`](../../src/auth/loopback.rs) | PKCE values, and the local listener that receives the redirect |
+| [`build`](../../src/build.rs) | Build a Lake project on the cluster |
+| [`inference`](../../src/inference.rs) | Model catalog and the streamed messages API |
+| [`lean`](../../src/lean.rs) | Check one Lean file on the cluster and read its diagnostics |
+| [`nix`](../../src/nix.rs) | Ask the gateway for a Z3, Rocq or Dafny check |
+| [`session`](../../src/session.rs) | A Lean session that survives being lost |
+| [`update`](../../src/update.rs) | Replace this executable with a published release |
+
+### local
+
+Touches this machine: files, processes, the ledger.
+
+| Module | Role |
+| --- | --- |
+| [`accounting`](../../src/accounting.rs) | Estimate spend and keep the local ledger |
+| [`auth::creds`](../../src/auth/creds.rs) | Keep one credential per gateway, in the Keychain or a private file |
+| [`mention`](../../src/mention.rs) | Complete @paths and attach their contents |
+| [`shell`](../../src/shell.rs) | Run a command in the project, and stop all of it on cancel |
+| [`spec::project`](../../src/spec/project.rs) | Every revision of a spec, in a private SQLite database |
+| [`tools`](../../src/tools.rs) | The tools the model may call, confined to the working directory |
+| [`tui::restart`](../../src/tui/restart.rs) | Hand the conversation to a new executable |
+
+### service
+
+Runs as a separate program behind the gateway.
+
+| Module | Role |
+| --- | --- |
+| [`nix_service`](../../services/nix/main.rs) | Run Z3, Rocq and Dafny in locked-down containers for the gateway |
+<!-- arch:end modules -->
+
+## Configuration
+
+Every environment variable the code reads, found by scanning for `std::env::var`.
+
+<!-- arch:begin configuration -->
+| Variable | Read by |
+| --- | --- |
+| `COLORFGBG` | [`tui::theme::theme`](../../src/tui/theme.rs) |
+| `COLORTERM` | [`repl::paint::Colors::detect`](../../src/repl/paint.rs) |
+| `ENDO_BUILD_POLL_S` | [`build::poll`](../../src/build.rs) |
+| `ENDO_CREDENTIALS_FILE` | [`auth::creds::Store::from_env`](../../src/auth/creds.rs) |
+| `ENDO_FEEDBACK` | [`spec::view::session`](../../src/spec/view.rs), [`tui::feedback::Feedback::from_env`](../../src/tui/feedback.rs) |
+| `ENDO_HISTORY` | [`tui::Chat::start`](../../src/tui.rs) |
+| `ENDO_KEYMAP` | [`tui::editor::keymap::Keys::configured`](../../src/tui/editor/keymap.rs) |
+| `ENDO_LEAN_BUSY_WAIT_S` | [`session::patience`](../../src/session.rs) |
+| `ENDO_LEAN_HISTORY` | [`repl::history_path`](../../src/repl.rs) |
+| `ENDO_LEDGER` | [`accounting::ledger`](../../src/accounting.rs) |
+| `ENDO_PROJECTS_DIR` | [`spec::project::Project::open`](../../src/spec/project.rs) |
+| `ENDO_STAGING` | [`auth::Gateway::open`](../../src/auth.rs) |
+| `ENDO_THEME` | [`tui::theme::theme`](../../src/tui/theme.rs), [`tui::theme::follow_system`](../../src/tui/theme.rs) |
+| `FUNCTORIAL_ID_URL` | [`auth::Gateway::open`](../../src/auth.rs) |
+| `GATEWAY_NIX_TOKEN` | [`nix_service::main`](../../services/nix/main.rs) |
+| `HOME` | [`accounting::data_dir`](../../src/accounting.rs), [`auth::creds::config_dir`](../../src/auth/creds.rs), [`repl::history_path`](../../src/repl.rs), [`spec::view::feedback`](../../src/spec/view.rs), [`tui::Chat::start`](../../src/tui.rs) |
+| `LEAN_ENV` | [`lean::env_key`](../../src/lean.rs) |
+| `NIX_LISTEN` | [`nix_service::main`](../../services/nix/main.rs) |
+| `NO_COLOR` | [`repl::paint::Colors::detect`](../../src/repl/paint.rs) |
+| `SHELL` | [`shell::run`](../../src/shell.rs) |
+| `XDG_CONFIG_HOME` | [`auth::creds::config_dir`](../../src/auth/creds.rs) |
+| `XDG_DATA_HOME` | [`accounting::data_dir`](../../src/accounting.rs) |
+<!-- arch:end configuration -->
+
+## All pages
+
+The pages are compiled into [one interactive file](../architecture.html). `AGENTS.md` in the repository root explains how to change them.
+
+<!-- arch:begin contents -->
+**Sequence diagrams**
+
+- [Rating an answer](sequences/feedback.md)
+- [Ctrl+R, from intent to checked Lean](sequences/generate.md)
+- [Revisions: open, edit, undo and save](sequences/history.md)
+- [Building a Lake project](sequences/lean-build.md)
+- [Checking one Lean file](sequences/lean-check.md)
+- [Lean REPL input and session recovery](sequences/lean-repl.md)
+- [Browser sign-in (OAuth with PKCE)](sequences/login.md)
+- [Auxiliary check with Z3, Rocq or Dafny](sequences/nix-check.md)
+- [Changing the binding of a term](sequences/rebind.md)
+- [Authenticated request and token rotation](sequences/request.md)
+- [Reloading Endo with /restart](sequences/restart.md)
+- [Asking Ergo to change the spec](sequences/spec-chat.md)
+- [One agent turn](sequences/turn.md)
+- [Updating Endo](sequences/update.md)
+
+**State machines**
+
+- [Lean status of the open document](states/check-status.md)
+- [The rating question](states/feedback-panel.md)
+- [Lean session](states/lean-session.md)
+- [Conversation protocol](states/protocol.md)
+- [Checker package in the Nix service](states/verifier-package.md)
+- [Vim modes](states/vim.md)
+
+**Modules and call graphs**
+
+- [accounting](modules/accounting.md)
+- [agent](modules/agent.md)
+- [auth](modules/auth.md)
+- [build](modules/build.md)
+- [inference](modules/inference.md)
+- [kernel](modules/kernel.md)
+- [lean](modules/lean.md)
+- [main](modules/main.md)
+- [mention](modules/mention.md)
+- [nix](modules/nix.md)
+- [nix_service](modules/nix_service.md)
+- [repl](modules/repl.md)
+- [session](modules/session.md)
+- [shell](modules/shell.md)
+- [spec](modules/spec.md)
+- [tools](modules/tools.md)
+- [tui](modules/tui.md)
+- [update](modules/update.md)
+
+**Reference**
+
+- [Outside the program](externals.md)
+<!-- arch:end contents -->

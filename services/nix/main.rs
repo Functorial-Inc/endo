@@ -1,3 +1,4 @@
+// @arch module service: Run Z3, Rocq and Dafny in locked-down containers for the gateway
 //! Private upstream for the gateway. Never expose this listener directly to clients.
 use anyhow::{ensure, Context, Result};
 use axum::{
@@ -26,6 +27,8 @@ struct Request {
     code: String,
 }
 
+// @arch node: A resolved store path, or when resolving failed
+// @arch states verifier-package: Checker package in the Nix service
 enum Package {
     Ready(String),
     Failed(std::time::Instant),
@@ -50,7 +53,11 @@ fn verifier(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+// @arch node: Build or download a checker into the Nix store
+// @arch external docker: Docker · Runs the resolver, and every checker without a network
+// @arch io docker: resolve.sh, the only step with a network or a writable store
 async fn resolve(package: &str) -> Result<String> {
+    // @arch step nix-check 50: nix_service -> docker: resolve.sh, in the background
     let output = Command::new("sh")
         .args(["-ec", include_str!("resolve.sh"), "resolve", package])
         .kill_on_drop(true)
@@ -68,9 +75,12 @@ async fn resolve(package: &str) -> Result<String> {
     Ok(path)
 }
 
+// @arch node: Run one checker, offline, read-only and with limits
+// @arch io docker: docker run --network=none --read-only, source on stdin
 async fn run(path: &str, script: &str, code: String) -> Result<Value> {
     // No Docker socket, network, resolver home, client flags, or writable store.
     // Both the container and its caller impose deadlines, even on cancellation.
+    // @arch step nix-check 90: nix_service -> docker: run the checker, source on stdin
     let mut child = Command::new("docker")
         .args([
             "run",
@@ -116,6 +126,7 @@ async fn run(path: &str, script: &str, code: String) -> Result<Value> {
     let write = async move { stdin.write_all(code.as_bytes()).await };
     tokio::try_join!(write, stdout.read_to_end(&mut buf))?;
     ensure!(buf.len() <= 32768, "too much output");
+    // @arch step nix-check 100: docker --> nix_service: exit status and output
     let status = child.wait().await?;
     ensure!(
         !matches!(status.code(), None | Some(124..=127 | 137)),
@@ -136,6 +147,8 @@ fn response(status: StatusCode, body: Value) -> Response {
         .into_response()
 }
 
+// @arch node: Authenticate the gateway, then run the checker or start preparing it
+// @arch io gateway: Serves POST /v1/nix/check to the gateway
 async fn check(service: Arc<Service>, headers: HeaderMap, body: Bytes) -> Response {
     let token = tokio::fs::read_to_string(&service.token)
         .await
@@ -149,6 +162,7 @@ async fn check(service: Arc<Service>, headers: HeaderMap, body: Bytes) -> Respon
     if token.len() < 32 || !bool::from(token.as_bytes().ct_eq(bearer.as_bytes())) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    // @arch step nix-check 20: gateway -> nix_service: POST /v1/nix/check with the service token
     let Ok(req) = serde_json::from_slice::<Request>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
@@ -168,6 +182,8 @@ async fn check(service: Arc<Service>, headers: HeaderMap, body: Bytes) -> Respon
     let Some(path) = path else {
         // A cold pull can outlast the gateway timeout. Only resolve a package,
         // never queue the submitted code or run it after the client leaves.
+        // @arch step nix-check 40: alt the package is not ready
+        // @arch state verifier-package: Unknown -> Resolving: first request
         let owner = service.clone();
         if let Ok(permit) = service.resolver.clone().try_lock_owned() {
             tokio::spawn(async move {
@@ -179,21 +195,28 @@ async fn check(service: Arc<Service>, headers: HeaderMap, body: Bytes) -> Respon
                     return;
                 }
                 let package = match resolve(pkg).await {
+                    // @arch state verifier-package: Resolving -> Ready: store path found
                     Ok(path) => Package::Ready(path),
                     Err(e) => {
                         eprintln!("Resolver failed for {pkg}: {e}");
+                        // @arch state verifier-package: Resolving -> Failed: resolver error
+                        // @arch state verifier-package: Failed -> Resolving: a request after 60 s
                         Package::Failed(std::time::Instant::now())
                     }
                 };
                 owner.packages.lock().await.insert(pkg, package);
             });
         }
+        // @arch step nix-check 60: nix_service --> gateway: 202 preparing
         return response(StatusCode::ACCEPTED, json!({"preparing":true}));
     };
+    // @arch step nix-check 80: else the package is ready
     let Ok(_slot) = service.checks.try_acquire() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     match timeout(Duration::from_secs(50), run(&path, script, req.code)).await {
+        // @arch step nix-check 110: nix_service --> gateway: 200 with success and output
+        // @arch step nix-check 120: end
         Ok(Ok(result)) => response(StatusCode::OK, result),
         _ => response(
             StatusCode::BAD_GATEWAY,
@@ -202,6 +225,8 @@ async fn check(service: Arc<Service>, headers: HeaderMap, body: Bytes) -> Respon
     }
 }
 
+// @arch node: Listen for the gateway on a private address
+// @arch io gateway: Listens on NIX_LISTEN
 #[tokio::main]
 async fn main() -> Result<()> {
     let token = PathBuf::from(std::env::var("GATEWAY_NIX_TOKEN")?);

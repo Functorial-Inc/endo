@@ -1,3 +1,4 @@
+// @arch module ui: Draggable borders between panes
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
