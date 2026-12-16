@@ -324,6 +324,15 @@ async fn request(
     anyhow::bail!("auxiliary check limit reached")
 }
 
+// The model sometimes writes a doc comment and the declaration after it on one line, joined by
+// the two characters `\n` instead of a line break: `/-- doc -/\nabbrev Entry …`. Lean stops at
+// the backslash, and the line is no declaration to Endo, so its links are lost too. After a
+// comment's `-/` a backslash is never Lean, and inside a string a real line break means what
+// `\n` did, so this only turns broken text into what was meant.
+fn repair_breaks(lean: &str) -> Option<String> {
+    lean.contains("-/\\n").then(|| lean.replace("-/\\n", "-/\n"))
+}
+
 fn source(s: &str) -> Result<String> {
     let s = s.trim();
     let code = if s.starts_with("```") {
@@ -337,7 +346,8 @@ fn source(s: &str) -> Result<String> {
         !code.trim().is_empty() && !code.contains("```"),
         "expected one Lean file"
     );
-    Ok(clean(code.trim()).replace('\t', "  "))
+    let code = clean(code.trim()).replace('\t', "  ");
+    Ok(repair_breaks(&code).unwrap_or(code))
 }
 
 // Keep all definitions and previously accepted contracts. Blank rejected and
@@ -862,6 +872,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(doc.declarations()[0].links.first(), Some(&(11..12)));
+    }
+    #[test]
+    fn a_doc_comment_joined_by_an_escaped_break_is_split() {
+        let broken = "/-- A side. -/\\ninductive Side where -- @spec sides\n  | heads\n  | tails\n\n/-- Count. -/\\ndef n : Nat := 1 -- @spec one";
+        assert_eq!(
+            source(broken).unwrap(),
+            "/-- A side. -/\ninductive Side where -- @spec sides\n  | heads\n  | tails\n\n/-- Count. -/\ndef n : Nat := 1 -- @spec one"
+        );
+        // Every other backslash is left alone: string escapes, and \\n not after a comment.
+        let fine = "def s := \"a\\nb\" -- @spec s\ndef t := '\\n'";
+        assert_eq!(source(fine).unwrap(), fine);
+        assert_eq!(repair_breaks(fine), None);
+        // A saved spec with the damage is repaired by sync, and its declarations come back.
+        let mut doc = Document { spec: "sides and one".into(), lean: broken.into(), ..Default::default() };
+        assert!(doc.declarations().iter().all(|d| d.name != "Side" && d.name != "n"));
+        doc.sync();
+        assert!(!doc.lean.contains("-/\\n"));
+        let names: Vec<_> = doc.declarations().into_iter().map(|d| d.name).collect();
+        assert!(names.contains(&"Side".to_string()) && names.contains(&"n".to_string()), "{names:?}");
     }
     #[test]
     fn malformed_reply_does_not_replace_draft() {

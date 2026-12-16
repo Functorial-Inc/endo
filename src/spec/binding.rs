@@ -286,6 +286,11 @@ impl Document {
 
     // @arch node: Rebuild derived links and remember formerly linked names until intent review
     pub fn sync(&mut self) {
+        // Before anything reads the lines: a doc comment joined to its declaration by an
+        // escaped break hides that declaration and its links.
+        if let Some(lean) = super::repair_breaks(&self.lean) {
+            self.lean = lean;
+        }
         self.version = if self.workflow.is_some() {
             VERSION
         } else if self.progress.empty() {
