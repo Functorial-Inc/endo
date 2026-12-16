@@ -1,0 +1,72 @@
+{
+  "bindings": [
+    {
+      "declaration": "double",
+      "end": 24,
+      "exact": "Double a natural number.",
+      "kind": "def",
+      "language": "lean",
+      "line": 3,
+      "origin": "comment",
+      "review": false,
+      "start": 0
+    },
+    {
+      "declaration": "double_nat_returns_two_mul",
+      "end": 23,
+      "exact": "Double a natural number",
+      "kind": "theorem",
+      "language": "lean",
+      "line": 9,
+      "origin": "comment",
+      "review": false,
+      "start": 0
+    },
+    {
+      "declaration": "double_nat_result_even",
+      "end": 48,
+      "exact": "The result must be even",
+      "kind": "theorem",
+      "language": "lean",
+      "line": 12,
+      "origin": "comment",
+      "review": false,
+      "start": 25
+    },
+    {
+      "declaration": "main",
+      "end": 74,
+      "exact": "Print the result for 21.",
+      "kind": "def",
+      "language": "lean",
+      "line": 6,
+      "origin": "comment",
+      "review": false,
+      "start": 50
+    }
+  ],
+  "id": "",
+  "lean": "-- No input format is specified, so main runs only the supplied example.\n-- Nat is unbounded; the computational core is total.\ndef double (n : Nat) : Nat := -- @spec Double a natural number.\n  2 * n\n\ndef main : IO Unit := -- @spec Print the result for 21.\n  IO.println (toString (double 21))\n\ntheorem double_nat_returns_two_mul (n : Nat) : double n = 2 * n := by -- @spec Double a natural number\n  rfl\n\ntheorem double_nat_result_even (n : Nat) : ∃ k : Nat, double n = k + k := by -- @spec The result must be even\n  refine ⟨n, ?_⟩\n  simp only [double]\n  omega",
+  "progress": {
+    "goals": [
+      {
+        "phrase": "Double a natural number",
+        "property": "General case: for every natural-number input n, the executable function returns 2 * n.",
+        "theorem": "double_nat_returns_two_mul"
+      },
+      {
+        "phrase": "The result must be even",
+        "property": "General case: for every natural-number input, the result returned by the executable function is even.",
+        "theorem": "double_nat_result_even"
+      },
+      {
+        "phrase": "Print the result for 21",
+        "property": "Example only: running the requested computation with input 21 prints 42.",
+        "theorem": "print_double_21_outputs_42"
+      }
+    ],
+    "intent_hash": "047c5ff7eea8e9f57a24d8dff8a2c2e37fe630f4bc366b337a6107671f828be2"
+  },
+  "spec": "Double a natural number. The result must be even. Print the result for 21.",
+  "version": 2
+}

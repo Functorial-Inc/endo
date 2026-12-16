@@ -3,12 +3,13 @@
 mod binding;
 mod commit;
 mod decision;
+mod export;
 mod impact;
+mod progress;
 mod project;
 mod rebind;
 mod terms;
 mod view;
-pub mod viverra;
 mod workspace;
 use crate::{
     accounting,
@@ -28,7 +29,7 @@ use std::{
 /// The stored format. Raise it when an older Endo would misread a file.
 const VERSION: u32 = 2;
 
-// @arch node: Intent, Lean, links and the optional bounded C review
+// @arch node: Intent, Lean, proposed properties and the evidence for this revision
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Document {
     /// Zero in files from before 0.16.9, which hold only the user's own links.
@@ -37,12 +38,12 @@ struct Document {
     #[serde(default)]
     id: String,
     spec: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    viverra: Option<Value>,
     #[serde(default)]
     lean: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bindings: Vec<Binding>,
+    #[serde(default, skip_serializing_if = "progress::Progress::empty")]
+    progress: progress::Progress,
 }
 
 // @arch node: A top-level Lean declaration and the phrases it is linked to
@@ -164,9 +165,24 @@ impl Document {
             .collect();
     }
 
+    // @arch node: Load the saved file or the starting state of an unexported draft
+    // @arch io worktree: Reads the selected project's spec JSON
+    fn read(path: &Path) -> Result<Self> {
+        if path.try_exists()? {
+            Self::parse(&std::fs::read(path)?)
+        } else {
+            let mut d = Self::default();
+            d.sync();
+            Ok(d)
+        }
+    }
+
     /// Read a file as written. Call `sync` before relying on its links.
     fn parse(data: &[u8]) -> Result<Self> {
         let doc: Self = serde_json::from_slice(data)?;
+        if doc.version == 2 && doc.progress.empty() {
+            anyhow::bail!("Unrecognized version 2 spec. Keep the original document and export its intent separately")
+        }
         ensure!(
             doc.version <= VERSION,
             "This file uses spec format {}. This Endo reads up to {VERSION}. Run endo update",
@@ -238,7 +254,7 @@ async fn ask(
             "Tool · {tool}\n{}",
             args["code"].as_str().unwrap_or_default()
         ));
-        // @arch step generate 34: opt the model asks for an auxiliary check, in either stage
+        // @arch step generate 34: opt the model asks for an auxiliary check, during refinement
         // @arch step generate 35: spec -> nix: check(tool, code)
         // @arch step generate 36: end
         let result = crate::nix::check(g, &args).await;
@@ -291,6 +307,8 @@ struct Check {
 // @arch node: A checked candidate and what each claim came to
 #[derive(Clone, Serialize, Deserialize)]
 struct Outcome {
+    #[serde(default)]
+    progress: progress::Progress,
     claims: Vec<Check>,
     lean: String,
     compiled: bool,
@@ -300,7 +318,7 @@ struct Outcome {
     env: String,
 }
 
-// @arch node: Generate Lean if asked, check it, and isolate failing claims
+// @arch node: Advance one open property or check the current Lean without generation
 // @arch sequence generate: Ctrl+R, from intent to checked Lean
 async fn evaluate(
     mut doc: Document,
@@ -313,51 +331,143 @@ async fn evaluate(
     ensure!(g.signed_in()?, "Run endo auth login first");
     let mut request_id = None;
     let mut properties = String::new();
+    let mut preflight = None;
     if generate {
         ensure!(!doc.spec.trim().is_empty(), "Enter a specification first");
-        log(format!("01  Properties · {MODEL}"));
         let m = inference::models(&g)
             .await?
             .into_iter()
             .find(|m| m.id == MODEL)
             .context("ergo-1.0 unavailable")?;
         doc.retain_active_bindings();
-        // @arch step generate 30: spec -> inference: elicit properties of the intent
-        let plan = ask(
-            &g,
-            &m,
-            include_str!("properties.txt"),
-            json!({"history":context,"spec":doc.spec,"bindings":doc.bindings}),
-            &log,
-            &delta,
-        )
-        .await?;
-        // @arch step generate 40: inference --> spec: properties
-        properties = clean(&plan.text);
-        log(properties.clone());
-        log("02  Synthesis + contracts".into());
-        // @arch step generate 50: spec -> inference: synthesize Lean from the intent and properties
-        let r = ask(
-            &g,
-            &m,
-            include_str!("synthesis.txt"),
-            json!({"history":context,"spec":doc.spec,"existing":doc.lean,"bindings":doc.bindings,"properties":properties}),
-            &log,
-            &delta,
-        )
-        .await?;
-        // @arch step generate 60: inference --> spec: a candidate file
-        request_id = r.request_id;
-        log(format!("Candidate\n{}", clean(&r.text)));
-        doc.lean = source(&r.text)?;
-        ensure!(
-            !doc.declarations().is_empty(),
-            "no Lean declarations returned"
-        );
+        if !doc.progress.matches(&doc.spec) {
+            log(format!("01  Properties · {MODEL}"));
+            // @arch step generate 30: spec -> inference: propose properties and questions from intent
+            let mut plan = ask(
+                &g,
+                &m,
+                include_str!("properties.txt"),
+                json!({"spec":doc.spec,"previous":doc.progress.goals,"bindings":doc.bindings}),
+                &log,
+                &delta,
+            )
+            .await?;
+            // @arch step generate 40: inference --> spec: exact phrases and candidate claims
+            doc.progress = match progress::Progress::propose(&doc.spec, &plan.text) {
+                Ok(progress) => progress,
+                Err(e) => {
+                    log(format!("Revising proposed properties · {e}"));
+                    // @arch step generate 41: opt the proposed list failed validation
+                    // @arch step generate 42: spec -> inference: return one corrected list using the source lines
+                    plan=ask(&g,&m,include_str!("properties.txt"),
+                        json!({"spec":doc.spec,"lines":doc.spec.lines().collect::<Vec<_>>(),"rejected":plan.text,"error":e.to_string()}),&log,&delta).await?;
+                    // @arch step generate 43: end
+                    progress::Progress::propose(&doc.spec, &plan.text)?
+                }
+            };
+            request_id = plan.request_id;
+        }
+        properties = serde_json::to_string(&doc.progress.goals)?;
+        for goal in &doc.progress.goals {
+            log(format!(
+                "“{}” · {}",
+                goal.phrase,
+                if goal.question.is_empty() {
+                    &goal.property
+                } else {
+                    &goal.question
+                }
+            ));
+        }
+        if doc.lean.trim().is_empty() && doc.next_goal().is_none() {
+            return Ok(Outcome {
+                progress: doc.progress,
+                claims: vec![],
+                lean: doc.lean,
+                compiled: false,
+                diagnostics: String::new(),
+                request_id,
+                properties,
+                env: lean::env_key(None),
+            });
+        }
+        if doc.lean.trim().is_empty() {
+            log(format!("02  Synthesis · {MODEL}"));
+            // @arch step generate 50: spec -> inference: implement the original intent independently
+            let r = ask(
+                &g,
+                &m,
+                include_str!("synthesis.txt"),
+                json!({"spec":doc.spec}),
+                &log,
+                &delta,
+            )
+            .await?;
+            // @arch step generate 55: inference --> spec: executable Lean definitions
+            request_id = r.request_id;
+            doc.lean = source(&r.text)?;
+            progress::validate_source(&doc.lean)?;
+            ensure!(
+                doc.declarations()
+                    .iter()
+                    .any(|d| d.kind == "def" && d.name == "main"),
+                "Expected executable def main"
+            );
+            log(format!("Candidate\n{}", doc.lean));
+        }
+        let mut goal = doc.next_goal().cloned();
+        if goal.is_some() && doc.progress.checked(&doc.lean).is_none() {
+            log("Checking the program before attempting a proof".into());
+            // @arch step generate 56: opt the program has no current verdict
+            // @arch step generate 57: spec -> lean: check the program before attempting a proof
+            let check = lean::check(&g, &doc.lean).await;
+            if check.is_err() {
+                goal = None
+            }
+            preflight = Some(check);
+            // @arch step generate 58: end
+        }
+        if let Some(goal) = goal {
+            log(format!("Proof · {}", goal.theorem));
+            // @arch step generate 60: spec -> inference: attempt one open property about this implementation
+            let r = ask(
+                &g,
+                &m,
+                include_str!("proof.txt"),
+                json!({"history":context,"spec":doc.spec,
+                "lean":doc.lean,"goal":goal,"bindings":doc.bindings}),
+                &log,
+                &delta,
+            )
+            .await;
+            // @arch step generate 65: inference --> spec: one theorem or a blocker
+            match r {
+                Ok(r) => {
+                    request_id = r.request_id;
+                    if let Some(reason) = r.text.trim().strip_prefix("OPEN ") {
+                        let reason = clean(reason.trim());
+                        log(format!("Open · {reason}"));
+                        doc.progress.blockers.insert(goal.theorem, reason);
+                    } else {
+                        match doc.with_proof(&goal, &r.text) {
+                            Ok(code) => {
+                                doc.lean = code;
+                                preflight = None;
+                            }
+                            Err(e) => log(format!("Open · {e}")),
+                        }
+                    }
+                }
+                Err(e) => log(format!("Proof still open · {e:#}")),
+            }
+        }
     }
     log("03  Lean · whole file".into());
     // @arch step generate 70: spec -> lean: check the whole file
-    let result = lean::check(&g, &doc.lean).await;
+    let result = match preflight {
+        Some(check) => check,
+        None => lean::check(&g, &doc.lean).await,
+    };
     let ds = doc.declarations();
     let contracts: Vec<_> = ds
         .iter()
@@ -401,7 +511,15 @@ async fn evaluate(
     }
     // @arch step generate 110: end
     // @arch step generate 120: end
+    let verdict = match &result {
+        Ok(_) => Some(true),
+        Err(e) if e.to_string().starts_with("Lean failed") => Some(false),
+        Err(_) => None,
+    };
+    doc.progress
+        .record(&doc.lean, verdict, keep.iter().map(|l| l + 1).collect());
     Ok(Outcome {
+        progress: doc.progress,
         claims,
         lean: doc.lean,
         compiled: result.is_ok(),
@@ -434,10 +552,18 @@ fn sync_file(path: &Path) -> Result<String> {
     ))
 }
 
-// @arch node: Open the editor, evaluate one document with --batch, or refresh links with --sync
+// @arch node: Open, refine, synchronize or export the same revisioned document
 // @arch io worktree: Reads the spec JSON
 // @arch io user: With --batch, a document on stdin and a report on stdout
-pub async fn run(file: Option<PathBuf>, batch: bool, sync: bool) -> Result<()> {
+pub async fn run(
+    file: Option<PathBuf>,
+    batch: bool,
+    sync: bool,
+    export: Option<PathBuf>,
+) -> Result<()> {
+    if let Some(path) = export {
+        return export::run(&file.unwrap_or_else(|| "endo.spec.json".into()), &path).await;
+    }
     if sync {
         let path = file.unwrap_or_else(|| "endo.spec.json".into());
         println!("{}", clean(&sync_file(&path)?));
@@ -446,9 +572,11 @@ pub async fn run(file: Option<PathBuf>, batch: bool, sync: bool) -> Result<()> {
     if batch {
         let mut d = Document::parse(io::read_to_string(io::stdin())?.as_bytes())?;
         let result = evaluate(d.clone(), true, String::new(), |s| eprintln!("{s}"), |_| {}).await?;
-        d.lean = result.lean.clone();
-        d.sync();
+        d.apply_outcome(&result);
         let mut report = serde_json::to_value(result)?;
+        report["document"] = json!(d);
+        report["goals"] = json!(d.rows());
+        report["next"] = json!(d.next_step());
         report["declarations"] = json!(d.declarations());
         report["bindings"] = json!(d.bindings);
         report["model"] = json!(MODEL);
@@ -460,13 +588,7 @@ pub async fn run(file: Option<PathBuf>, batch: bool, sync: bool) -> Result<()> {
         "spec requires a terminal or --batch"
     );
     let path = file.unwrap_or_else(|| "endo.spec.json".into());
-    let d = if path.try_exists()? {
-        Document::parse(&std::fs::read(&path)?)?
-    } else {
-        let mut d = Document::default();
-        d.sync();
-        d
-    };
+    let d = Document::read(&path)?;
     view::run(path, d).await
 }
 

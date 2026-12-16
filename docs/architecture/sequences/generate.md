@@ -1,6 +1,12 @@
 # Ctrl+R, from intent to checked Lean
 
-`endo spec --batch` runs the same function without the editor. The claims are checked one by one only when the whole file failed, to tell the reader which of them stand.
+`endo spec --batch` runs the same round without the editor. Changed intent
+triggers new proposals. Only an empty Lean pane needs synthesis, which sees
+the original intent independently of the proposals. A clarification can
+end the round before any code is written. One proof attempt uses the actual
+program. Endo checks a new program before requesting a proof so that a
+compiler error goes straight to the editor. If the whole file fails, up to six subset checks can isolate claims
+to keep while the author and agent repair the first error.
 
 In the generated Lean, a `-- @spec` comment ties a declaration to the words of the intent it stands for. This is `examples/double.spec.json`:
 
@@ -32,17 +38,29 @@ sequenceDiagram
   %% spec::view::Work::launch
   spec__view->>spec: evaluate in a task, on a snapshot
   %% spec::evaluate
-  spec->>inference: elicit properties of the intent
-  opt the model asks for an auxiliary check, in either stage
+  spec->>inference: propose properties and questions from intent
+  opt the model asks for an auxiliary check, during refinement
   %% spec::ask
   spec->>nix: check(tool, code)
   end
   %% spec::evaluate
-  inference-->>spec: properties
+  inference-->>spec: exact phrases and candidate claims
+  opt the proposed list failed validation
   %% spec::evaluate
-  spec->>inference: synthesize Lean from the intent and properties
+  spec->>inference: return one corrected list using the source lines
+  end
   %% spec::evaluate
-  inference-->>spec: a candidate file
+  spec->>inference: implement the original intent independently
+  %% spec::evaluate
+  inference-->>spec: executable Lean definitions
+  opt the program has no current verdict
+  %% spec::evaluate
+  spec->>lean: check the program before attempting a proof
+  end
+  %% spec::evaluate
+  spec->>inference: attempt one open property about this implementation
+  %% spec::evaluate
+  inference-->>spec: one theorem or a blocker
   %% spec::evaluate
   spec->>lean: check the whole file
   opt it failed and holds several claims
@@ -66,14 +84,18 @@ sequenceDiagram
 | --- | --- | --- |
 | 1 | Person → `spec::view`: Ctrl+R | [`spec::view::session`](../../../src/spec/view.rs) |
 | 2 | `spec::view` → `spec`: evaluate in a task, on a snapshot | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
-| 3 | `spec` → `inference`: elicit properties of the intent | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 3 | `spec` → `inference`: propose properties and questions from intent | [`spec::evaluate`](../../../src/spec/mod.rs) |
 | 4 | `spec` → `nix`: check(tool, code) | [`spec::ask`](../../../src/spec/mod.rs) |
-| 5 | `inference` → `spec`: properties | [`spec::evaluate`](../../../src/spec/mod.rs) |
-| 6 | `spec` → `inference`: synthesize Lean from the intent and properties | [`spec::evaluate`](../../../src/spec/mod.rs) |
-| 7 | `inference` → `spec`: a candidate file | [`spec::evaluate`](../../../src/spec/mod.rs) |
-| 8 | `spec` → `lean`: check the whole file | [`spec::evaluate`](../../../src/spec/mod.rs) |
-| 9 | `spec` → `lean`: check the definitions, accepted claims and this one | [`spec::evaluate`](../../../src/spec/mod.rs) |
-| 10 | `spec` → `spec::view`: Done(Outcome) | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
-| 11 | `spec::view` → `spec::project`: record | [`spec::view::Work::commit`](../../../src/spec/view.rs) |
-| 12 | `spec::project` → Project database: INSERT the revision | [`spec::project::Project::steps`](../../../src/spec/project.rs) |
+| 5 | `inference` → `spec`: exact phrases and candidate claims | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 6 | `spec` → `inference`: return one corrected list using the source lines | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 7 | `spec` → `inference`: implement the original intent independently | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 8 | `inference` → `spec`: executable Lean definitions | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 9 | `spec` → `lean`: check the program before attempting a proof | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 10 | `spec` → `inference`: attempt one open property about this implementation | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 11 | `inference` → `spec`: one theorem or a blocker | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 12 | `spec` → `lean`: check the whole file | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 13 | `spec` → `lean`: check the definitions, accepted claims and this one | [`spec::evaluate`](../../../src/spec/mod.rs) |
+| 14 | `spec` → `spec::view`: Done(Outcome) | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
+| 15 | `spec::view` → `spec::project`: record | [`spec::view::Work::commit`](../../../src/spec/view.rs) |
+| 16 | `spec::project` → Project database: INSERT the revision | [`spec::project::Project::steps`](../../../src/spec/project.rs) |
 <!-- arch:end steps -->

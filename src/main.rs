@@ -38,8 +38,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Generate with bounded facts (ENDO_VIVERRA=1)
-    Viverra(spec::viverra::Options),
     /// Run a nixpkgs tool in Endo’s private Linux chroot store
     Package {
         package: String,
@@ -48,7 +46,7 @@ enum Command {
     },
     /// Open the standalone agent chat
     Agent,
-    /// Edit a linked natural language and Lean specification, or evaluate JSON on stdin
+    /// Refine intent into executable Lean and check individual properties
     Spec {
         file: Option<std::path::PathBuf>,
         #[arg(long, conflicts_with = "file")]
@@ -56,6 +54,9 @@ enum Command {
         /// Write the current intent-to-Lean links into the file and exit
         #[arg(long, conflicts_with = "batch")]
         sync: bool,
+        /// Check the saved program and its linked theorems and create a new Lean source file
+        #[arg(long,conflicts_with_all=["batch","sync"],value_name="MAIN.lean")]
+        export: Option<std::path::PathBuf>,
     },
     /// Ask once. Reads stdin if no prompt is given
     Run { prompt: Vec<String> },
@@ -203,14 +204,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-// @arch node: Route one-shot commands, local packages and bounded benchmark runs
+// @arch node: Dispatch Spec editing, checking and export with the same document format
 // @arch external user: Person · Types in the terminal, or pipes text into Endo
 // @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
-        Some(Command::Viverra(opts)) => spec::viverra::run(opts).await,
         Some(Command::Package { package, args }) => toolchain::package(package, args).await,
-        Some(Command::Spec { file, batch, sync }) => spec::run(file, batch, sync).await,
+        Some(Command::Spec {
+            file,
+            batch,
+            sync,
+            export,
+        }) => spec::run(file, batch, sync, export).await,
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {
                 staging,
@@ -239,7 +244,7 @@ async fn run_once(cli: Cli) -> Result<()> {
             Ok(())
         }
         None if cli.resume.is_none() && io::stdin().is_terminal() && io::stdout().is_terminal() => {
-            spec::run(None, false, false).await
+            spec::run(None, false, false, None).await
         }
         None | Some(Command::Agent) if io::stdin().is_terminal() && io::stdout().is_terminal() => {
             tui::run(Agent::new()?, cli.resume).await

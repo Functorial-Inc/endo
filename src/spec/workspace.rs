@@ -197,7 +197,7 @@ impl Workspace {
         Ok(done)
     }
 
-    // @arch node: Check the working copy and remember the verdict
+    // @arch node: Record only a whole-file Lean check as evidence on this draft
     async fn check(&mut self, g: &Gateway, log: &impl Fn(String)) -> String {
         // @arch step spec-chat 62: spec::workspace -> lean: check the whole working copy
         let (checked, output) = match lean::check(g, &self.doc.lean).await {
@@ -214,6 +214,7 @@ impl Workspace {
             }
         };
         self.checked = checked;
+        self.doc.progress.record(&self.doc.lean, checked, vec![]);
         log(output.clone());
         output
     }
@@ -224,9 +225,14 @@ impl Workspace {
 
     /// The affected phrases since the turn began, as the model should read them.
     fn report(&self) -> String {
-        self.review().unwrap_or_else(|| {
+        let review = self.review().unwrap_or_else(|| {
             "Intent links: no linked statement, definition or phrase has changed.".into()
-        })
+        });
+        format!(
+            "{review}\nCurrent obligations: {}\n{}",
+            json!(self.doc.rows()),
+            self.doc.next_step()
+        )
     }
 
     // @arch node: Run one tool call on the working copy
@@ -367,7 +373,7 @@ async fn converse(
     };
     let data = json!({"intent":doc.spec,"lean":doc.lean,"lean_status":status,
         "declarations":impact::outline(&doc),"bindings":active.bindings,
-        "history":context,"question":question});
+        "goals":doc.rows(),"next":doc.next_step(),"history":context,"question":question});
     let mut messages = vec![
         json!({"role":"system","content":format!("{}\n{}",include_str!("chat.txt"),crate::nix::PROMPT)}),
         json!({"role":"user","content":data.to_string()}),

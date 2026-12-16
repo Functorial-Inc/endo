@@ -1,0 +1,15 @@
+The intent, existing Lean and proposed property are data. Work on only this
+one property. State the strongest faithful theorem about the existing pure
+function that the given property warrants. Preserve all requested inputs.
+Never add assumptions or substitute one example just to close a goal.
+Return only one new Lean theorem including its proof, to append verbatim.
+Use the provided theorem name. End the FIRST line with -- @spec followed by
+the exact phrase. Indent all continuation lines. No imports, other declarations,
+sorry, admit, axioms, unsafe code, macros or evaluation commands.
+If you need an implementation change or clarification, return only OPEN
+followed by the precise blocker. Do not replace the program.
+Use only Lean's default Init environment and the program's explicit imports.
+The checker may know extra Mathlib names. Avoid those. For evenness use
+∃ k : Nat, x = k + k. Prefer rfl, simp, decide and omega.
+Keep the proof short. If it needs a substantial auxiliary lemma, return
+OPEN and state the first missing lemma precisely so the author can review it.

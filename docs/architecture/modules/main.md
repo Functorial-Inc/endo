@@ -1,7 +1,5 @@
 # `main`
 
-The Viverra command and the editor share one bounded-check pipeline. The package command is a separate, explicit way to use the Linux store.
-
 <!-- arch:begin files -->
 | File | Layer | Role |
 | --- | --- | --- |
@@ -35,7 +33,6 @@ flowchart LR
   main__run_once["run_once"]:::entry
   repl__run["repl::run"]:::ui
   spec__run["spec::run"]:::core
-  spec__viverra__run["spec::viverra::run"]:::core
   toolchain__package["toolchain::package"]:::local
   tui__run["tui::run"]:::ui
   update__run["update::run"]:::remote
@@ -60,7 +57,6 @@ flowchart LR
   main__run_once -.-> ext_user
   main__run_once --> lean__check
   main__run_once --> spec__run
-  main__run_once --> spec__viverra__run
   main__run_once --> toolchain__package
   main__run_once --> tui__run
   main__run_once --> update__run
@@ -80,6 +76,6 @@ flowchart LR
 | --- | --- |
 | [`main::lean_build`](../../../src/main.rs) | Route `endo lean build` and its subcommands |
 | [`main::run`](../../../src/main.rs) | Route the Lean REPL and builds, which choose their own exit code |
-| [`main::run_once`](../../../src/main.rs) | Route one-shot commands, local packages and bounded benchmark runs |
+| [`main::run_once`](../../../src/main.rs) | Dispatch Spec editing, checking and export with the same document format |
 | [`main::main`](../../../src/main.rs) | Run one command, stop it on Ctrl+C, and let a token refresh finish |
 <!-- arch:end items -->

@@ -88,10 +88,10 @@ impl Document {
         self.bindings.iter().filter(|b| b.origin == Origin::User)
     }
 
-    // @arch node: Select the portable format and rebuild links from the intent, Lean and user bindings
+    // @arch node: Select the document format and rebuild derived intent links
     /// The result depends on nothing else, so stored links cannot drift from the text.
     pub fn sync(&mut self) {
-        self.version = if self.viverra.is_some() { VERSION } else { 1 };
+        self.version = if self.progress.empty() { 1 } else { VERSION };
         self.bindings.retain(|b| b.origin == Origin::User);
         let ds = self.declarations();
         let targets: Vec<_> = self.bindings.iter().map(|b| b.target(self, &ds)).collect();

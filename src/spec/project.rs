@@ -69,21 +69,64 @@ struct Change<'a> {
 }
 
 impl Project {
-    // @arch node: Find the database for a path
-    // @arch sequence history: Revisions: open, edit, undo and save
-    pub fn open(path: &Path, initial: &Snapshot) -> Result<Self> {
-        let dir = match std::env::var_os("ENDO_PROJECTS_DIR") {
+    fn directory() -> Result<PathBuf> {
+        Ok(match std::env::var_os("ENDO_PROJECTS_DIR") {
             Some(root) => PathBuf::from(root),
             None => std::env::home_dir()
                 .context("no home directory")?
                 .join(".endo/projects"),
-        };
-        Self::open_in(&dir, path, initial)
+        })
+    }
+    // @arch node: List recently edited paths without checking out any revisions
+    // @arch io projects: Reads path metadata from private SQLite histories in modification order
+    pub fn recent() -> Result<Vec<PathBuf>> {
+        Self::recent_in(&Self::directory()?)
+    }
+    // @arch node: Ignore unrelated or unreadable databases in the history folder
+    // @arch io projects: Opens existing histories read-only
+    fn recent_in(dir: &Path) -> Result<Vec<PathBuf>> {
+        let mut paths = vec![];
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            let file = entry.path();
+            if file.extension().is_none_or(|ext| ext != "sqlite")
+                || !entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                continue;
+            }
+            let Ok(db) =
+                Connection::open_with_flags(&file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            else {
+                continue;
+            };
+            let Ok(path) = db.query_row("SELECT path FROM project WHERE id=1", [], |row| {
+                row.get::<_, String>(0)
+            }) else {
+                continue;
+            };
+            let path = PathBuf::from(path);
+            if path.is_absolute() && file == Self::database(dir, &path) {
+                paths.push((
+                    std::cmp::Reverse(entry.metadata().and_then(|m| m.modified()).ok()),
+                    path,
+                ));
+            }
+        }
+        paths.sort();
+        Ok(paths.into_iter().map(|(_, p)| p).collect())
+    }
+    fn database(dir: &Path, path: &Path) -> PathBuf {
+        use sha2::{Digest, Sha256};
+        let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
+        dir.join(format!("{key:x}.sqlite"))
+    }
+    // @arch node: Find the database for a path
+    // @arch sequence history: Revisions: open, edit, undo and save
+    pub fn open(path: &Path, initial: &Snapshot) -> Result<Self> {
+        Self::open_in(&Self::directory()?, path, initial)
     }
     // @arch node: Create the private folder and file, and open them
     // @arch io projects: Opens the database, mode 0600
     fn open_in(dir: &Path, path: &Path, initial: &Snapshot) -> Result<Self> {
-        use sha2::{Digest, Sha256};
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         let mut options = std::fs::OpenOptions::new();
@@ -105,8 +148,7 @@ impl Project {
                 .context("missing project root")?;
             parent.canonicalize()?.join(path.strip_prefix(parent)?)
         };
-        let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
-        let file = dir.join(format!("{key:x}.sqlite"));
+        let file = Self::database(dir, &path);
         options.open(&file)?;
         Self::init(Connection::open(file)?, &path, initial)
     }
@@ -609,5 +651,31 @@ fn a_failed_save_is_retried_and_an_outside_edit_survives_one() -> Result<()> {
     let p = Project::open_in(root.path(), &path, &file)?;
     assert_eq!(p.preview(p.head)?.doc.spec, "outside");
     assert!(p.staged()?.is_none() && p.graph()?[1].1.contains("External edit"));
+    Ok(())
+}
+
+#[test]
+fn recent_projects_include_unexported_drafts_without_mixing_heads() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let initial = Snapshot::default();
+    for name in ["one", "two"] {
+        let path = root.join(format!("{name}.spec.json"));
+        let mut p = Project::open_in(&root, &path, &initial)?;
+        let mut draft = initial.clone();
+        draft.doc.spec = name.into();
+        draft.logs.push(name.into());
+        p.record(p.head, "edit", &draft, true)?;
+        assert!(!path.exists());
+    }
+    std::fs::write(root.join("bad.sqlite"), "unrelated")?;
+    let recent = Project::recent_in(&root)?;
+    assert_eq!(recent.len(), 2);
+    for path in recent {
+        let mut p = Project::open_in(&root, &path, &initial)?;
+        let draft = p.checkout(p.head)?;
+        assert_eq!(path, root.join(format!("{}.spec.json", draft.doc.spec)));
+        assert_eq!(draft.logs, vec![draft.doc.spec]);
+    }
     Ok(())
 }

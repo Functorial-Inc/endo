@@ -12,6 +12,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use url::Url;
 
+const CORE: &str = "def zero : Nat := 0 -- @spec zero\n\ndef main : IO Unit := IO.println zero";
+const PROOF: &str = "theorem zero_eq : zero = 0 := by -- @spec zero\n  rfl";
 const CODE: &str = "example : ∀ n : Nat, n + 0 = n := by intro n; rfl";
 
 #[derive(Default)]
@@ -86,8 +88,7 @@ impl State {
                         serde_json::from_str(req["messages"][1]["content"].as_str().unwrap())
                             .unwrap();
                     assert_eq!(user["spec"], "zero");
-                    assert_eq!(user["history"], "");
-                    if user.get("properties").is_none() {
+                    if user.get("previous").is_some() {
                         if req["messages"].as_array().unwrap().len() == 2 {
                             let call = json!({"index":0,"id":"solver","type":"function","function":{"name":"nix_check","arguments":json!({"tool":"z3","code":"(check-sat)"}).to_string()}});
                             let event = json!({"choices":[{"delta":{"tool_calls":[call]},"finish_reason":"tool_calls"}]});
@@ -99,11 +100,21 @@ impl State {
                             .unwrap()
                             .contains("sat"));
                     }
-                    let content = if user.get("properties").is_some() {
-                        assert_eq!(user["properties"], "zero is neutral");
-                        format!("{CODE} -- @spec zero")
+                    let content = if user.get("previous").is_some() {
+                        assert!(user.get("lean").is_none());
+                        json!([{"phrase":"invented","property":"returns zero","theorem":"zero_eq"}])
+                            .to_string()
+                    } else if user.get("rejected").is_some() {
+                        assert_eq!(user["lines"], json!(["zero"]));
+                        assert!(user["error"].as_str().unwrap().contains("invented"));
+                        json!([{"phrase":"zero","property":"returns zero","theorem":"zero_eq"},{"phrase":"zero","property":"second reading","question":"Should this be a natural number?"}]).to_string()
+                    } else if let Some(goal) = user.get("goal") {
+                        assert_eq!(goal["theorem"], "zero_eq");
+                        assert_eq!(user["lean"], CORE);
+                        PROOF.to_owned()
                     } else {
-                        "zero is neutral".to_owned()
+                        assert_eq!(user, json!({"spec":"zero"}));
+                        CORE.to_owned()
                     };
                     let event =
                         json!({"choices":[{"delta":{"content":content},"finish_reason":"stop"}]});
@@ -146,7 +157,14 @@ impl State {
             "/lean/v1/eval" => {
                 assert_eq!(bearer(), "Bearer second");
                 let req: Value = serde_json::from_str(&body).unwrap();
-                if req["code"] == format!("{CODE} -- @spec zero") {
+                if req["code"]
+                    == format!(
+                        "{CORE}\n\n{PROOF}\n\n#check (main : IO Unit)\n#print axioms zero_eq\n"
+                    )
+                {
+                    return json!({"failed":false,"end":"done","messages":[{"severity":"info","text":"'zero_eq' does not depend on any axioms"}]}).to_string().into_response();
+                }
+                if req["code"] == CORE || req["code"] == format!("{CORE}\n\n{PROOF}") {
                     return json!({"failed":false,"end":"done"})
                         .to_string()
                         .into_response();
@@ -250,6 +268,32 @@ async fn login_refresh_inference_lean_logout() {
     assert!(output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["compiled"], true);
+    assert_eq!(report["goals"][0]["state"], "checked");
+    assert_eq!(report["goals"][1]["state"], "clarify");
+    assert_eq!(
+        report["document"]["progress"]["evidence"]["env"],
+        "test-lean"
+    );
+    let path = dir.path().join("endo.spec.json");
+    let export = dir.path().join("Main.lean");
+    std::fs::write(&path, report["document"].to_string()).unwrap();
+    let args = [
+        "spec",
+        path.to_str().unwrap(),
+        "--export",
+        export.to_str().unwrap(),
+    ];
+    let result = cmd(&args).output().await.unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&export).unwrap(),
+        format!("{CORE}\n\n{PROOF}")
+    );
+    assert!(!cmd(&args).output().await.unwrap().status.success());
     assert_eq!(report["claims"][0]["status"], "compiled");
     assert_eq!(
         report["declarations"][0]["links"][0],

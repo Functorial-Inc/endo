@@ -1,4 +1,4 @@
-// @arch module ui: The agent log, folded into stages
+// @arch module ui: Fold agent stages and link current checks to source lines
 use super::*;
 
 fn stage(msg: &str) -> Option<&'static str> {
@@ -7,7 +7,9 @@ fn stage(msg: &str) -> Option<&'static str> {
     } else if msg.starts_with("01  Properties") {
         Some("Identify properties")
     } else if msg.starts_with("02  Synthesis") {
-        Some("Write Lean declarations")
+        Some("Write Lean definitions")
+    } else if msg.starts_with("Proof · ") {
+        Some("Prove one property")
     } else if msg.starts_with("03  Lean") {
         Some("Check Lean file")
     } else if msg.starts_with("Tool ·") {
@@ -37,6 +39,8 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
                 if s.starts_with("› ")
                     || s.starts_with("Ergo\n")
                     || s.starts_with("Ergo ·")
+                    || s.starts_with("Next · ")
+                    || s.starts_with("Open · ")
                     || s.starts_with('⚠')
                     || (stage(s).is_some() && !s.starts_with("Tool ·"))
                 {
@@ -117,7 +121,7 @@ impl Desk {
             .border_style(t.dim())
             .title(Span::styled(
                 match self.bottom {
-                    2 => " ● LEAN DIAGNOSTICS ",
+                    2 => " ● CHECKS ",
                     3 => " ↗ INTENT LINKS ",
                     _ => "",
                 },
@@ -277,6 +281,26 @@ mod tests {
             .iter()
             .map(|c| c.symbol())
             .collect()
+    }
+    #[test]
+    fn checks_distinguish_open_and_stale_from_checked() -> Result<()> {
+        let mut d = Desk::default();
+        let mut doc = Document::parse(include_bytes!("../../../examples/partial.spec.json"))?;
+        doc.progress.record(&doc.lean, Some(true), vec![]);
+        let mut snap = d.snapshot("");
+        snap.doc = doc.clone();
+        d.restore(snap, &doc);
+        d.show_tab(2);
+        let mut term = Terminal::new(TestBackend::new(132, 60))?;
+        term.draw(|f| d.draw(f, &doc.declarations(), false))?;
+        assert!(screen(&term).contains("Lean checked"));
+        assert!(screen(&term).contains("Open · print_double"));
+        assert!(d.hits.iter().any(|(_, hit)| matches!(hit, Hit::Jump(8))));
+        d.editors[0].text.push('!');
+        term.draw(|f| d.draw(f, &doc.declarations(), false))?;
+        assert!(screen(&term).contains("Stale"));
+        assert!(!screen(&term).contains("Lean checked"));
+        Ok(())
     }
     #[test]
     fn compact_reply_preserves_project_context() -> Result<()> {

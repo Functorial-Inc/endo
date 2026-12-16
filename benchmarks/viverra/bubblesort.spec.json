@@ -1,0 +1,206 @@
+{
+  "version": 2,
+  "id": "",
+  "spec": "Write a program that implements the Bubble Sort algorithm to sort an array of integers\nin ascending order.\nProgram Specifications:\n\n       • Input Handling:\n           – The program should first read an integer n (the number of elements), where 1 ≤ n ≤\n             100.\n           – The program should then read n integers from standard input to fill the array.\n       • Algorithm Logic:\n           – Implement the standard Bubble Sort: repeatedly step through the list, compare adjacent\n             elements, and swap them if they are in the wrong order (left > right).\n       • Output:\n           – Once sorting is complete, print a final message \"Sorted Array:\" followed by the sorted\n             elements.\n           – Print the total number of swaps performed during the entire execution.\n\nExample Input: 5 5 1 4 2 8\nExample Output: Pass 1: 1 4 2 5 8 Pass 2: 1 2 4 5 8 Pass 3: 1 2 4 5 8 Sorted Array: 1 2 4 5 8 Total\nSwaps: 4\n",
+  "lean": "-- Input contract: 1 ≤ n ≤ 100; only the n integers following n are sorted.\n-- Lists provide a total, bounds-safe representation of the input array.\ndef parseIntegers (input : String) : List Int := -- @spec read n integers from standard input\n  (input.split Char.isWhitespace).toList.filterMap (fun s => s.toString.toInt?)\n\ndef joinInts (xs : List Int) : String := -- @spec followed by the sorted\n  String.intercalate \" \" (xs.map toString)\n\ndef bubblePassAux (carry : Int) (swaps : Nat) : List Int → List Int × Nat -- @spec swap them if they are in the wrong order\n  | [] => ([carry], swaps)\n  | y :: ys =>\n      if carry > y then\n        let (sortedTail, swaps') := bubblePassAux carry (swaps + 1) ys\n        (y :: sortedTail, swaps')\n      else\n        let (sortedTail, swaps') := bubblePassAux y swaps ys\n        (carry :: sortedTail, swaps')\n\ndef bubblePass : List Int → List Int × Nat -- @spec compare adjacent\n  | [] => ([], 0)\n  | x :: xs => bubblePassAux x 0 xs\n\n-- The fuel is the number of input elements. Each swapping pass makes progress,\n-- so this suffices for every pass, including the final pass with no swaps.\ndef bubbleSortFrom : Nat → List Int → Nat → List (List Int) × List Int × Nat -- @spec repeatedly step through the list\n  | 0, xs, totalSwaps => ([], xs, totalSwaps)\n  | fuel + 1, xs, totalSwaps =>\n      match xs with\n      | [] => ([], xs, totalSwaps)\n      | [_] => ([], xs, totalSwaps)\n      | _ =>\n          let (ys, passSwaps) := bubblePass xs\n          if passSwaps == 0 then\n            ([ys], ys, totalSwaps)\n          else\n            let (passes, sorted, totalSwaps') :=\n              bubbleSortFrom fuel ys (totalSwaps + passSwaps)\n            (ys :: passes, sorted, totalSwaps')\n\ndef bubbleSort (xs : List Int) : List (List Int) × List Int × Nat := -- @spec sort an array of integers\n  bubbleSortFrom xs.length xs 0\n\ndef passLines (passNumber : Nat) : List (List Int) → List String -- @spec repeatedly step through the list\n  | [] => []\n  | xs :: rest =>\n      (\"Pass \" ++ toString passNumber ++ \": \" ++ joinInts xs) ::\n        passLines (passNumber + 1) rest\n\ndef emitResult (xs : List Int) : IO Unit := -- @spec Print the total number of swaps performed\n  let (passes, sorted, totalSwaps) := bubbleSort xs\n  let lines := passLines 1 passes ++ [\n    \"Sorted Array: \" ++ joinInts sorted,\n    \"Total Swaps: \" ++ toString totalSwaps\n  ]\n  IO.println (String.intercalate \"\\n\" lines)\n\ndef main : IO Unit := -- @spec read an integer n (the number of elements)\n  do\n    let stdin ← IO.getStdin\n    let input ← stdin.readToEnd\n    match parseIntegers input with\n    | [] =>\n        -- Empty standard input demonstrates the supplied example.\n        emitResult [5, 1, 4, 2, 8]\n    | n :: rest =>\n        let count := n.toNat\n        let xs := rest.take count\n        emitResult xs\n\ntheorem pass_perm (x : Int) (n : Nat) (xs : List Int) : -- @spec compare adjacent\n    (bubblePassAux x n xs).1.Perm (x :: xs) := by\n  induction xs generalizing x n with\n  | nil => simp [bubblePassAux]\n  | cons y ys ih =>\n    simp only [bubblePassAux]\n    split\n    · exact ((ih x (n+1)).cons y).trans (List.Perm.swap _ _ _)\n    · exact (ih y n).cons x\n\ntheorem passes_perm (k : Nat) (xs : List Int) (n : Nat) : -- @spec repeatedly step through the list\n    (bubbleSortFrom k xs n).2.1.Perm xs := by\n  induction k generalizing xs n with\n  | zero => simp [bubbleSortFrom]\n  | succ k ih =>\n    match xs with\n    | [] => simp [bubbleSortFrom]\n    | [x] => simp [bubbleSortFrom]\n    | x :: y :: rest =>\n      have h := pass_perm x 0 (y :: rest)\n      simp only [bubbleSortFrom, bubblePass]\n      by_cases he : ((bubblePassAux x 0 (y :: rest)).2 == 0) = true\n      · simp only [he, ite_true]\n        exact h\n      · simp only [he]\n        exact (ih _ (n + (bubblePassAux x 0 (y :: rest)).2)).trans h\n\ntheorem bubble_sort_preserves_input_multiset (xs : List Int) : (bubbleSort xs).2.1.Perm xs := by -- @spec to sort an array of integers\n  exact passes_perm xs.length xs 0\n\ntheorem bubble_sort_sample_result : (bubbleSort [5, 1, 4, 2, 8]).2 = ([1, 2, 4, 5, 8], 4) := by -- @spec Example Input: 5 5 1 4 2 8\n  decide\n",
+  "bindings": [
+    {
+      "origin": "comment",
+      "start": 58,
+      "end": 86,
+      "exact": "to sort an array of integers",
+      "language": "lean",
+      "declaration": "bubble_sort_preserves_input_multiset",
+      "kind": "theorem",
+      "line": 97,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 61,
+      "end": 86,
+      "exact": "sort an array of integers",
+      "language": "lean",
+      "declaration": "bubbleSort",
+      "kind": "def",
+      "line": 40,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 195,
+      "end": 237,
+      "exact": "read an integer n (the number of elements)",
+      "language": "lean",
+      "declaration": "main",
+      "kind": "def",
+      "line": 57,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 308,
+      "end": 343,
+      "exact": "read n integers from standard input",
+      "language": "lean",
+      "declaration": "parseIntegers",
+      "kind": "def",
+      "line": 3,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 438,
+      "end": 470,
+      "exact": "repeatedly step through the list",
+      "language": "lean",
+      "declaration": "bubbleSortFrom",
+      "kind": "def",
+      "line": 25,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 438,
+      "end": 470,
+      "exact": "repeatedly step through the list",
+      "language": "lean",
+      "declaration": "passLines",
+      "kind": "def",
+      "line": 43,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 438,
+      "end": 470,
+      "exact": "repeatedly step through the list",
+      "language": "lean",
+      "declaration": "passes_perm",
+      "kind": "theorem",
+      "line": 80,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 472,
+      "end": 488,
+      "exact": "compare adjacent",
+      "language": "lean",
+      "declaration": "bubblePass",
+      "kind": "def",
+      "line": 19,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 472,
+      "end": 488,
+      "exact": "compare adjacent",
+      "language": "lean",
+      "declaration": "pass_perm",
+      "kind": "theorem",
+      "line": 70,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 516,
+      "end": 556,
+      "exact": "swap them if they are in the wrong order",
+      "language": "lean",
+      "declaration": "bubblePassAux",
+      "kind": "def",
+      "line": 9,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 667,
+      "end": 689,
+      "exact": "followed by the sorted",
+      "language": "lean",
+      "declaration": "joinInts",
+      "kind": "def",
+      "line": 6,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 726,
+      "end": 767,
+      "exact": "Print the total number of swaps performed",
+      "language": "lean",
+      "declaration": "emitResult",
+      "kind": "def",
+      "line": 49,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 798,
+      "end": 824,
+      "exact": "Example Input: 5 5 1 4 2 8",
+      "language": "lean",
+      "declaration": "bubble_sort_sample_result",
+      "kind": "theorem",
+      "line": 100,
+      "review": false
+    }
+  ],
+  "progress": {
+    "intent_hash": "9227803e8bdf73992b8a2463ea8c497bd58f5502d7d4c25478fa2f499edb0b8e",
+    "goals": [
+      {
+        "phrase": "in ascending order",
+        "property": "For every input satisfying the input contract, the executable function's final array is sorted in nondecreasing order; equal values need not be strictly increasing.",
+        "theorem": "bubble_sort_output_ascending"
+      },
+      {
+        "phrase": "to sort an array of integers",
+        "property": "For every valid input, the final array is a permutation of the n integers read, preserving their values and multiplicities.",
+        "theorem": "bubble_sort_preserves_input_multiset"
+      },
+      {
+        "phrase": "read an integer n",
+        "property": "The first input value is n, the number of elements. The stated valid input domain is 1 <= n <= 100; behavior outside that domain is not specified.",
+        "theorem": "read_valid_element_count"
+      },
+      {
+        "phrase": "read n integers from standard input to fill the array",
+        "property": "After reading n, the program reads exactly n integer values from standard input and stores them as the array to be sorted.",
+        "theorem": "read_n_array_elements"
+      },
+      {
+        "phrase": "repeatedly step through the list, compare adjacent",
+        "property": "The implementation must perform repeated Bubble Sort passes using comparisons of adjacent elements, rather than merely obtaining sorted output through a different sorting algorithm.",
+        "theorem": "bubble_sort_uses_repeated_adjacent_passes"
+      },
+      {
+        "phrase": "swap them if they are in the wrong order (left > right)",
+        "property": "During an adjacent comparison, the elements are exchanged when the left element is greater than the right element; equal or correctly ordered elements are not swapped by that comparison.",
+        "theorem": "bubble_sort_swaps_exactly_left_greater_right"
+      },
+      {
+        "phrase": "Sorted Array:",
+        "property": "After sorting is complete, the program prints the exact final message Sorted Array: followed by the sorted elements.",
+        "theorem": "print_sorted_array_message"
+      },
+      {
+        "phrase": "Print the total number of swaps performed during the entire execution.",
+        "property": "The program reports the total number of exchanges actually performed by the left > right swap rule over all passes, not the number of comparisons or passes.",
+        "theorem": "print_total_swap_count"
+      },
+      {
+        "phrase": "Example Input: 5 5 1 4 2 8",
+        "property": "For this example only, n is 5, the input array is [5, 1, 4, 2, 8], the final sorted array is [1, 2, 4, 5, 8], and the total is 4 swaps; the value 4 is not a universal swap bound.",
+        "theorem": "bubble_sort_sample_result"
+      },
+      {
+        "phrase": "Pass 1: 1 4 2 5 8",
+        "property": "The example displays pass-by-pass output, but the general Output section does not say whether such lines are required for other inputs; this choice changes observable stdout.",
+        "question": "Which per-pass lines, if any, must the program print for inputs other than the supplied example?"
+      }
+    ]
+  }
+}

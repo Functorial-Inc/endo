@@ -1,5 +1,9 @@
 # Revisions: open, edit, undo and save
 
+F1 lists projects by history modification time. A new name selects a sibling
+spec path. Switching loads a fresh desk from that path's history. Pending jobs
+and unsent messages stay with the current project until resolved.
+
 The database keeps every revision, including unsaved ones. The JSON file is an export of the selected one, and Endo notices when something else changes it.
 
 `commit::step` decides the order of every write below, and `commit::recover` decides how opening a project repairs an interrupted save. `proofs/` proves that stopping anywhere leaves the old state or the new one. The [spec format](../../spec-format.md) lists the theorems and what they assume.
@@ -13,7 +17,7 @@ sequenceDiagram
   participant ext_projects as Project database
   participant spec as spec
   participant ext_worktree as Working directory
-  %% spec::view::session
+  %% spec::view::open_project
   spec__view->>spec__project: open(path, document)
   %% spec::project::Project::agree
   spec__project->>ext_projects: compare the file with the last export
@@ -45,7 +49,7 @@ sequenceDiagram
 <!-- arch:begin steps -->
 | # | Step | In the code |
 | --- | --- | --- |
-| 1 | `spec::view` → `spec::project`: open(path, document) | [`spec::view::session`](../../../src/spec/view.rs) |
+| 1 | `spec::view` → `spec::project`: open(path, document) | [`spec::view::open_project`](../../../src/spec/view.rs) |
 | 2 | `spec::project` → Project database: compare the file with the last export | [`spec::project::Project::agree`](../../../src/spec/project.rs) |
 | 3 | `spec::view` → `spec::project`: record, or amend_typing within 750 ms | [`spec::view::session`](../../../src/spec/view.rs) |
 | 4 | `spec::view` → `spec::project`: checkout(revision) | [`spec::view::session`](../../../src/spec/view.rs) |

@@ -4,6 +4,7 @@ mod interpret;
 use super::rebind::Target;
 mod history;
 mod panels;
+mod projects;
 mod resize;
 mod transcript;
 use super::project::{Project, Snapshot};
@@ -34,10 +35,11 @@ enum Hit {
     Fold(usize),
 }
 
-// @arch node: Three editors, panels, links, the log and the bounded C review
+// @arch node: Intent, Lean, Agent and the current revision’s open properties
 // @arch states check-status: Lean status of the open document
 #[derive(Default)]
 struct Desk {
+    project_name: String,
     editors: [Editor; 3],
     focus: usize,
     chat_top: usize,
@@ -69,8 +71,7 @@ struct Desk {
     suggestion_start: usize,
     /// Only the user's own. `doc` derives the rest.
     bindings: Vec<Binding>,
-    viverra: Option<Value>,
-    review_offset: Option<u16>,
+    progress: progress::Progress,
     graph: Vec<(i64, String)>,
     selected: usize,
     head: i64,
@@ -108,7 +109,6 @@ impl Desk {
     // @arch node: Put a revision on screen
     fn restore(&mut self, s: Snapshot, saved: &Document) {
         self.dirty = &s.doc != saved;
-        self.viverra = s.doc.viverra.clone();
         self.bindings = s.doc.user_bindings().cloned().collect();
         self.picked = None;
         self.suggestion_start = 0;
@@ -117,7 +117,12 @@ impl Desk {
         } else if s.focus == 1 {
             self.bottom = 1;
         }
-        self.checked = s.checked;
+        self.progress = s.doc.progress.clone();
+        self.checked = if self.progress.empty() {
+            s.checked
+        } else {
+            self.progress.checked(&s.doc.lean)
+        };
         self.sample = s.sample;
         self.edits = s.edits;
         self.folds = s.folds;
@@ -142,7 +147,7 @@ impl Desk {
             spec: self.editors[0].string(),
             lean: self.editors[1].string(),
             bindings: self.bindings.clone(),
-            viverra: self.viverra.clone(),
+            progress: self.progress.clone(),
         };
         doc.sync();
         doc
@@ -335,21 +340,6 @@ impl Desk {
 
     // @arch node: Lay out and paint one frame
     fn draw(&mut self, f: &mut Frame, ds: &[Decl], busy: bool) {
-        if let Some(offset) = self.review_offset {
-            let text = viverra::screen(&self.doc(""));
-            let block=Block::bordered().title(" Viverra · Generate with bounded facts ").title_bottom(" ↑↓ Scroll · G Generate · F Frozen Bubble Sort · A Accept links · R Reject links · Esc Close ");
-            let area = f.area();
-            let para = Paragraph::new(clean(&text))
-                .block(block)
-                .wrap(Wrap { trim: false });
-            let limit = para
-                .line_count(area.width)
-                .saturating_sub(area.height.into())
-                .min(u16::MAX as usize) as u16;
-            self.review_offset = Some(offset.min(limit));
-            f.render_widget(para.scroll((offset.min(limit), 0)), area);
-            return;
-        }
         self.hits.clear();
         self.terms.clear();
         self.vertical.clear();
@@ -422,7 +412,15 @@ impl Desk {
         };
         let mut header = screen::title(MODEL);
         header.push_span("  ·  ".fg(t.muted));
-        header.push_span("spec editor".bold());
+        header.push_span(if self.project_name.is_empty() {
+            "spec editor".bold()
+        } else {
+            self.project_name
+                .chars()
+                .take(32)
+                .collect::<String>()
+                .bold()
+        });
         header.push_span("   ".fg(t.muted));
         let status_x = top.x + header.width() as u16;
         header.spans.extend([
@@ -761,14 +759,12 @@ impl Desk {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Job {
-    Facts(bool),
     Generate,
     Check,
     Chat,
     Rebind(Target),
 }
 enum Response {
-    Facts(Value),
     Verification(Outcome),
     Chat(Answer),
     // The flag is whether the whole file passed Lean.
@@ -777,7 +773,7 @@ enum Response {
 enum EventMsg {
     Delta(String),
     Log(String),
-    Done(Result<Response>),
+    Done(Box<Result<Response>>),
 }
 
 // @arch node: Save a local training record
@@ -892,11 +888,6 @@ impl Work {
                 let _ = tx.send(EventMsg::Delta(clean(s)));
             };
             let result = match kind {
-                Job::Facts(live) => {
-                    viverra::start(&input.spec, if live { "live" } else { "fixture" }, 5, log)
-                        .await
-                        .map(Response::Facts)
-                }
                 // @arch step rebind 20: spec::view -> spec::rebind: run in a task, on a snapshot
                 Job::Rebind(target) => target
                     .run(input, instruction, context, log, delta)
@@ -913,7 +904,7 @@ impl Work {
             };
             // @arch step generate 130: spec --> spec::view: Done(Outcome)
             // @arch step rebind 110: spec::rebind --> spec::view: Done(Bound)
-            let _ = tx.send(EventMsg::Done(result));
+            let _ = tx.send(EventMsg::Done(Box::new(result)));
         });
         Self {
             base,
@@ -934,7 +925,7 @@ impl Work {
                     self.log.push(clean(&msg));
                 }
                 Ok(EventMsg::Delta(text)) => self.partial.push_str(&text),
-                Ok(EventMsg::Done(r)) => return Some(r),
+                Ok(EventMsg::Done(r)) => return Some(*r),
                 Err(mpsc::error::TryRecvError::Empty) => return None,
                 Err(_) => return Some(Err(anyhow::anyhow!("task stopped"))),
             }
@@ -1016,7 +1007,6 @@ impl Work {
         s.logs.append(&mut self.log);
         let label = match self.kind {
             Job::Generate => "Ergo",
-            Job::Facts(_) => "Bounded facts",
             Job::Check => "Lean",
             Job::Chat => "Chat",
             Job::Rebind(_) => "Rebind",
@@ -1040,13 +1030,6 @@ impl Work {
                 s.logs.push(clean(&format!("× {label} · {e:#}{lost}")));
                 format!("{label} · error")
             }
-            Ok(Response::Facts(summary)) => {
-                s.logs
-                    .push(format!("Bounded run {} · ^V to review", summary["run"]));
-                s.doc.viverra = Some(summary);
-                s.doc.sync();
-                label.into()
-            }
             Ok(Response::Bound(doc, compiled)) => {
                 let label = doc
                     .user_bindings()
@@ -1058,6 +1041,9 @@ impl Work {
                     });
                 s.doc = doc;
                 s.checked = Some(compiled);
+                if !s.doc.progress.empty() {
+                    s.doc.progress.record(&s.doc.lean, s.checked, vec![]);
+                }
                 s.sample = None;
                 label
             }
@@ -1083,21 +1069,36 @@ impl Work {
                 // @arch state check-status: [*] -> Unchecked: open
                 // @arch state check-status: Unchecked -> Passed: Lean accepts the file
                 // @arch state check-status: Unchecked -> Failed: Lean rejects it
-                s.checked = Some(out.compiled);
-                let status = if out.compiled { "passed" } else { "failed" };
+                let old = s.doc.clone();
+                s.doc.apply_outcome(&out);
+                s.checked = if out.progress.empty() {
+                    Some(out.compiled)
+                } else {
+                    out.progress.checked(&out.lean)
+                };
+                if out.lean.trim().is_empty() && !s.doc.progress.empty() {
+                    s.logs.push(clean(&format!("Next · {}", s.doc.next_step())));
+                    return "Clarify intent".into();
+                }
+                let status = match s.checked {
+                    Some(true) => "passed",
+                    Some(false) => "failed",
+                    None => "gave no verdict",
+                };
                 s.logs.push(format!(
                     "{} Lean {status}\n{}",
                     if out.compiled { "✓" } else { "×" },
                     out.diagnostics
                 ));
                 if self.kind == Job::Generate {
-                    let old = s.doc.clone();
-                    s.doc.lean = out.lean.clone();
-                    s.doc.sync();
                     s.cursor[1] = 0;
                     s.edits = 0;
                     s.folds = 0;
                     s.sample = enabled.then_some((old, out));
+                }
+                let next = s.doc.next_step();
+                if !next.is_empty() {
+                    s.logs.push(clean(&format!("Next · {next}")));
                 }
                 format!("{label} · {status}")
             }
@@ -1148,6 +1149,39 @@ impl Desk {
     }
 }
 
+// @arch node: Start each project with its own editors, history, evidence and agent context
+fn open_project(path: &Path, saved: &Document) -> Result<(Desk, Project)> {
+    let mut d = Desk {
+        editors: std::array::from_fn(|_| Editor::configured()),
+        ..Desk::default()
+    };
+    let id = saved.id.clone();
+    d.progress = saved.progress.clone();
+    d.checked = d.progress.checked(&saved.lean);
+    d.bindings = saved.user_bindings().cloned().collect();
+    for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
+        e.text = s.chars().collect()
+    }
+    d.log("Write your intent · ^R refine · ^D check Lean · ^J ask about a gap");
+    // @arch step history 10: spec::view -> spec::project: open(path, document)
+    let mut project = Project::open(path, &d.snapshot(&id))?;
+    d.restore(project.checkout(project.head)?, saved);
+    d.bottom = 0;
+    if d.focus == 1 {
+        d.focus = 0;
+    }
+    let mut current = saved.clone();
+    current.sync();
+    d.notice = if current == *saved {
+        String::new()
+    } else {
+        "Links updated · ^S writes them to the file".into()
+    };
+
+    d.project_name = clean(&path.file_name().unwrap_or_default().to_string_lossy());
+    Ok((d, project))
+}
+
 // @arch node: The event loop: draw, poll jobs, apply one event, record the edit
 // @arch io user: Keys, pastes and mouse events
 async fn session(
@@ -1155,31 +1189,10 @@ async fn session(
     path: PathBuf,
     mut saved: Document,
 ) -> Result<()> {
-    let mut d = Desk {
-        editors: std::array::from_fn(|_| Editor::configured()),
-        ..Desk::default()
-    };
-    let id = saved.id.clone();
-    d.viverra = saved.viverra.clone();
-    d.bindings = saved.user_bindings().cloned().collect();
-    for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
-        e.text = s.chars().collect()
-    }
-    d.log("Write a task, then ^R to synthesize. ^D checks only Lean.");
-    // @arch step history 10: spec::view -> spec::project: open(path, document)
-    let mut project = Project::open(&path, &d.snapshot(&id))?;
-    d.restore(project.checkout(project.head)?, &saved);
-    d.bottom = 0;
-    if d.focus == 1 {
-        d.focus = 0;
-    }
-    let mut current = saved.clone();
-    current.sync();
-    d.notice = if current == saved {
-        clean(&path.file_name().unwrap_or_default().to_string_lossy())
-    } else {
-        "Links updated · ^S writes them to the file".into()
-    };
+    let mut path = std::path::absolute(path)?;
+    let (mut d, mut project) = open_project(&path, &saved)?;
+    let mut id = saved.id.clone();
+    let mut picker: Option<projects::Picker> = None;
     let mut jobs: Vec<Work> = vec![];
     let mut typing = None;
     let mut reword = None;
@@ -1211,7 +1224,12 @@ async fn session(
         let before = d.doc(&id);
         let ds = before.declarations();
         d.update_preview(&project)?;
-        terminal.draw(|f| d.draw(f, &ds, !jobs.is_empty()))?;
+        terminal.draw(|f| {
+            d.draw(f, &ds, !jobs.is_empty());
+            if let Some(p) = &mut picker {
+                p.draw(f);
+            }
+        })?;
         if !poll(Duration::from_millis(if jobs.is_empty() {
             500
         } else {
@@ -1220,51 +1238,24 @@ async fn session(
             continue;
         }
         let raw = read()?;
-        if let Some(offset) = d.review_offset {
-            if let Event::Key(k) = raw {
-                if k.kind == KeyEventKind::Release {
-                    continue;
-                }
-                match k.code {
-                    KeyCode::Esc => d.review_offset = None,
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        d.review_offset = Some(offset.saturating_sub(1))
+        if let Some(p) = &mut picker {
+            match p.input(raw) {
+                projects::Action::Stay => {}
+                projects::Action::Cancel => picker = None,
+                projects::Action::Open => match p.choose().and_then(|next| {
+                    let doc = Document::read(&next)?;
+                    let (desk, db) = open_project(&next, &doc)?;
+                    Ok((next, doc, desk, db))
+                }) {
+                    Ok((next, doc, desk, db)) => {
+                        (path, saved, d, project) = (next, doc, desk, db);
+                        id = saved.id.clone();
+                        typing = None;
+                        reword = None;
+                        picker = None;
                     }
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        d.review_offset = Some(offset.saturating_add(1))
-                    }
-                    KeyCode::PageDown => d.review_offset = Some(offset.saturating_add(15)),
-                    KeyCode::PageUp => d.review_offset = Some(offset.saturating_sub(15)),
-                    KeyCode::Char(c @ ('a' | 'r')) if viverra::current(&before) => {
-                        if let Some(v) = &mut d.viverra {
-                            v["mapping_review"] =
-                                json!(if c == 'a' { "accepted" } else { "rejected" });
-                            project.record(
-                                project.head,
-                                "Review Viverra links",
-                                &d.snapshot(&id),
-                                true,
-                            )?;
-                            d.dirty = d.doc(&id) != saved;
-                        }
-                    }
-                    KeyCode::Char(c @ ('g' | 'f')) => {
-                        d.review_offset = None;
-                        if !jobs.is_empty() {
-                            d.notice = "Already running".into();
-                        } else if c == 'f' && before.spec != viverra::BUBBLE {
-                            d.notice = "Frozen run requires the exact Bubble Sort task".into();
-                        } else {
-                            d.show_tab(0);
-                            jobs.push(Work::start(
-                                project.head,
-                                Job::Facts(c == 'g'),
-                                d.snapshot(&id),
-                            ));
-                        }
-                    }
-                    _ => (),
-                }
+                    Err(e) => p.error = clean(&e.to_string()),
+                },
             }
             continue;
         }
@@ -1332,6 +1323,19 @@ async fn session(
             }
             continue;
         }
+        if !d.quit && matches!(event,Event::Key(k) if k.code==KeyCode::F(1)) {
+            if !jobs.is_empty() {
+                d.notice = "Wait for the job or press Esc to stop it".into();
+            } else if !d.editors[2].text.is_empty() {
+                d.notice = "Send or clear the chat draft before switching".into();
+            } else {
+                match projects::Picker::new(&path) {
+                    Ok(p) => picker = Some(p),
+                    Err(e) => d.notice = clean(&e.to_string()),
+                }
+            }
+            continue;
+        }
         let event = match event {
             Event::Key(k) if keyboard && !(d.quit && k.code == KeyCode::Esc) => {
                 Event::Key(d.editor_key(k))
@@ -1382,7 +1386,6 @@ async fn session(
                 typing = None;
                 match k.code {
                     KeyCode::Char('_') if d.focus == 2 => d.editors[2].undo(),
-                    KeyCode::Char('v') if viverra::enabled() => d.review_offset = Some(0),
                     KeyCode::Char('t') => d.show_tab((d.bottom + 1) % 4),
                     KeyCode::Char('l') => d.toggle_split(),
                     KeyCode::Char('u') if !d.suggestions.is_empty() => {
@@ -1518,7 +1521,6 @@ async fn session(
         }
         let edited = d.editors[0].string();
         if edited != before.spec {
-            jobs.retain(|j| !matches!(j.kind, Job::Facts(_)));
             // Both halves change before the one revision below records them.
             if let Some(lean) = binding::follow(&mut reword, &before, &edited) {
                 d.set_lean(&lean);
@@ -1694,6 +1696,7 @@ mod interaction {
         d.edit(KeyCode::Char('y'), None);
         let edited = p.record(base, "changed", &d.snapshot(""), true).unwrap();
         let response = Outcome {
+            progress: Default::default(),
             claims: vec![],
             lean: "def x := 1".into(),
             compiled: true,
@@ -1851,39 +1854,4 @@ mod interaction {
         assert!(d.doc("") == saved);
         Ok(())
     }
-}
-
-#[tokio::test]
-async fn viverra_review_survives_save_and_keeps_lean_status() -> Result<()> {
-    let saved = Document::parse(include_bytes!("../../benchmarks/viverra/endo.spec.json"))?;
-    let mut d = Desk {
-        viverra: saved.viverra.clone(),
-        ..Default::default()
-    };
-    d.editors[0].text = saved.spec.chars().collect();
-    d.checked = Some(true);
-    let state = d.snapshot("example");
-    let mut work = Work {
-        base: 1,
-        kind: Job::Facts(false),
-        state,
-        log: vec![],
-        partial: String::new(),
-        rx: mpsc::unbounded_channel().1,
-        task: tokio::spawn(std::future::pending()),
-    };
-    work.finish(Ok(Response::Facts(saved.viverra.clone().unwrap())), false);
-    d.restore(work.state.clone(), &saved);
-    assert_eq!(d.checked, Some(true));
-    d.review_offset = Some(0);
-    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(132, 72))?;
-    terminal.draw(|f| d.draw(f, &[], false))?;
-    let buf = terminal.backend().buffer();
-    let text = buf.content.iter().map(|c| c.symbol()).collect::<String>();
-    assert!(text.contains("FACT[k=5]") && text.contains("CAP 5") && text.contains("UNCOVERED"));
-    let tmp = tempfile::tempdir()?;
-    let file = tmp.path().join("endo.spec.json");
-    d.doc("example").save(&file)?;
-    assert!(viverra::current(&Document::parse(&std::fs::read(file)?)?));
-    Ok(())
 }

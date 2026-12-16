@@ -1,4 +1,4 @@
-// @arch module ui: Suggestions, manual links, and the Checks and Links tabs
+// @arch module ui: Show intent links, suggestions and the next open property in Checks
 use super::*;
 
 impl Desk {
@@ -153,6 +153,16 @@ impl Desk {
             }
             if items.is_empty() {
                 items.push("^U select term · move to Lean · ^K bind".into());
+            }
+            return items;
+        }
+        if self.bottom == 2 && !self.progress.goals.is_empty() {
+            let doc = self.doc("");
+            let mut items = doc.check_rows();
+            if doc.progress.checked(&doc.lean) == Some(false) {
+                if let Some(error) = self.logs.iter().rev().find(|m| m.starts_with("× Lean")) {
+                    items.insert(0, error.clone());
+                }
             }
             return items;
         }

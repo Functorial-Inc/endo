@@ -39,7 +39,7 @@ pub(super) fn normalize(k: KeyEvent) -> KeyEvent {
 }
 
 impl Desk {
-    // @arch node: Share keyboard actions with clickable editor controls
+    // @arch node: Share refinement and navigation actions between keyboard and mouse
     pub(super) fn input(&mut self, event: Event) -> Event {
         match event {
             Event::Key(k) => Event::Key(normalize(k)),
@@ -121,13 +121,9 @@ impl Desk {
                 f,
                 a,
                 &[
-                    (" ^R Generate ", ctrl('r')),
+                    (" ^R Refine ", ctrl('r')),
                     (" ^D Check ", ctrl('d')),
-                    if viverra::enabled() {
-                        (" ^V Facts ", ctrl('v'))
-                    } else {
-                        (" ^O History ", ctrl('o'))
-                    },
+                    (" ^O History ", ctrl('o')),
                     (" ^J Chat ", ctrl('j')),
                     (" ^U Term ", ctrl('u')),
                     (" ^K Bind ", ctrl('k')),
@@ -140,6 +136,7 @@ impl Desk {
                 b,
                 &[
                     (" ^S Save ", ctrl('s')),
+                    (" F1 Projects ", key(KeyCode::F(1))),
                     (" ^Z Undo ", ctrl('z')),
                     (" ^Y Redo ", ctrl('y')),
                     (" ^Q Quit ", ctrl('q')),
