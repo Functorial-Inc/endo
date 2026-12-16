@@ -122,7 +122,7 @@ impl Desk {
     // @arch node: Restore the selected revision and its panes, inferring the tab for older histories
     fn restore(&mut self, s: Snapshot, saved: &Document) {
         self.dirty = &s.doc != saved;
-        self.bindings = s.doc.user_bindings().cloned().collect();
+        self.bindings = s.doc.editable_bindings();
         self.picked = None;
         self.suggestion_start = 0;
         let view = s.view.unwrap_or_else(|| ViewState {
@@ -168,21 +168,6 @@ impl Desk {
         };
         doc.sync();
         doc
-    }
-    /// Replace the Lean text, keeping the cursor on its line.
-    fn set_lean(&mut self, lean: &str) {
-        let e = &mut self.editors[1];
-        let line = e.text[..e.cur].iter().filter(|c| **c == '\n').count();
-        let start = |text: &[char]| {
-            let ends = text.iter().enumerate().filter(|(_, c)| **c == '\n');
-            ends.map(|(i, _)| i + 1).take(line).last().unwrap_or(0)
-        };
-        let column = e.cur - start(&e.text);
-        e.reset_buffer();
-        e.text = lean.chars().collect();
-        let first = start(&e.text);
-        let len = e.text[first..].iter().take_while(|c| **c != '\n').count();
-        e.cur = first + column.min(len);
     }
     fn log(&mut self, msg: impl Into<String>) {
         self.logs.push(clean(&msg.into()));
@@ -1312,7 +1297,7 @@ fn open_project(path: &Path, saved: &Document) -> Result<(Desk, Project)> {
     d.workflow = saved.workflow.clone();
     d.progress = saved.progress.clone();
     d.checked = d.progress.checked(&saved.lean);
-    d.bindings = saved.user_bindings().cloned().collect();
+    d.bindings = saved.editable_bindings();
     for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
         e.text = s.chars().collect()
     }
@@ -1347,7 +1332,6 @@ async fn session(
     let mut last_view = None;
     let mut jobs: Vec<Work> = vec![];
     let mut typing = None;
-    let mut reword = None;
     let enabled = !std::env::var("ENDO_FEEDBACK").is_ok_and(|s| s.eq_ignore_ascii_case("off"));
     loop {
         // A new head already contains its starting view. Coalesce a drag until mouse-up.
@@ -1430,7 +1414,15 @@ async fn session(
             let raw = d.input(raw);
             if let Event::Key(k) = raw {
                 if jobs.is_empty() {
-                    if let Some(job) = d.workflow_key(k, &before, &path) {
+                    if k.kind == KeyEventKind::Press
+                        && k.code == KeyCode::Char('x')
+                        && k.modifiers.is_empty()
+                    {
+                        d.diagram
+                            .as_mut()
+                            .unwrap()
+                            .run_binary(terminal, &before, &path)?;
+                    } else if let Some(job) = d.workflow_key(k, &before, &path) {
                         d.diagram = Some(diagram::Diagram::default());
                         jobs.push(Work::start(project.head, job, d.snapshot(&id)));
                     }
@@ -1456,7 +1448,6 @@ async fn session(
                         id = saved.id.clone();
                         last_view = None;
                         typing = None;
-                        reword = None;
                         picker = None;
                     }
                     Err(e) => p.error = clean(&e.to_string()),
@@ -1750,15 +1741,13 @@ async fn session(
         }
         let edited = d.editors[0].string();
         if edited != before.spec {
-            // Both halves change before the one revision below records them.
-            if let Some(lean) = binding::follow(&mut reword, &before, &edited) {
-                d.set_lean(&lean);
-            }
-            binding::rebase(&mut d.bindings, &before.spec, &edited);
+            let mut revised = before.clone();
+            revised.revise_intent(edited);
+            d.bindings = revised.editable_bindings();
             d.picked = None;
             d.suggestion_start = 0;
-            d.workflow = None;
-            d.progress.invalidate();
+            d.workflow = revised.workflow;
+            d.progress = revised.progress;
             d.checked = None;
         }
         if d.doc(&id) != before {
@@ -1960,6 +1949,7 @@ mod interaction {
         d.edit(KeyCode::Char('y'), None);
         let edited = p.record(base, "changed", &d.snapshot(""), true).unwrap();
         let response = Outcome {
+            refreshed_bindings: None,
             progress: Default::default(),
             claims: vec![],
             lean: "def x := 1".into(),

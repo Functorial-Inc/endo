@@ -5,9 +5,69 @@ use Stage::*;
 #[derive(Default)]
 pub(super) struct Diagram {
     offset: u16,
+    run_error: Option<String>,
 }
 
 impl Diagram {
+    fn executable(doc: &Document) -> Option<&native::Receipt> {
+        let flow = doc.workflow.as_ref()?;
+        let receipt = flow.output.as_ref()?;
+        (receipt.binary && flow.error.is_none() && flow.snapshot == doc.fingerprint())
+            .then_some(receipt)
+    }
+
+    // @arch node: Lend the terminal to the built app and an interactive shell until the user exits
+    // @arch external build-shell: Build shell · Interactive shell in the selected native build directory
+    // @arch io build-shell: Runs ./app with inherited terminal input and output, then opens the user's shell
+    pub(super) fn run_binary(
+        &mut self,
+        terminal: &mut ratatui::DefaultTerminal,
+        doc: &Document,
+        path: &Path,
+    ) -> Result<()> {
+        use ratatui::crossterm::terminal::{enable_raw_mode, EnterAlternateScreen};
+        let Some(receipt) = Self::executable(doc) else {
+            return Ok(());
+        };
+        self.offset = 0;
+        self.run_error = None;
+        let dir = match receipt.verified_directory(path, &doc.fingerprint()) {
+            Ok(dir) => dir,
+            Err(e) => {
+                self.run_error = Some(clean(&format!("× Cannot run · {e:#}. Rebuild with B.")));
+                return Ok(());
+            }
+        };
+        execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture)?;
+        terminal.show_cursor()?;
+        ratatui::try_restore()?;
+        // Monitor mode gives the app and shell foreground job control. Keep paths out of shell syntax.
+        let result = std::process::Command::new("/bin/sh")
+            .current_dir(dir)
+            .args([
+                "-m",
+                "-c",
+                r#"printf '$ ./app\n'
+./app
+printf '\n./app exited with status %s. Type exit to return to Endo.\n' "$?"
+"${SHELL:-/bin/sh}" -i
+exit 0"#,
+            ])
+            .status();
+        enable_raw_mode()?;
+        execute!(
+            io::stdout(),
+            EnterAlternateScreen,
+            EnableMouseCapture,
+            EnableBracketedPaste
+        )?;
+        terminal.resize(terminal.size()?.into())?;
+        if let Err(e) = result {
+            self.run_error = Some(clean(&format!("× Cannot start shell · {e}")));
+        }
+        Ok(())
+    }
+
     // @arch node: Keep the active operation visible while scrolling evidence in the workflow modal
     fn draw(
         &mut self,
@@ -164,6 +224,9 @@ impl Diagram {
                 );
             }
         }
+        if let Some(msg) = &self.run_error {
+            details.push(msg.clone().fg(t.bad).into());
+        }
         if let Some(msg) = logs.last().filter(|s| s.starts_with("× Artifacts")) {
             details.push(clean(msg).fg(t.bad).into());
         }
@@ -309,7 +372,7 @@ impl Desk {
         let [mut area, buttons] = self.modal_frame(f, " ◇  SPECIFICATION WORKFLOW ");
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         let next = format!(" Enter {} ", doc.action().label());
-        let actions = [
+        let mut actions = vec![
             (next.as_str(), key(KeyCode::Enter)),
             (" Esc Close ", key(KeyCode::Esc)),
             (" ↑ ", key(KeyCode::Up)),
@@ -324,6 +387,9 @@ impl Desk {
             (" K Links ", key(KeyCode::Char('k'))),
             (" P Reinspect ", key(KeyCode::Char('p'))),
         ];
+        if job.is_none() && Diagram::executable(doc).is_some() {
+            actions.insert(0, (" X Run in shell ", key(KeyCode::Char('x'))));
+        }
         let visible = if job.is_some() {
             &actions[1..4]
         } else {
@@ -448,6 +514,50 @@ impl Desk {
 mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
+    #[test]
+    fn run_requires_a_current_successful_binary_and_intact_files() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("demo.spec.json");
+        let mut doc = Document::default();
+        doc.sync();
+        let snapshot = doc.fingerprint();
+        let manifest = serde_json::to_vec(&json!({
+            "snapshot": snapshot, "binary_sha256": artifacts::hash("original")
+        }))?;
+        let receipt = native::Receipt {
+            directory: "native-test".into(),
+            linked_theorems: vec![],
+            binary: true,
+            manifest_sha256: artifacts::hash(&manifest),
+        };
+        let app = receipt.product(&path);
+        let dir = app.parent().unwrap();
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(dir.join("manifest.json"), manifest)?;
+        std::fs::write(&app, "original")?;
+        let mut flow = Workflow::begin();
+        flow.enter(Build);
+        flow.output = Some(receipt);
+        flow.attach(&mut doc);
+        let receipt = Diagram::executable(&doc).unwrap();
+        assert_eq!(receipt.verified_directory(&path, &snapshot)?, dir);
+        assert!(receipt.verified_directory(&path, "other").is_err());
+        std::fs::write(&app, "changed")?;
+        assert!(receipt.verified_directory(&path, &snapshot).is_err());
+        std::fs::write(dir.join("manifest.json"), "{}")?;
+        assert!(receipt.verified_directory(&path, &snapshot).is_err());
+        doc.lean.push_str("-- edit");
+        assert!(Diagram::executable(&doc).is_none());
+        doc.lean.clear();
+        doc.workflow.as_mut().unwrap().error = Some("failed".into());
+        assert!(Diagram::executable(&doc).is_none());
+        let flow = doc.workflow.as_mut().unwrap();
+        flow.error = None;
+        flow.output.as_mut().unwrap().binary = false;
+        assert!(Diagram::executable(&doc).is_none());
+        Ok(())
+    }
+
     #[test]
     fn audit_returns_to_proof_and_then_offers_the_requested_output() -> Result<()> {
         let mut d = Desk::default();

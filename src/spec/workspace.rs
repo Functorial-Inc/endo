@@ -41,7 +41,7 @@ fn definitions() -> Value {
     json!([
         tool("lean_edit", "Edit the Lean file, then check all of it. Each old text must occur exactly once. An empty old appends new to the file. Either every edit applies or none does. Returns diagnostics and the affected intent phrases.",
             json!({"edits":edits}), &["edits"]),
-        tool("intent_edit", "Edit the natural-language intent so that it matches a change of meaning the user asked for. Each old text must occur exactly once. The -- @spec comments of a reworded phrase follow it. Returns links that still need repair.",
+        tool("intent_edit", "Edit the natural-language intent so that it matches a change of meaning the user asked for. Each old text must occur exactly once. Use workflow_reinspect to replace stale declarations and check the new bindings.",
             json!({"edits":edits,"reason":s}), &["edits","reason"]),
         tool("intent_link", "Bind an exact intent phrase to the declaration starting at a 1-based line of the current Lean file. Replaces broken bindings of that phrase or declaration. Give occurrence when the phrase repeats.",
             json!({"phrase":s,"line":n,"occurrence":n}), &["phrase","line"]),
@@ -146,19 +146,12 @@ impl Workspace {
         for (old, new) in list {
             let mut spec = doc.spec.clone();
             replace(&mut spec, old, new)?;
-            if let Some(lean) = binding::follow(&mut None, &doc, &spec) {
-                doc.lean = lean;
-            }
-            binding::rebase(&mut doc.bindings, &doc.spec, &spec);
-            doc.spec = spec;
+            doc.revise_intent(spec);
         }
         ensure!(doc.spec != self.doc.spec, "The edits change nothing");
         ensure!(!doc.spec.trim().is_empty(), "The intent cannot be empty");
-        doc.workflow = None;
-        doc.progress.invalidate();
         self.checked = None;
         self.doc = doc;
-        self.doc.sync();
         Ok(())
     }
 
@@ -854,10 +847,10 @@ mod tests {
         .await?;
         assert_eq!(a.doc.spec, "∀ runs, exit with 1 status");
         assert_eq!(a.checked, None);
-        assert!(a.review.unwrap().contains("`0 status` is now `1 status`"));
+        assert!(a.review.unwrap().contains("`0 status` is no longer linked"));
         let told = seen[2]["messages"][5]["content"].as_str().unwrap();
-        assert!(told.contains("`0 status` is now `1 status`"), "{told}");
-        assert!(a.doc.lean.contains("-- @spec 1 status"));
+        assert!(told.contains("Broken links: `0 status`"), "{told}");
+        assert!(a.doc.lean.contains("-- @spec 0 status"));
         Ok(())
     }
 
@@ -903,6 +896,46 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("No linked theorem"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn changed_requirement_replaces_only_stale_lean_before_inspection() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.lean = "def code := 0 -- @spec 0 status\ntheorem zero_status : code = 0 := by -- @spec 0 status\n  decideq\ndef main := IO.println code -- @spec exit".into();
+        let mut manual = Binding::new(&w.doc, 0..6, &w.doc.declarations()[2]);
+        manual.interpretation = Some("all invocations".into());
+        w.doc.bindings.push(manual);
+        w.doc.sync();
+        let (a, seen, _) = scripted(
+            w,
+            vec![
+                call(
+                    "intent_edit",
+                    json!({"edits":[{"old":"0 status","new":"1 status"}],"reason":"change status"}),
+                ),
+                call("workflow_refine", json!({})),
+                say(r#"[{"phrase":"1 status","theorem":"one_status","property":"returns one"}]"#),
+                say(r#"{"1":"def code := 1 -- @spec 1 status","2":""}"#),
+                say("Returns one, proof open."),
+                say("Reviewed."),
+            ],
+        )
+        .await?;
+        let request: Value =
+            serde_json::from_str(seen[3]["messages"][1]["content"].as_str().unwrap())?;
+        assert_eq!(request["stale_lines"], json!([1, 2]));
+        assert_eq!(
+            a.doc.lean,
+            "def code := 1 -- @spec 1 status\ndef main := IO.println code -- @spec exit"
+        );
+        assert_eq!(a.doc.bindings.len(), 3);
+        assert!(a.doc.bindings.iter().all(|b| b.line.is_some()));
+        let manual = a.doc.user_bindings().next().unwrap();
+        assert_eq!(manual.line, Some(2));
+        assert_eq!(manual.interpretation.as_deref(), Some("all invocations"));
+        assert_eq!(a.checked, Some(true));
+        assert_eq!(a.doc.route(), Stage::Proof);
         Ok(())
     }
 

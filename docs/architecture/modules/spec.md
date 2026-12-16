@@ -12,10 +12,23 @@ The editor and batch mode share a document. Three patterns guide a turn.
 
 The [workflow](../states/workflow.md) follows worker events. The modal and
 agent share the same next action. The modal renders obligations and source
-review notes with the chat Markdown renderer. A local build
+review notes with the chat Markdown renderer.
+
+An intent edit leaves the original Lean visible. On refinement,
+`spec::binding::Document::refresh_links` applies replacements in reverse
+line order so a multiline edit cannot shift the next target. A declaration
+with a surviving link keeps its implementation. Lean checks the combined
+file, including callers of any changed definitions.
+
+A local build
 runs a fresh axiom audit on the same definitions it gives to Lean's C backend.
 The resulting C needs the Lean runtime. The binary receipt identifies its
 source and the claims checked locally. It carries no proof of the compiler.
+
+The workflow offers **Run in shell** for a successful binary on the current
+revision. Endo checks the manifest and executable digests, gives the program
+the terminal, then opens an interactive shell in the build directory. Exiting
+the shell restores the workflow. Output stays in the terminal scrollback.
 
 <!-- arch:begin files -->
 | File | Layer | Role |
@@ -56,6 +69,7 @@ flowchart LR
   accounting__append["accounting::append"]:::local
   auth__Gateway__open["auth::Gateway::open"]:::remote
   auth__creds__Store__load["auth::creds::Store::load"]:::local
+  ext_build_shell(["Build shell"]):::external
   ext_dot_endo(["~/.endo"]):::external
   ext_lean_tools(["Lean toolchain"]):::external
   ext_projects(["Project database"]):::external
@@ -77,8 +91,10 @@ flowchart LR
   spec__artifacts__directory["artifacts::directory"]:::local
   spec__ask["ask"]:::core
   spec__binding__Binding__target["binding::Binding::target"]:::core
+  spec__binding__Document__refresh_links["binding::Document::refresh_links"]:::core
+  spec__binding__Document__revise_intent["binding::Document::revise_intent"]:::core
+  spec__binding__Document__stale_declarations["binding::Document::stale_declarations"]:::core
   spec__binding__Document__sync["binding::Document::sync"]:::core
-  spec__binding__follow["binding::follow"]:::core
   spec__binding__rebase["binding::rebase"]:::core
   spec__commit__recover["commit::recover"]:::core
   spec__commit__step["commit::step"]:::core
@@ -88,6 +104,7 @@ flowchart LR
   spec__export__run["export::run"]:::core
   spec__impact__outline["impact::outline"]:::core
   spec__impact__review["impact::review"]:::core
+  spec__native__Receipt__verified_directory["native::Receipt::verified_directory"]:::local
   spec__native__build["native::build"]:::local
   spec__native__invoke["native::invoke"]:::local
   spec__native__run["native::run"]:::local
@@ -128,6 +145,7 @@ flowchart LR
   spec__view__Work__shell["view::Work::shell"]:::ui
   spec__view__diagram__Desk__workflow_key["view::diagram::Desk::workflow_key"]:::ui
   spec__view__diagram__Diagram__draw["view::diagram::Diagram::draw"]:::ui
+  spec__view__diagram__Diagram__run_binary["view::diagram::Diagram::run_binary"]:::ui
   spec__view__feedback["view::feedback"]:::ui
   spec__view__history__Desk__graph_event["view::history::Desk::graph_event"]:::ui
   spec__view__history__preview__Preview__load["view::history::preview::Preview::load"]:::ui
@@ -165,8 +183,12 @@ flowchart LR
   spec__ask --> inference__Model__complete
   spec__ask --> nix__check
   spec__ask --> nix__definition
+  spec__binding__Document__refresh_links --> spec__Document__declarations
+  spec__binding__Document__refresh_links --> spec__binding__Document__sync
+  spec__binding__Document__revise_intent --> spec__binding__Document__sync
+  spec__binding__Document__revise_intent --> spec__binding__rebase
+  spec__binding__Document__stale_declarations --> spec__Document__declarations
   spec__binding__Document__sync --> spec__Document__declarations
-  spec__binding__follow -.-> spec__Document__declarations
   spec__evaluate --> auth__Gateway__open
   spec__evaluate -.-> auth__creds__Store__load
   spec__evaluate --> inference__models
@@ -177,6 +199,8 @@ flowchart LR
   spec__evaluate_with --> lean__env_key
   spec__evaluate_with --> spec__Document__declarations
   spec__evaluate_with --> spec__ask
+  spec__evaluate_with --> spec__binding__Document__refresh_links
+  spec__evaluate_with --> spec__binding__Document__stale_declarations
   spec__evaluate_with --> spec__binding__Document__sync
   spec__evaluate_with --> spec__impact__outline
   spec__evaluate_with -.-> spec__progress__Document__rows
@@ -189,6 +213,7 @@ flowchart LR
   spec__export__run -.-> spec__progress__Document__rows
   spec__impact__outline --> spec__Document__declarations
   spec__impact__review --> spec__Document__declarations
+  spec__native__Receipt__verified_directory -.-> ext_worktree
   spec__native__build -.-> ext_lean_tools
   spec__native__build -.-> ext_worktree
   spec__native__build -.-> lean__env_key
@@ -301,6 +326,9 @@ flowchart LR
   spec__view__diagram__Diagram__draw --> spec__progress__Document__rows
   spec__view__diagram__Diagram__draw --> spec__workflow__Document__action
   spec__view__diagram__Diagram__draw -.-> tui__theme__system_is_light
+  spec__view__diagram__Diagram__run_binary -.-> ext_build_shell
+  spec__view__diagram__Diagram__run_binary -.-> lean__env_key
+  spec__view__diagram__Diagram__run_binary --> spec__native__Receipt__verified_directory
   spec__view__feedback -.-> ext_dot_endo
   spec__view__feedback -.-> spec__binding__Document__sync
   spec__view__history__preview__Preview__load --> spec__project__Project__preview
@@ -321,9 +349,9 @@ flowchart LR
   spec__view__run --> spec__view__session
   spec__view__run --> tui__theme__follow_system
   spec__view__session -.-> ext_user
+  spec__view__session -.-> lean__env_key
   spec__view__session --> spec__Document__read
-  spec__view__session --> spec__binding__follow
-  spec__view__session --> spec__binding__rebase
+  spec__view__session --> spec__binding__Document__revise_intent
   spec__view__session --> spec__project__Project__amend_typing
   spec__view__session -.-> spec__project__Project__chat_prompts
   spec__view__session -.-> spec__project__Project__chat_reply
@@ -335,6 +363,7 @@ flowchart LR
   spec__view__session --> spec__view__Work__shell
   spec__view__session --> spec__view__diagram__Desk__workflow_key
   spec__view__session -.-> spec__view__diagram__Diagram__draw
+  spec__view__session --> spec__view__diagram__Diagram__run_binary
   spec__view__session --> spec__view__feedback
   spec__view__session --> spec__view__history__Desk__graph_event
   spec__view__session -.-> spec__view__history__preview__Preview__load
@@ -358,9 +387,8 @@ flowchart LR
   spec__workspace__Workspace__call --> nix__check
   spec__workspace__Workspace__call -.-> spec__Document__declarations
   spec__workspace__Workspace__call -.-> spec__binding__Binding__target
+  spec__workspace__Workspace__call -.-> spec__binding__Document__revise_intent
   spec__workspace__Workspace__call -.-> spec__binding__Document__sync
-  spec__workspace__Workspace__call -.-> spec__binding__follow
-  spec__workspace__Workspace__call -.-> spec__binding__rebase
   spec__workspace__Workspace__call --> spec__evaluate_with
   spec__workspace__Workspace__call -.-> spec__impact__review
   spec__workspace__Workspace__call --> spec__native__build
@@ -410,8 +438,10 @@ flowchart LR
 | [`spec::artifacts::Document::publish`](../../../src/spec/artifacts.rs) | Publish source, obligations and evidence together before saving their spec |
 | [`spec::binding::Origin`](../../../src/spec/binding.rs) | An exact quote, its position and its declaration |
 | [`spec::binding::Binding::target`](../../../src/spec/binding.rs) | The declaration it points at, unless that is ambiguous or stale |
-| [`spec::binding::Document::sync`](../../../src/spec/binding.rs) | Select the document format and rebuild derived intent links |
-| [`spec::binding::follow`](../../../src/spec/binding.rs) | Carry a reworded phrase into its -- @spec comments |
+| [`spec::binding::Document::revise_intent`](../../../src/spec/binding.rs) | Invalidate the old verdict without relabelling the Lean as a new requirement |
+| [`spec::binding::Document::sync`](../../../src/spec/binding.rs) | Rebuild derived links and remember formerly linked names until intent review |
+| [`spec::binding::Document::stale_declarations`](../../../src/spec/binding.rs) | Limit regeneration to declarations that lost their last intact intent link |
+| [`spec::binding::Document::refresh_links`](../../../src/spec/binding.rs) | Splice validated replacements at their original lines and retain shared declarations |
 | [`spec::binding::rebase`](../../../src/spec/binding.rs) | Move bindings with an edit, and flag the ones it touched |
 | [`spec::commit::step`](../../../src/spec/commit.rs) | The nth write of an operation |
 | [`spec::commit::recover`](../../../src/spec/commit.rs) | Finish or forget an interrupted save, or take in an outside edit |
@@ -431,6 +461,7 @@ flowchart LR
 | [`spec::sync_file`](../../../src/spec/mod.rs) | Write current links into a spec file without opening the editor |
 | [`spec::run`](../../../src/spec/mod.rs) | Open, refine, synchronize, build or export the same revisioned document |
 | [`spec::native::Receipt`](../../../src/spec/native.rs) | Connect a build directory to the declarations Lean audited |
+| [`spec::native::Receipt::verified_directory`](../../../src/spec/native.rs) | Check the saved manifest and executable against the selected revision before launch |
 | [`spec::native::invoke`](../../../src/spec/native.rs) | Bound the local compiler job and keep failures visible |
 | [`spec::native::build`](../../../src/spec/native.rs) | Check a reviewed snapshot, lower it to C and record the source and output digests |
 | [`spec::native::run`](../../../src/spec/native.rs) | Compile the saved revision and report any concurrent edits |
@@ -480,6 +511,7 @@ flowchart LR
 | [`spec::view::open_project`](../../../src/spec/view.rs) | Start each project with its own editors, history, evidence and agent context |
 | [`spec::view::session`](../../../src/spec/view.rs) | The event loop: draw, poll jobs, apply one event, record the edit |
 | [`spec::view::controls::Desk::input`](../../../src/spec/view/controls.rs) | Share refinement and navigation actions between keyboard and mouse |
+| [`spec::view::diagram::Diagram::run_binary`](../../../src/spec/view/diagram.rs) | Lend the terminal to the built app and an interactive shell until the user exits |
 | [`spec::view::diagram::Diagram::draw`](../../../src/spec/view/diagram.rs) | Keep the active operation visible while scrolling evidence in the workflow modal |
 | [`spec::view::diagram::Desk::workflow_key`](../../../src/spec/view/diagram.rs) | Follow the suggested transition or select another operation without leaving the workflow |
 | [`spec::view::history::Desk::graph_event`](../../../src/spec/view/history.rs) | Move through the tree, and return a revision to restore |

@@ -19,6 +19,7 @@ flowchart LR
   auth["auth"]:::remote
   build["build"]:::remote
   ext_browser(["Browser"]):::external
+  ext_build_shell(["Build shell"]):::external
   ext_credentials(["Credentials file"]):::external
   ext_desktop(["Desktop"]):::external
   ext_docker(["Docker"]):::external
@@ -69,6 +70,7 @@ flowchart LR
   repl --> ext_worktree
   session --> ext_gateway
   shell --> ext_project_shell
+  spec --> ext_build_shell
   spec --> ext_dot_endo
   spec --> ext_lean_tools
   spec --> ext_projects

@@ -17,6 +17,33 @@ pub(super) struct Receipt {
     pub manifest_sha256: String,
 }
 impl Receipt {
+    // @arch node: Check the saved manifest and executable against the selected revision before launch
+    // @arch io worktree: Reads the manifest and hashes the linked app in its build directory
+    pub fn verified_directory(&self, path: &Path, snapshot: &str) -> Result<PathBuf> {
+        ensure!(
+            self.binary && Path::new(&self.directory).file_name() == Some(self.directory.as_ref()),
+            "Invalid binary receipt"
+        );
+        let app = self.product(path);
+        let dir = app.parent().unwrap();
+        let bytes = fs::read(dir.join("manifest.json")).context("Cannot read build manifest")?;
+        ensure!(
+            artifacts::hash(&bytes) == self.manifest_sha256,
+            "Build manifest changed"
+        );
+        let manifest: Value = serde_json::from_slice(&bytes)?;
+        ensure!(
+            manifest["snapshot"] == snapshot,
+            "Build belongs to another revision"
+        );
+        ensure!(
+            app.symlink_metadata()?.is_file()
+                && manifest["binary_sha256"] == artifacts::hash(fs::read(&app)?),
+            "Built executable changed"
+        );
+        Ok(dir.to_owned())
+    }
+
     pub fn product(&self, path: &Path) -> PathBuf {
         artifacts::root(path)
             .join("builds")

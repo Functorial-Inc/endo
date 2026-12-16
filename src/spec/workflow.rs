@@ -100,6 +100,7 @@ impl Workflow {
             // @arch state workflow: Lean -> Inspect: repair program
             // @arch state workflow: Review -> Proof: next open property
             // @arch state workflow: Properties -> Synthesis: empty program
+            // @arch state workflow: Synthesis -> Inspect: review regenerated declarations
             // @arch state workflow: Properties -> Review: clarify intent
             // @arch state workflow: Prepare -> Synthesis: existing goals
             // @arch state workflow: Synthesis -> Preflight: check program

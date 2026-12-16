@@ -12,6 +12,14 @@ Opened for sign-in, sign-up and checkout.
 | [`auth::Gateway::login`](../../src/auth.rs) | `open` or `xdg-open` with the authorize URL |
 | [`auth::loopback::handle`](../../src/auth/loopback.rs) | GET /callback on 127.0.0.1 |
 
+## Build shell
+
+Interactive shell in the selected native build directory.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`spec::view::diagram::Diagram::run_binary`](../../src/spec/view/diagram.rs) | Runs ./app with inherited terminal input and output, then opens the user's shell |
+
 ## Credentials file
 
 ~/.config/endo/credentials.json, mode 0600, with a lock file beside it.
@@ -213,6 +221,7 @@ The project Endo was started in.
 | [`spec::artifacts::Document::publish`](../../src/spec/artifacts.rs) | Renames a complete temporary directory beside the spec |
 | [`spec::artifacts::directory`](../../src/spec/artifacts.rs) | Creates a directory and refuses symbolic links |
 | [`spec::export::run`](../../src/spec/export.rs) | Reads one saved spec and writes its Lean bytes without overwriting an existing file |
+| [`spec::native::Receipt::verified_directory`](../../src/spec/native.rs) | Reads the manifest and hashes the linked app in its build directory |
 | [`spec::native::build`](../../src/spec/native.rs) | Writes only in a private build directory beside the spec and temporary compiler scratch space |
 | [`spec::native::run`](../../src/spec/native.rs) | Checks that the saved spec still matches the build input |
 | [`spec::project::Project::archived`](../../src/spec/project.rs) | Checks whether a saved spec is still at its path |

@@ -176,35 +176,33 @@ link on that range.
 
 ## Keeping links current
 
-`comment` and `name` links are a function of `spec`, `lean` and the `user` links.
-Endo discards and recomputes them after every change. Editing one by hand has no
-effect.
+Endo recomputes active `comment` and `name` links from the text. Editing intent
+leaves Lean untouched until refinement. A comment remains linked while its
+quote occurs anywhere. If the last occurrence disappears, the old comment
+identifies the stale declaration. For a previously linked name with no
+remaining links, Endo keeps one `name` record with `review` true, zero offsets
+and no `line` so review can find it after reopening the draft.
 
-`comment` links follow a rewording. When the intent is edited inside a phrase,
-and that phrase no longer occurs anywhere, Endo writes the new words into every
-`-- @spec` comment that named it. Intent, comment and links change in the same
-revision. Some edits leave the comment alone:
-
-- Text typed against either edge of a phrase is not part of it.
-- If the phrase still occurs elsewhere, the comment keeps naming that occurrence.
-- If the phrase is deleted, the comment stays and its link is flagged.
-- While someone retypes a phrase from nothing, it stops growing at its old number
-  of words, because Endo cannot tell a longer phrase from the rest of the sentence.
-
-Editing a comment changes its link. It never changes the intent.
+Refine and Reinspect refresh changed intent. They replace or remove declarations
+whose links all went stale, then derive fresh links from the new Lean and
+check the file. If another binding still holds, Endo keeps the declaration
+and removes only the stale link or obsolete comment. Unlinked helpers stay
+in place. Editing a comment changes its link without changing intent.
 
 `user` links follow edits:
 
 | Change | Result |
 | --- | --- |
 | Intent edited before the phrase | `start` and `end` move |
+| A single edit changes both sides of a unique intact phrase | The link moves with the phrase |
 | Intent edited inside the phrase | `review` becomes true and `line` is removed |
 | Lean edited elsewhere | `line` moves |
 | Declaration renamed or removed, or its name is now ambiguous | `line` is removed |
 
-Endo never moves a `user` link to another phrase or declaration by itself. Links
-that no longer hold stay in the file, and appear in the **Links** tab, until
-someone repairs or removes them.
+Endo never assigns a user's interpretation to a different phrase. Stale
+links appear in **Links** until repaired or removed. Refresh retires stale
+quotes when their declaration can be identified unambiguously. Missing
+or ambiguous targets still need manual review.
 
 A program that edits `spec` or `lean` itself leaves the links out of date. Run
 this afterwards:

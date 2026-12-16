@@ -55,7 +55,9 @@ Open **Ctrl+V** to follow the highlighted stage, inspect obligations and review 
 
 In **Ctrl+V**, **Enter** follows the suggested action. A missing theorem leads back to proof work, a broken link opens the bindings, and a local Lean error opens Agent with the diagnostic. Once the prerequisite passes, Enter offers the requested output again. You can also choose **r** to refine, **d** to check, **j** for Agent, **i** for intent, **s** for source, **k** for links or **p** to reinspect.
 
-Editing intent returns the workflow to Intent immediately. With existing Lean, the next **Ctrl+R** refreshes the proposed properties, reviews the source and links, and checks the program. Read the review in **Ctrl+V** before starting the next proof. In Agent, you can ask to link an existing lemma, prove a named proposal, or repair the local error and retry lowering.
+Editing intent clears the previous verdict immediately. Press **Ctrl+R** to refresh the properties and replace or remove Lean declarations that lost their last binding. Endo preserves code that still has a valid link, rebuilds the links, and checks the whole file. Review the result in **Ctrl+V** before starting the next proof. In Agent, you can ask to link an existing lemma, prove a named proposal, or repair the local error and retry lowering.
+
+After **Build binary** succeeds, press **x** or click **Run in shell** in the workflow. Endo runs `./app` without arguments and shows its output and exit status. The shell stays open in the build directory so you can try commands like `./app --help`. Type `exit` to return to the workflow.
 
 For a saved spec, try the [retry CLI](examples/retry.spec.json) with Lean and leanc on PATH.
 

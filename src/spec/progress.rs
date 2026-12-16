@@ -338,6 +338,9 @@ impl Document {
     }
 
     pub fn apply_outcome(&mut self, out: &Outcome) {
+        if let Some(bindings) = &out.refreshed_bindings {
+            self.bindings.clone_from(bindings);
+        }
         self.lean = out.lean.clone();
         self.progress = out.progress.clone();
         self.sync();

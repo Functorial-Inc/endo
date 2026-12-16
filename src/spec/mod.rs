@@ -314,6 +314,8 @@ struct Check {
 // @arch node: A checked candidate and what each claim came to
 #[derive(Clone, Serialize, Deserialize)]
 struct Outcome {
+    #[serde(skip)]
+    refreshed_bindings: Option<Vec<Binding>>,
     #[serde(default)]
     progress: progress::Progress,
     claims: Vec<Check>,
@@ -367,6 +369,7 @@ async fn evaluate_with(
     let mut request_id = None;
     let mut properties = String::new();
     let mut preflight = None;
+    let mut refreshed_bindings = None;
     if let Some(m) = model {
         ensure!(!doc.spec.trim().is_empty(), "Enter a specification first");
         ensure!(
@@ -404,6 +407,32 @@ async fn evaluate_with(
             };
             request_id = plan.request_id;
         }
+        if revisit {
+            let stale = doc.stale_declarations();
+            if !stale.is_empty() {
+                let lines: Vec<_> = stale
+                    .iter()
+                    .filter(|d| d.links.is_empty())
+                    .map(|d| d.line + 1)
+                    .collect();
+                let mut replacements = "{}".to_owned();
+                if !lines.is_empty() {
+                    stage(Stage::Synthesis);
+                    log(format!("Regenerating stale Lean at lines {lines:?}"));
+                    // @arch step generate 44: opt declarations lost their last intent link
+                    // @arch step generate 45: spec -> inference: request replacements only for stale declaration lines
+                    let reply = ask(g,m,include_str!("refresh.txt"),
+                        json!({"intent":doc.spec,"properties":doc.progress.goals,"lean":doc.lean,
+                            "declarations":impact::outline(&doc),"stale_lines":lines,"bindings":doc.bindings}),&log,&delta).await?;
+                    // @arch step generate 46: inference --> spec: replacement declarations or deletions by line
+                    // @arch step generate 47: end
+                    request_id = reply.request_id;
+                    replacements = reply.text;
+                }
+                doc.refresh_links(&stale, &replacements)?;
+                refreshed_bindings = Some(doc.bindings.clone());
+            }
+        }
         properties = serde_json::to_string(&doc.progress.goals)?;
         for goal in &doc.progress.goals {
             log(format!(
@@ -418,6 +447,7 @@ async fn evaluate_with(
         }
         if doc.lean.trim().is_empty() && doc.next_goal().is_none() {
             return Ok(Outcome {
+                refreshed_bindings,
                 progress: doc.progress,
                 claims: vec![],
                 lean: doc.lean,
@@ -577,6 +607,7 @@ async fn evaluate_with(
     doc.progress
         .record_result(&doc.lean, &result, keep.iter().map(|l| l + 1).collect());
     Ok(Outcome {
+        refreshed_bindings,
         progress: doc.progress,
         claims,
         lean: doc.lean,

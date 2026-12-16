@@ -24,9 +24,10 @@ Each edit reports which linked phrases it affects. For each one, decide whether
 the phrase still describes the Lean:
 - If it does, say so briefly.
 - If the user asked for the new meaning, update the wording with intent_edit,
-  changing as few words as possible. The -- @spec comments follow the new
-  words. Repair any link it reports as broken: use intent_link for bindings, or
-  change the comment with lean_edit.
+  changing as few words as possible. Run workflow_reinspect after the edits.
+  It replaces or removes declarations that lost their last binding and checks
+  the revised file. Review the resulting links and diagnostics. Use intent_link
+  for any remaining broken bindings.
 - If the new meaning was not requested, or you are unsure what the user wants,
   leave the intent as it is and tell the user exactly where the two disagree.
 Never reword the intent to excuse a failed or weaker proof.

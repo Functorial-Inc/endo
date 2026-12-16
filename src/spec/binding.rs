@@ -70,6 +70,10 @@ impl Binding {
         {
             return None;
         }
+        self.declaration_index(doc, ds)
+    }
+
+    fn declaration_index(&self, doc: &Document, ds: &[Decl]) -> Option<usize> {
         let mut hits = ds.iter().enumerate().filter(|(_, d)| {
             d.kind == self.kind
                 && d.name == self.declaration
@@ -88,8 +92,25 @@ impl Document {
         self.bindings.iter().filter(|b| b.origin == Origin::User)
     }
 
-    // @arch node: Select the document format and rebuild derived intent links
-    /// The result depends on nothing else, so stored links cannot drift from the text.
+    // A vanished name has no source comment to remember its former link.
+    pub fn editable_bindings(&self) -> Vec<Binding> {
+        self.bindings
+            .iter()
+            .filter(|b| b.origin == Origin::User || (b.origin == Origin::Name && b.review))
+            .cloned()
+            .collect()
+    }
+
+    // @arch node: Invalidate the old verdict without relabelling the Lean as a new requirement
+    pub fn revise_intent(&mut self, spec: String) {
+        rebase(&mut self.bindings, &self.spec, &spec);
+        self.spec = spec;
+        self.workflow = None;
+        self.progress.invalidate();
+        self.sync();
+    }
+
+    // @arch node: Rebuild derived links and remember formerly linked names until intent review
     pub fn sync(&mut self) {
         self.version = if self.workflow.is_some() {
             VERSION
@@ -98,11 +119,33 @@ impl Document {
         } else {
             2
         };
-        self.bindings.retain(|b| b.origin == Origin::User);
+        let old = std::mem::take(&mut self.bindings);
+        let names;
+        (self.bindings, names) = old
+            .into_iter()
+            .partition::<Vec<_>, _>(|b| b.origin == Origin::User);
         let ds = self.declarations();
         let targets: Vec<_> = self.bindings.iter().map(|b| b.target(self, &ds)).collect();
         let mut derived = vec![];
         let lines: Vec<_> = self.lean.split('\n').collect();
+        let mut lost = std::collections::BTreeSet::new();
+        for mut b in names
+            .into_iter()
+            .filter(|b| b.origin == Origin::Name && b.exact == b.declaration)
+        {
+            if let Some(i) = b.declaration_index(self, &ds) {
+                if ds[i].links.is_empty()
+                    && !lines[ds[i].line].contains("-- @spec ")
+                    && lost.insert(i)
+                {
+                    b.review = true;
+                    b.line = None;
+                    b.start = 0;
+                    b.end = 0;
+                    derived.push(b);
+                }
+            }
+        }
         for (i, d) in ds.iter().enumerate() {
             let comment = lines[d.line]
                 .split_once("-- @spec ")
@@ -141,6 +184,110 @@ impl Document {
         // Stable, because the user's bindings of one phrase apply in order.
         self.bindings.sort_by_key(|b| b.start);
     }
+
+    // @arch node: Limit regeneration to declarations that lost their last intact intent link
+    pub fn stale_declarations(&self) -> Vec<Decl> {
+        let ds = self.declarations();
+        let lines: Vec<_> = self.lean.split('\n').collect();
+        let mut stale = std::collections::BTreeSet::new();
+        for b in &self.bindings {
+            if b.language == "lean" && b.line.is_none() {
+                if let Some(i) = b.declaration_index(self, &ds) {
+                    stale.insert(i);
+                }
+            }
+        }
+        ds.into_iter()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let lost_comment = lines[d.line]
+                    .split_once("-- @spec ")
+                    .is_some_and(|(_, quote)| !self.spec.contains(quote.trim()));
+                (stale.contains(&i) || lost_comment).then_some(d)
+            })
+            .collect()
+    }
+
+    // @arch node: Splice validated replacements at their original lines and retain shared declarations
+    pub fn refresh_links(&mut self, stale: &[Decl], reply: &str) -> Result<()> {
+        let raw = reply.trim();
+        let mut edits: std::collections::BTreeMap<usize, String> = serde_json::from_str(
+            raw.strip_prefix("```json")
+                .and_then(|s| s.strip_suffix("```"))
+                .unwrap_or(raw),
+        )
+        .context("Expected replacement declarations by line")?;
+        let mut lines: Vec<String> = self.lean.split('\n').map(str::to_owned).collect();
+        for d in stale.iter().rev() {
+            if !d.links.is_empty() {
+                // The code still belongs to another phrase. Remove only a vanished annotation.
+                if let Some((code, quote)) = lines[d.line].split_once("-- @spec ") {
+                    if !self.spec.contains(quote.trim()) {
+                        lines[d.line] = code.trim_end().to_owned();
+                    }
+                }
+                continue;
+            }
+            let replacement = edits
+                .remove(&(d.line + 1))
+                .with_context(|| format!("Missing replacement for {}", d.name))?;
+            let mut end = d.end;
+            while end > d.line + 1
+                && (lines[end - 1].trim().is_empty() || lines[end - 1].starts_with("--"))
+            {
+                end -= 1;
+            }
+            if replacement.trim().is_empty() {
+                lines.drain(d.line..end);
+                continue;
+            }
+            let lean = source(&replacement)?;
+            progress::validate_source(&lean)?;
+            let fragment = Document {
+                spec: self.spec.clone(),
+                lean,
+                ..Default::default()
+            };
+            let ds = fragment.declarations();
+            ensure!(
+                ds.len() == 1
+                    && ds[0].line == 0
+                    && !ds[0].links.is_empty()
+                    && fragment
+                        .lean
+                        .lines()
+                        .next()
+                        .unwrap()
+                        .split_once("-- @spec ")
+                        .is_some_and(|(_, quote)| !quote.trim().is_empty())
+                    && fragment
+                        .lean
+                        .lines()
+                        .skip(1)
+                        .all(|l| l.is_empty() || l.starts_with(char::is_whitespace)),
+                "Expected one declaration linked to the revised intent at L{}",
+                d.line + 1
+            );
+            lines.splice(d.line..end, [fragment.lean]);
+        }
+        ensure!(edits.is_empty(), "Cannot replace an intact declaration");
+        let mut next = self.clone();
+        let ds = self.declarations();
+        next.bindings.retain(|b| {
+            b.line.is_some() || b.language != "lean" || b.declaration_index(self, &ds).is_none()
+        });
+        next.lean = lines.join("\n");
+        next.sync();
+        let declarations = next.declarations();
+        ensure!(
+            self.user_bindings()
+                .filter(|b| b.line.is_some())
+                .all(|b| b.target(&next, &declarations).is_some()),
+            "Replacement would break an intact binding"
+        );
+        *self = next;
+        Ok(())
+    }
 }
 
 /// The range that differs, in the old text and in the new one.
@@ -154,90 +301,9 @@ fn changed(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
     (prefix..a - tail, prefix..b - tail)
 }
 
-/// A phrase being reworded, possibly over many keystrokes. Comparing with the text
-/// from before the first one tells which phrase the new words belong to.
-pub(super) struct Reword {
-    base: Document,
-    spec: String,
-    lean: String,
-}
-
-// @arch node: Carry a reworded phrase into its -- @spec comments
-/// Returns the Lean file for the new intent. The caller records both as one change.
-pub(super) fn follow(slot: &mut Option<Reword>, before: &Document, spec: &str) -> Option<String> {
-    let going = slot
-        .take()
-        .filter(|r| r.spec == before.spec && r.lean == before.lean);
-    let (base, (lean, more)) = going
-        .and_then(|r| Some((r.base.clone(), reworded(&r.base, &before.lean, spec)?)))
-        .or_else(|| Some((before.clone(), reworded(before, &before.lean, spec)?)))?;
-    if more {
-        *slot = Some(Reword {
-            base,
-            spec: spec.into(),
-            lean: lean.clone(),
-        });
-    }
-    (lean != before.lean).then_some(lean)
-}
-
-/// `None` if the change from `base` to `spec` is not inside a commented phrase.
-/// `lean` is `base.lean` with the comments as they are now. The flag is false once
-/// the person seems to have moved on to the words after the phrase.
-fn reworded(base: &Document, lean: &str, spec: &str) -> Option<(String, bool)> {
-    let (from, to) = changed(&base.spec, spec);
-    let grown = to.len();
-    let mut lines: Vec<String> = lean.split('\n').map(Into::into).collect();
-    let (mut inside, mut more) = (false, true);
-    for d in base.declarations() {
-        let Some((_, phrase)) = base.lean.split('\n').nth(d.line)?.split_once("-- @spec ") else {
-            continue;
-        };
-        let phrase = phrase.trim();
-        let len = phrase.chars().count();
-        // Text typed against the edge of a phrase is not part of it.
-        let Some(start) = base.spec.match_indices(phrase).find_map(|(i, _)| {
-            let start = base.spec[..i].chars().count();
-            let end = start + len;
-            let within = if from.is_empty() {
-                start < from.start && from.end < end
-            } else {
-                start <= from.start && from.end <= end
-            };
-            (len > 0 && within).then_some(start)
-        }) else {
-            continue;
-        };
-        inside = true;
-        let new: String = spec
-            .chars()
-            .skip(start)
-            .take(len - from.len() + grown)
-            .collect();
-        let new = new.trim();
-        // Another occurrence still carries the old phrase, or there is nothing to name.
-        if new.is_empty() || new.contains('\n') || spec.contains(phrase) {
-            continue;
-        }
-        let (code, now) = lines[d.line].split_once("-- @spec ")?;
-        let words = |s: &str| s.split_whitespace().count();
-        if words(new) > words(phrase)
-            && now != phrase
-            && new
-                .strip_prefix(now)
-                .is_some_and(|s| s.starts_with(char::is_whitespace))
-        {
-            more = false;
-            continue;
-        }
-        lines[d.line] = format!("{code}-- @spec {new}");
-    }
-    inside.then(|| (lines.join("\n"), more))
-}
-
 // @arch node: Move bindings with an edit, and flag the ones it touched
-// Shift anchors outside an edit. Never silently attach a changed quote to a
-// different occurrence, even if it happens to be identical.
+// A paste can change both sides of a phrase. Only relocate an interior
+// quote when both texts identify the same single occurrence.
 pub(super) fn rebase(links: &mut [Binding], old: &str, new: &str) {
     if links.is_empty() || old == new {
         return;
@@ -248,15 +314,26 @@ pub(super) fn rebase(links: &mut [Binding], old: &str, new: &str) {
     debug_assert_eq!(a - from.end, b - to.end);
     let tail = a - from.end;
     for link in links {
-        if link.review || link.end <= prefix {
+        if link.origin != Origin::User || link.review || link.end <= prefix {
             continue;
         }
         if link.start >= a - tail && link.end <= a && link.start <= link.end {
             link.start = b - (a - link.start);
             link.end = b - (a - link.end);
-        } else {
-            link.review = true;
+            continue;
         }
+        let unique = |text: &str| {
+            let offset = text.find(&link.exact)?;
+            (text.rfind(&link.exact) == Some(offset)).then(|| text[..offset].chars().count())
+        };
+        if link.start >= from.start && link.end <= from.end && unique(old) == Some(link.start) {
+            if let Some(start) = unique(new) {
+                link.start = start;
+                link.end = start + link.exact.chars().count();
+                continue;
+            }
+        }
+        link.review = true;
     }
 }
 
@@ -342,53 +419,57 @@ fn documented_example_matches_the_format() {
     let value: Value = serde_json::from_str(json).unwrap();
     assert_eq!(serde_json::to_value(doc).unwrap(), value);
 }
-
 #[test]
-fn comments_follow_a_reworded_phrase_through_every_keystroke() {
-    let lean =
-        "def a := 0 -- @spec 0 status\ndef b := a -- @spec exits\ndef c := 1 -- @spec 0 status";
+fn stale_names_and_user_links_survive_until_refresh() -> Result<()> {
     let mut doc = Document {
-        spec: "∀ runs, it exits with 0 status".into(),
-        lean: lean.into(),
+        spec: "∀ old keep value".into(),
+        lean: "def old := 1\ndef shared := 2 -- @spec value\ndef other := 3".into(),
         ..Default::default()
     };
-    let mut slot = None;
-    let mut go = |doc: &mut Document, spec: &str| {
-        if let Some(lean) = follow(&mut slot, doc, spec) {
-            doc.lean = lean;
-        }
-        doc.spec = spec.into();
-        doc.sync();
-    };
-    for spec in [
-        "∀ runs, it exits with  status",
-        "∀ runs, it exits with 1 status",
+    let ds = doc.declarations();
+    doc.bindings.push(Binding::new(&doc, 6..10, &ds[1]));
+    doc.bindings.push(Binding::new(&doc, 11..16, &ds[2]));
+    doc.sync();
+    doc.revise_intent("∀ new keep number".into());
+    doc.sync();
+    let stale = doc.stale_declarations();
+    assert_eq!(stale.len(), 3);
+    let original = doc.clone();
+    for bad in [
+        r#"{"1":"","2":"","3":""}"#,
+        r#"{"1":"def old := sorry -- @spec new","3":""}"#,
+        r#"{"1":"def old := 0 -- @spec old","3":""}"#,
+        r#"{"1":""}"#,
     ] {
-        go(&mut doc, spec);
+        assert!(doc.refresh_links(&stale, bad).is_err());
+        assert!(doc == original);
     }
-    assert_eq!(doc.lean, lean.replace("0 status", "1 status"));
-    assert!(doc.bindings.iter().all(|b| b.line.is_some()));
-    // Going on with the sentence does not stretch the phrase.
-    for tail in [" ", " a", " an", " and"] {
-        go(&mut doc, &format!("∀ runs, it exits with 1 status{tail}"));
-    }
-    assert_eq!(doc.lean, lean.replace("0 status", "1 status"));
-    // Deleting a phrase one character at a time and typing another.
-    for word in ["exit", "ex", "", "h", "hal", "halts"] {
-        go(&mut doc, &format!("∀ runs, it {word} with 1 status and"));
-    }
-    assert!(doc.lean.contains("def b := a -- @spec halts\n"));
-    // Edits elsewhere, or next to a phrase, leave the comments alone.
-    let now = doc.lean.clone();
-    go(&mut doc, "∀ valid runs, it halts with 1 status and");
-    go(&mut doc, "∀ valid runs, it halts early with 1 status and");
-    assert_eq!(doc.lean, now);
-    // One of two occurrences: the other keeps the link.
-    let mut two = Document {
+    doc.refresh_links(
+        &stale,
+        r#"{"1":"def old := 4 -- @spec new","3":"def other := 5 -- @spec number"}"#,
+    )?;
+    assert_eq!(
+        doc.lean,
+        "def old := 4 -- @spec new\ndef shared := 2\ndef other := 5 -- @spec number"
+    );
+    assert!(doc.stale_declarations().is_empty());
+    assert_eq!(doc.user_bindings().count(), 1);
+    assert_eq!(doc.user_bindings().next().unwrap().exact, "keep");
+    Ok(())
+}
+
+#[test]
+fn repeated_quote_keeps_its_declaration_until_the_last_occurrence_is_gone() {
+    let mut doc = Document {
         spec: "zero or zero".into(),
         lean: "def z := 0 -- @spec zero".into(),
         ..Default::default()
     };
-    go(&mut two, "zero or none");
-    assert!(two.lean.ends_with("zero") && two.bindings.len() == 1);
+    doc.sync();
+    doc.revise_intent("zero or one".into());
+    assert!(doc.stale_declarations().is_empty());
+    doc.revise_intent("one or one".into());
+    assert_eq!(doc.stale_declarations().len(), 1);
+    doc.revise_intent("zero or one".into());
+    assert!(doc.stale_declarations().is_empty());
 }
