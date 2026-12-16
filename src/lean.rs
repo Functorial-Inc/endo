@@ -75,7 +75,17 @@ struct Message {
     text: String,
 }
 
-// @arch node: Render messages, and decide whether the check failed
+// @arch node: Distinguish a remote memory stop from an error in the Lean source
+#[derive(Debug)]
+pub struct MemoryStop(pub String);
+impl std::fmt::Display for MemoryStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Lean ended early (memory)\n{}", self.0)
+    }
+}
+impl std::error::Error for MemoryStop {}
+
+// @arch node: Render diagnostics and retain the worker's memory stop as a typed error
 fn diagnostics(body: &str) -> Result<String> {
     let report: Report = serde_json::from_str(body).context("invalid Lean response")?;
     let mut failed = report.failed;
@@ -94,6 +104,9 @@ fn diagnostics(body: &str) -> Result<String> {
     }
     let output = clean(&lines.join("\n"));
     if let Some(end) = report.end.filter(|s| s != "done") {
+        if end == "memory" {
+            return Err(MemoryStop(output).into());
+        }
         bail!("Lean ended early ({})\n{output}", clean(&end));
     }
     ensure!(!failed, "Lean failed\n{output}");
@@ -177,6 +190,15 @@ mod tests {
         let sorry = format!("{shifted}\n4:0: warning: declaration uses `sorry`");
         assert_eq!(new_failures(before, &sorry).len(), 1);
         assert!(failures("Lean failed\n").is_empty());
+    }
+
+    #[test]
+    fn memory_stop_uses_the_worker_end_code() {
+        let err=diagnostics(r#"{"failed":true,"end":"memory","messages":[{"severity":"error","text":"worker budget"}]}"#).unwrap_err();
+        assert!(err.is::<MemoryStop>());
+        assert!(err.to_string().contains("worker budget"));
+        let ordinary=diagnostics(r#"{"failed":true,"end":"done","messages":[{"severity":"error","text":"Lean ended early (memory)"}]}"#).unwrap_err();
+        assert!(!ordinary.is::<MemoryStop>());
     }
 
     #[test]

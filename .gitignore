@@ -5,3 +5,4 @@
 /proofs/crate/Cargo.lock
 
 /.endo/viverra/
+*.json.artifacts/

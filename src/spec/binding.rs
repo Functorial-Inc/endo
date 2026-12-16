@@ -91,7 +91,13 @@ impl Document {
     // @arch node: Select the document format and rebuild derived intent links
     /// The result depends on nothing else, so stored links cannot drift from the text.
     pub fn sync(&mut self) {
-        self.version = if self.progress.empty() { 1 } else { VERSION };
+        self.version = if self.workflow.is_some() {
+            VERSION
+        } else if self.progress.empty() {
+            1
+        } else {
+            2
+        };
         self.bindings.retain(|b| b.origin == Origin::User);
         let ds = self.declarations();
         let targets: Vec<_> = self.bindings.iter().map(|b| b.target(self, &ds)).collect();

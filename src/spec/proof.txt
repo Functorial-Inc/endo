@@ -13,3 +13,6 @@ The checker may know extra Mathlib names. Avoid those. For evenness use
 ∃ k : Nat, x = k + k. Prefer rfl, simp, decide and omega.
 Keep the proof short. If it needs a substantial auxiliary lemma, return
 OPEN and state the first missing lemma precisely so the author can review it.
+For a finite computation in a large expression, prove the Boolean result
+once with decide +kernel. Unfold only the outer definitions, rewrite with
+the lemma and use rfl. Avoid broad simp or reducing large strings.

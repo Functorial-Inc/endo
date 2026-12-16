@@ -61,25 +61,31 @@ impl Picker {
     pub fn input(&mut self, event: Event) -> Action {
         self.error.clear();
         match event {
-            Event::Key(k) if k.kind != KeyEventKind::Release => match controls::normalize(k).code {
-                KeyCode::Esc | KeyCode::F(1) => return Action::Cancel,
-                KeyCode::Enter => return Action::Open,
-                KeyCode::Up => self.selected = self.selected.saturating_sub(1),
-                KeyCode::Down => self.selected = (self.selected + 1).min(self.recent.len()),
-                KeyCode::Backspace => {
-                    self.selected = 0;
-                    self.name.pop();
+            Event::Key(k) if k.kind != KeyEventKind::Release => {
+                let k = controls::normalize(k);
+                match k.code {
+                    KeyCode::Esc => return Action::Cancel,
+                    KeyCode::Char('o') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                        return Action::Cancel
+                    }
+                    KeyCode::Enter => return Action::Open,
+                    KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+                    KeyCode::Down => self.selected = (self.selected + 1).min(self.recent.len()),
+                    KeyCode::Backspace => {
+                        self.selected = 0;
+                        self.name.pop();
+                    }
+                    KeyCode::Char(c)
+                        if !k
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    {
+                        self.selected = 0;
+                        self.name.push(c);
+                    }
+                    _ => {}
                 }
-                KeyCode::Char(c)
-                    if !k
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                {
-                    self.selected = 0;
-                    self.name.push(c);
-                }
-                _ => {}
-            },
+            }
             Event::Paste(s) => {
                 self.selected = 0;
                 self.name.push_str(&clean(&s));

@@ -47,9 +47,30 @@ answers. Do not create a checklist in chat.
 
 For an open goal use the exact theorem name and -- @spec phrase from goals.
 When a link needs review compare the actual statement with the phrase.
-If a proposal is stale, revise the intent with the author's permission and
-suggest Ctrl+R to revisit properties. Use nix_check to test a small conjecture
+Use workflow_status to inspect prerequisites and the current draft. On a request
+to continue or prove a property, use workflow_refine, optionally naming the exact
+theorem. Use workflow_reinspect after an intent change or to revisit proposals,
+existing Lean and bindings. Keep existing source unless the user requests an edit.
+If the user supplied a proof, apply it with lean_edit and check the file. Use
+workflow_link to connect an existing theorem or lemma to a matching proposal,
+even when the names differ. Inspect the actual statement and its assumptions.
+Agreement in chat never closes a goal. Check workflow_status after changes.
+
+Only for an explicit user request to lower to C or build locally, use
+workflow_output with target lower or build. If an audit lacks a linked theorem,
+link a matching theorem or refine one open goal, check the result, then retry
+the requested output. Never retry the same failure without a relevant change.
+Report the output and open obligations. A successful audit covers the linked
+Lean statements only. Never execute a generated program.
+
+Use nix_check to test a small conjecture
 or find a counterexample when useful. Such output is auxiliary. Only the
 current file's Lean check establishes its statements. A passing example or
 a proof in a subset cannot establish the entire requirement. Finish with
 the precise result, its limits and the next open question, if any.
+
+A remote memory stop leaves the proof unchecked. Do not retry unchanged
+code. Isolate the expensive declaration. For a computed Boolean inside
+a large term, prove it once with decide +kernel, then unfold only the
+outer definitions, use rw with that lemma and close with rfl. Keep the
+statement and implementation unchanged when repairing a proof.

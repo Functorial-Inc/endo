@@ -1,10 +1,16 @@
-// @arch module core: Let Ergo edit Lean, intent and links in one chat turn
-//! Ergo's working copy of a document during one chat turn. Tools change only the
-//! copy. The editor records the result as a single revision.
+// @arch module core: Give the agent the editor’s refinement, proof, binding and output actions
+//! The editor records a chat turn as one revision. Local outputs persist beside the spec.
 use super::*;
 use crate::tools;
 
 const ROUNDS: usize = 24;
+
+struct Hooks<'a> {
+    path: &'a Path,
+    model: &'a Model,
+    stage: &'a (dyn Fn(Stage) + Sync),
+    context: &'a str,
+}
 
 pub(super) struct Answer {
     pub text: String,
@@ -41,6 +47,11 @@ fn definitions() -> Value {
             json!({"phrase":s,"line":n,"occurrence":n}), &["phrase","line"]),
         tool("lean_check", "Check the current Lean file. Give code to try a separate standalone snippet instead, for example with #check or exact?.",
             json!({"code":s}), &[]),
+        tool("workflow_status","Inspect the actual stages, blockers, current goals and links, and output readiness. Does not modify the draft.",json!({}),&[]),
+        tool("workflow_refine","Run the editor's Refine round. Revisit changed intent, inspect the existing program and links, check it, and attempt one eligible proof. Optionally choose an open or blocked theorem by its proposed name.",json!({"theorem":s}),&[]),
+        tool("workflow_reinspect","Refresh properties and review existing source and bindings against intent before checking the program.",json!({}),&[]),
+        tool("workflow_link","Associate a proposed theorem name with an existing theorem or lemma at a 1-based declaration line, bind its exact phrase and check the file. Only use after comparing the statement with the property.",json!({"theorem":s,"line":n,"occurrence":n}),&["theorem","line"]),
+        tool("workflow_output","Only when the user requests local compilation, audit the current draft and lower to C or build a native CLI. Never runs the program. Report open obligations.",json!({"target":{"type":"string","enum":["lower","build"]}}),&["target"]),
         crate::nix::definition()
     ])
 }
@@ -143,6 +154,9 @@ impl Workspace {
         }
         ensure!(doc.spec != self.doc.spec, "The edits change nothing");
         ensure!(!doc.spec.trim().is_empty(), "The intent cannot be empty");
+        doc.workflow = None;
+        doc.progress.invalidate();
+        self.checked = None;
         self.doc = doc;
         self.doc.sync();
         Ok(())
@@ -197,24 +211,77 @@ impl Workspace {
         Ok(done)
     }
 
+    // @arch node: Connect a proposal to one existing theorem without changing its statement
+    fn link_goal(&mut self, args: &Value) -> Result<()> {
+        ensure!(
+            self.doc.progress.matches(&self.doc.spec),
+            "Refresh properties with workflow_refine first"
+        );
+        let name = args["theorem"]
+            .as_str()
+            .context("expected proposed theorem name")?;
+        let index = self
+            .doc
+            .progress
+            .goals
+            .iter()
+            .position(|g| !name.is_empty() && g.theorem == name)
+            .context("unknown proposal")?;
+        let line = args["line"].as_u64().context("expected declaration line")?;
+        let ds = self.doc.declarations();
+        let d = ds
+            .iter()
+            .find(|d| d.line as u64 + 1 == line && matches!(d.kind.as_str(), "theorem" | "lemma"))
+            .context("select a named theorem or lemma")?;
+        ensure!(
+            !self
+                .doc
+                .progress
+                .goals
+                .iter()
+                .enumerate()
+                .any(|(i, g)| i != index && g.theorem == d.name),
+            "theorem is linked to another goal"
+        );
+        let mut links = args.clone();
+        links["phrase"] = json!(self.doc.progress.goals[index].phrase);
+        let original = self.doc.clone();
+        self.link(&links)?;
+        self.doc.progress.goals[index].theorem = d.name.clone();
+        self.doc.progress.blockers.remove(name);
+        if self.doc.rows()[index].state == progress::State::Review {
+            self.doc = original;
+            anyhow::bail!("Ambiguous theorem or unresolved phrase")
+        }
+        Ok(())
+    }
+
     // @arch node: Record only a whole-file Lean check as evidence on this draft
-    async fn check(&mut self, g: &Gateway, log: &impl Fn(String)) -> String {
+    async fn check(
+        &mut self,
+        g: &Gateway,
+        log: &impl Fn(String),
+        hooks: &Hooks<'_>,
+        mut flow: Workflow,
+    ) -> String {
+        (hooks.stage)(Stage::Lean);
         // @arch step spec-chat 62: spec::workspace -> lean: check the whole working copy
-        let (checked, output) = match lean::check(g, &self.doc.lean).await {
-            Ok(s) => (Some(true), format!("✓ Lean passed\n{s}")),
-            Err(e) => {
-                let e = format!("{e:#}");
-                let verdict = e.starts_with("Lean failed").then_some(false);
-                let unavailable = if verdict.is_none() {
-                    "Lean gave no verdict · "
-                } else {
-                    ""
-                };
-                (verdict, format!("× {unavailable}{e}"))
-            }
+        let result = lean::check(g, &self.doc.lean).await;
+        self.checked = self
+            .doc
+            .progress
+            .record_result(&self.doc.lean, &result, vec![]);
+        let output = match result {
+            Ok(s) => format!("✓ Lean passed\n{s}"),
+            Err(e) if self.checked.is_none() => format!("× Lean gave no verdict · {e:#}"),
+            Err(e) => format!("× {e:#}"),
         };
-        self.checked = checked;
-        self.doc.progress.record(&self.doc.lean, checked, vec![]);
+        flow.enter(Stage::Lean);
+        flow.diagnostics = output.clone();
+        if self.checked != Some(true) {
+            flow.error = Some("Check needs attention".into());
+        }
+        flow.attach(&mut self.doc);
         log(output.clone());
         output
     }
@@ -242,16 +309,120 @@ impl Workspace {
         name: &str,
         args: &Value,
         log: &impl Fn(String),
+        hooks: &Hooks<'_>,
     ) -> Result<String> {
         match name {
-            // @arch step spec-chat 60: alt lean_edit or lean_check
+            // @arch step spec-chat 51: alt inspect or advance the workflow
+            // @arch step spec-chat 52: spec::workspace -> spec: inspect, refine or revisit the working copy
+            "workflow_status" => Ok(self.doc.workflow_status().to_string()),
+            "workflow_refine" | "workflow_reinspect" => {
+                log(format!("Workflow · {name}"));
+                let mut input = self.doc.clone();
+                if name == "workflow_reinspect" {
+                    input.progress.reinspect();
+                }
+                if let Some(name) = args["theorem"].as_str() {
+                    ensure!(
+                        input.progress.matches(&input.spec),
+                        "Refresh the changed intent first"
+                    );
+                    ensure!(
+                        input.rows().iter().any(|r| r.goal.theorem == name
+                            && matches!(r.state, progress::State::Open | progress::State::Blocked)),
+                        "Select an open or blocked goal"
+                    );
+                    input.progress.blockers.remove(name);
+                    ensure!(input.next_goal().is_some(), "{}", input.next_step());
+                    input.progress.goals.sort_by_key(|g| g.theorem != name);
+                }
+                let order = self.doc.progress.goals.clone();
+                let mut flow = Workflow::resume(&self.doc);
+                let result = evaluate_with(
+                    g,
+                    Some(hooks.model),
+                    input,
+                    hooks.context.to_owned(),
+                    log,
+                    |_| {},
+                    |s| {
+                        flow.enter(s);
+                        (hooks.stage)(s)
+                    },
+                )
+                .await;
+                let out = match result {
+                    Ok(out) => out,
+                    Err(e) => {
+                        flow.error = Some(format!("{e:#}"));
+                        flow.attach(&mut self.doc);
+                        return Err(e);
+                    }
+                };
+                self.doc.apply_outcome(&out);
+                if args["theorem"].is_string() {
+                    self.doc.progress.goals = order;
+                }
+                self.checked = self.doc.progress.checked(&self.doc.lean);
+                flow.result(&out);
+                flow.attach(&mut self.doc);
+                Ok(json!({"workflow":self.doc.workflow_status(),"lean":self.doc.lean,"diagnostics":out.diagnostics}).to_string())
+            }
+            "workflow_link" => {
+                log("Workflow · link theorem".into());
+                (hooks.stage)(Stage::Bindings);
+                self.link_goal(args)?;
+                let mut flow = Workflow::resume(&self.doc);
+                flow.enter(Stage::Bindings);
+                let result = self.check(g, log, hooks, flow).await;
+                Ok(format!("{result}\n{}", self.doc.workflow_status()))
+            }
+            // @arch step spec-chat 54: else local output requested
+            // @arch step spec-chat 55: spec::workspace -> spec::native: audit and lower or build
+            "workflow_output" => {
+                log("Workflow · local audit".into());
+                let target = match args["target"].as_str() {
+                    Some("lower") => native::Target::C,
+                    Some("build") => native::Target::Binary,
+                    _ => anyhow::bail!("expected lower or build"),
+                };
+                let mut flow = Workflow::begin();
+                flow.pending = Some(target);
+
+                let result = native::build(hooks.path, &self.doc, target, |s| {
+                    flow.enter(s);
+                    (hooks.stage)(s)
+                })
+                .await;
+
+                match result {
+                    Ok(receipt) => {
+                        log(format!(
+                            "Local output · {}",
+                            receipt.product(hooks.path).display()
+                        ));
+                        flow.output = Some(receipt);
+                    }
+                    Err(e) => {
+                        log(format!("× Local output · {e:#}"));
+                        flow.error = Some(format!("{e:#}"));
+                    }
+                }
+                flow.attach(&mut self.doc);
+                let mut status = self.doc.workflow_status();
+                if let Some(output) = self.doc.current_flow().and_then(|w| w.output.as_ref()) {
+                    status["product"] = json!(output.product(hooks.path));
+                }
+                Ok(status.to_string())
+            }
+            // @arch step spec-chat 60: else lean_edit, lean_check or workflow_link
             "lean_edit" => {
                 let before = self.doc.lean.clone();
+                (hooks.stage)(Stage::Inspect);
                 log("Lean edit".into());
                 let recheck = self.edit_lean(&edits(args)?)?;
                 log(format!("Change\n{}", diff(&before, &self.doc.lean)));
                 let result = if recheck {
-                    self.check(g, log).await
+                    self.check(g, log, hooks, Workflow::resume(&self.doc)).await
                 } else {
                     let s = "✓ Links updated · the previous check still applies";
                     log(s.into());
@@ -263,6 +434,7 @@ impl Workspace {
             // @arch step spec-chat 65: spec::workspace -> spec::workspace: change the copy, and list links to review
             "intent_edit" => {
                 let before = self.doc.spec.clone();
+                (hooks.stage)(Stage::Prepare);
                 log("Intent edit".into());
                 self.edit_intent(&edits(args)?)?;
                 log(format!(
@@ -293,6 +465,7 @@ impl Workspace {
                 Ok(format!("Intent updated.{broken}\n\n{}", self.report()))
             }
             "intent_link" => {
+                (hooks.stage)(Stage::Bindings);
                 log("Intent link".into());
                 let done = self.link(args)?;
                 log(format!("✓ {done}"));
@@ -301,7 +474,9 @@ impl Workspace {
             "lean_check" => match args["code"].as_str() {
                 None => {
                     log("03  Lean · whole file".into());
-                    Ok(tools::clip(self.check(g, log).await))
+                    Ok(tools::clip(
+                        self.check(g, log, hooks, Workflow::resume(&self.doc)).await,
+                    ))
                 }
                 Some(code) => {
                     // Positions here do not refer to the open file.
@@ -334,7 +509,10 @@ impl Workspace {
 
 // @arch node: Answer a chat message, editing the document if asked
 // @arch sequence spec-chat: Asking Ergo to change the spec
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn chat(
+    path: &Path,
+    stage: impl Fn(Stage) + Sync,
     doc: Document,
     checked: Option<bool>,
     context: String,
@@ -348,7 +526,10 @@ pub(super) async fn chat(
         .into_iter()
         .find(|m| m.id == MODEL)
         .context("ergo-1.0 unavailable")?;
-    converse(&g, &m, doc, checked, context, question, log, delta).await
+    converse(
+        &g, &m, doc, checked, context, question, log, delta, path, &stage,
+    )
+    .await
 }
 
 // @arch node: The tool loop: up to 24 rounds that change only the working copy
@@ -362,7 +543,15 @@ async fn converse(
     question: String,
     log: impl Fn(String),
     delta: impl Fn(&str),
+    path: &Path,
+    stage: &(dyn Fn(Stage) + Sync),
 ) -> Result<Answer> {
+    let hooks = Hooks {
+        path,
+        model: m,
+        stage,
+        context: &context,
+    };
     doc.sync();
     let mut active = doc.clone();
     active.retain_active_bindings();
@@ -373,7 +562,7 @@ async fn converse(
     };
     let data = json!({"intent":doc.spec,"lean":doc.lean,"lean_status":status,
         "declarations":impact::outline(&doc),"bindings":active.bindings,
-        "goals":doc.rows(),"next":doc.next_step(),"history":context,"question":question});
+        "workflow":doc.workflow_status(),"goals":doc.rows(),"next":doc.guidance(),"history":context,"question":question});
     let mut messages = vec![
         json!({"role":"system","content":format!("{}\n{}",include_str!("chat.txt"),crate::nix::PROMPT)}),
         json!({"role":"user","content":data.to_string()}),
@@ -413,7 +602,7 @@ async fn converse(
                 messages.push(json!({"role":"assistant","content":r.text,"tool_calls":calls}));
                 for c in r.calls {
                     let result = match serde_json::from_str::<Value>(&c.arguments) {
-                        Ok(args) => w.call(g, &c.name, &args, &log).await,
+                        Ok(args) => w.call(g, &c.name, &args, &log, &hooks).await,
                         Err(_) => Err(anyhow::anyhow!("invalid tool arguments")),
                     };
                     let mut output = result.unwrap_or_else(|e| {
@@ -534,6 +723,12 @@ mod tests {
 
     /// A scripted gateway: each model request consumes one reply.
     async fn run(replies: Vec<Value>) -> Result<(Answer, Vec<Value>, Vec<String>)> {
+        scripted(workspace(), replies).await
+    }
+    async fn scripted(
+        w: Workspace,
+        replies: Vec<Value>,
+    ) -> Result<(Answer, Vec<Value>, Vec<String>)> {
         use axum::{extract::State, routing::post, Router};
         type Shared = Arc<Mutex<(std::vec::IntoIter<Value>, Vec<Value>)>>;
         async fn infer(State(s): State<Shared>, body: String) -> impl axum::response::IntoResponse {
@@ -568,7 +763,6 @@ mod tests {
             serde_json::from_value(json!({"id":"test","window":200000,"max_output":1000,
             "price":{"input":1,"output":1,"cache_read":1,"cache_write":1}}))?;
         let logs = Mutex::new(vec![]);
-        let w = workspace();
         let answer = converse(
             &g,
             &m,
@@ -578,6 +772,8 @@ mod tests {
             "fix it".into(),
             |s| logs.lock().unwrap().push(s),
             |_| {},
+            &dir.path().join("test.spec.json"),
+            &|_| {},
         )
         .await;
         server.abort();
@@ -657,11 +853,120 @@ mod tests {
         ])
         .await?;
         assert_eq!(a.doc.spec, "∀ runs, exit with 1 status");
-        assert_eq!(a.checked, Some(true));
+        assert_eq!(a.checked, None);
         assert!(a.review.unwrap().contains("`0 status` is now `1 status`"));
         let told = seen[2]["messages"][5]["content"].as_str().unwrap();
         assert!(told.contains("`0 status` is now `1 status`"), "{told}");
         assert!(a.doc.lean.contains("-- @spec 1 status"));
+        Ok(())
+    }
+
+    fn ready() -> Result<Workspace> {
+        let mut w = workspace();
+        w.doc.lean = "def code := 0".into();
+        w.doc.progress = progress::Progress::propose(
+            &w.doc.spec,
+            r#"[{"phrase":"0 status","property":"returns zero","theorem":"zero_status"}]"#,
+        )?;
+        w.doc.progress.record(&w.doc.lean, Some(true), vec![]);
+        w.doc.sync();
+        w.checked = Some(true);
+        w.original = w.doc.clone();
+        Ok(w)
+    }
+
+    #[tokio::test]
+    async fn agent_recovers_a_missing_theorem_and_offers_the_pending_output() -> Result<()> {
+        let w = ready()?;
+        let (a, seen, _) = scripted(
+            w,
+            vec![
+                call("workflow_output", json!({"target":"lower"})),
+                call("workflow_status", json!({})),
+                call("workflow_refine", json!({"theorem":"zero_status"})),
+                say("theorem zero_status : code = 0 := by -- @spec 0 status\n  rfl"),
+                say("Checked."),
+            ],
+        )
+        .await?;
+        assert_eq!(a.doc.rows()[0].state, progress::State::Checked);
+        assert_eq!(a.doc.action(), Action::Lower);
+        assert_eq!(
+            a.doc.current_flow().unwrap().stages,
+            [Stage::Prepare, Stage::Proof, Stage::Lean, Stage::Review]
+        );
+        let state: Value =
+            serde_json::from_str(seen[1]["messages"][3]["content"].as_str().unwrap())?;
+        assert_eq!(state["next_stage"], "Proof");
+        assert_eq!(state["pending"], "C");
+        assert!(state["error"]
+            .as_str()
+            .unwrap()
+            .contains("No linked theorem"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn intent_edit_revisits_source_links_and_lean_before_proof() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.lean = "def code := 0 -- @spec 0 status".into();
+        w.doc.sync();
+        w.original = w.doc.clone();
+        let (a,seen,_) = scripted(w,vec![
+            call("intent_edit",json!({"edits":[{"old":"∀ runs","new":"∀ valid runs"}],"reason":"scope"})),
+            call("workflow_status",json!({})),
+            call("workflow_reinspect",json!({})),
+            say(r#"[{"phrase":"0 status","theorem":"zero_status","property":"zero on valid runs"}]"#),
+            say("The definition always returns zero."),
+            say("Reviewed.")
+        ]).await?;
+        let stale: Value =
+            serde_json::from_str(seen[2]["messages"][5]["content"].as_str().unwrap())?;
+        assert_eq!(stale["next_stage"], "Prepare");
+        assert_eq!(stale["goals"][0]["state"], "stale");
+        let review: Value =
+            serde_json::from_str(seen[4]["messages"][1]["content"].as_str().unwrap())?;
+        assert_eq!(review["lean"], a.doc.lean);
+        assert_eq!(review["bindings"][0]["exact"], "0 status");
+        assert_eq!(
+            a.doc.current_flow().unwrap().stages,
+            [
+                Stage::Prepare,
+                Stage::Properties,
+                Stage::Inspect,
+                Stage::Bindings,
+                Stage::Preflight,
+                Stage::Lean,
+                Stage::Review
+            ]
+        );
+        assert_eq!(a.doc.route(), Stage::Proof);
+        assert_eq!(a.checked, Some(true));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn link_an_existing_lemma_without_renaming_or_trusting_a_definition() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.lean.push_str("\nlemma existing : code = 0 := rfl");
+        w.original = w.doc.clone();
+        let original = w.doc.lean.clone();
+        let (a, seen, _) = scripted(
+            w,
+            vec![
+                call("workflow_link", json!({"theorem":"zero_status","line":1})),
+                call("workflow_link", json!({"theorem":"zero_status","line":2})),
+                say("Linked."),
+            ],
+        )
+        .await?;
+        assert!(seen[1]["messages"][3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("named theorem"));
+        assert_eq!(a.doc.lean, original);
+        assert_eq!(a.doc.rows()[0].goal.theorem, "existing");
+        assert_eq!(a.doc.rows()[0].state, progress::State::Checked);
         Ok(())
     }
 }

@@ -1,4 +1,4 @@
-// @arch module ui: Draw the chat: replies, tool groups, composer and footer
+// @arch module ui: Render Markdown in chat and specification reviews and distinguish local shell commands from agent prompts
 use super::{
     highlight,
     input::MenuType,
@@ -22,10 +22,69 @@ fn human(n: u64) -> String {
     }
 }
 
-pub(crate) fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: usize) {
+/// How to color the lines of a fenced block.
+enum Fence {
+    Plain,
+    Lean(highlight::LeanState),
+    Diff(Diff),
+}
+
+/// Colors a unified diff. The old and new text are tokenized separately, so a removed
+/// block comment does not change the colors of the code that replaced it.
+#[derive(Default)]
+struct Diff {
+    lean: bool,
+    old: highlight::LeanState,
+    new: highlight::LeanState,
+}
+
+impl Diff {
+    fn row(&mut self, text: &str, th: &Theme) -> Line<'static> {
+        let plain = th.base().bg(th.panel);
+        if text.starts_with("@@") {
+            // Lines between hunks are missing, so no comment can be carried over.
+            self.old = Default::default();
+            self.new = Default::default();
+            return Line::styled(format!(" {text}"), plain.fg(th.muted));
+        }
+        let (mark, ink) = match text.chars().next() {
+            Some('+') => ("+", Some(th.good)),
+            Some('-') => ("-", Some(th.bad)),
+            Some(' ') => (" ", None),
+            _ => ("", None),
+        };
+        let code = &text[mark.len()..];
+        let style = ink.map_or(plain, |ink| th.base().bg(th.tint(ink)));
+        let marked = ink.map_or(style, |ink| style.fg(ink));
+        let mut row = Line::from(Span::styled(format!(" {mark}"), marked.bold())).style(style);
+        if self.lean {
+            let state = if mark == "-" {
+                &mut self.old
+            } else {
+                &mut self.new
+            };
+            row.spans
+                .extend(highlight::highlight(code, state, th, style));
+            if ink.is_none() {
+                highlight::highlight(code, &mut self.old, th, style);
+            }
+        } else {
+            row.push_span(Span::styled(code.to_owned(), marked));
+        }
+        row
+    }
+}
+
+/// Draw a reply or log entry. `lean_diff` says that its diff blocks change Lean source.
+pub(crate) fn answer(
+    lines: &mut Vec<Line<'_>>,
+    text: &str,
+    th: &Theme,
+    width: usize,
+    lean_diff: bool,
+) {
     let mut line = Line::raw(" ");
     let mut block = None;
-    let mut source = highlight::LeanState::default();
     for (s, math) in latex::segments(text) {
         let mut parts = s.split('\n').peekable();
         while let Some(part) = parts.next() {
@@ -35,8 +94,16 @@ pub(crate) fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: u
                 block = if block.is_some() {
                     None
                 } else {
-                    source = highlight::LeanState::default();
-                    Some(highlight::is_lean(lang, parts.peek().copied()))
+                    Some(if lang.trim().eq_ignore_ascii_case("diff") {
+                        Fence::Diff(Diff {
+                            lean: lean_diff,
+                            ..Default::default()
+                        })
+                    } else if highlight::is_lean(lang, parts.peek().copied()) {
+                        Fence::Lean(Default::default())
+                    } else {
+                        Fence::Plain
+                    })
                 };
                 let name = if block.is_some() && !lang.is_empty() {
                     format!("─ {lang} ")
@@ -45,30 +112,55 @@ pub(crate) fn answer(lines: &mut Vec<Line<'_>>, text: &str, th: &Theme, width: u
                 };
                 let rule = "─".repeat(width.saturating_sub(2 + name.chars().count()));
                 line.push_span(Span::styled(format!("{name}{rule}"), th.dim()));
-            } else if let Some(lean) = block {
+            } else if let Some(fence) = &mut block {
                 let st = th.base().bg(th.panel);
                 line.style = st;
-                if lean {
-                    line.spans
-                        .extend(highlight::highlight(part, &mut source, th, st));
-                } else {
-                    line.push_span(Span::styled(part.to_owned(), st));
+                match fence {
+                    Fence::Diff(diff) => line = diff.row(part, th),
+                    Fence::Lean(source) => line
+                        .spans
+                        .extend(highlight::highlight(part, source, th, st)),
+                    Fence::Plain => line.push_span(Span::styled(part.to_owned(), st)),
                 }
             } else {
-                // Preserve unmatched backticks while the model is streaming.
                 let mut rest = part;
-                while let Some((before, after)) = rest.split_once('`') {
-                    let Some((inline, tail)) = after.split_once('`') else {
-                        break;
-                    };
-                    line.push_span(before.to_owned());
-                    line.push_span(Span::styled(
-                        inline.to_owned(),
-                        th.base().fg(th.neural).bg(th.panel),
-                    ));
-                    rest = tail;
+                if line.width() == 1 {
+                    if let Some(body) = part.strip_prefix("- ").or_else(|| part.strip_prefix("* "))
+                    {
+                        line.push_span("• ".fg(th.lean).bold());
+                        rest = body;
+                    } else if let Some(body) = ["# ", "## ", "### ", "#### "]
+                        .iter()
+                        .find_map(|p| part.strip_prefix(p))
+                    {
+                        line.style = th.base().fg(th.neural).bold();
+                        rest = body;
+                    }
                 }
-                line.push_span(rest.to_owned());
+                // Keep unmatched markers visible while the reply is streaming.
+                let mut bold = false;
+                while !rest.is_empty() {
+                    if let Some((code, tail)) =
+                        rest.strip_prefix('`').and_then(|s| s.split_once('`'))
+                    {
+                        let span =
+                            Span::styled(code.to_owned(), th.base().fg(th.neural).bg(th.panel));
+                        line.push_span(if bold { span.bold() } else { span });
+                        rest = tail;
+                    } else if rest.starts_with("**") && (bold || rest[2..].contains("**")) {
+                        bold = !bold;
+                        rest = &rest[2..];
+                    } else {
+                        let end = rest
+                            .char_indices()
+                            .skip(1)
+                            .find(|(i, c)| *c == '`' || (*c == '*' && rest[*i..].starts_with("**")))
+                            .map_or(rest.len(), |(i, _)| i);
+                        let span = Span::raw(rest[..end].to_owned());
+                        line.push_span(if bold { span.bold() } else { span });
+                        rest = &rest[end..];
+                    }
+                }
             }
             if parts.peek().is_some() {
                 lines.push(line);
@@ -137,7 +229,7 @@ impl Composer<'_> {
             .map(|(i, runs)| {
                 let mark = if i > 0 {
                     "   "
-                } else if !self.spec && self.editor.is_shell() {
+                } else if self.editor.is_shell() {
                     " $ "
                 } else {
                     " › "
@@ -156,7 +248,7 @@ impl Composer<'_> {
                         if busy {
                             "working · Esc interrupts"
                         } else {
-                            "ask about your spec or Lean code"
+                            "ask about your spec · ! for the shell"
                         }
                     } else if busy {
                         "working · Esc interrupts · ! for the shell"
@@ -175,7 +267,13 @@ impl Composer<'_> {
             border = border.title(format!(" {mode} "));
         }
         if prompt.width >= 16 && (busy || !self.editor.is_empty()) {
-            let label = if busy { " Stop " } else { " Send " };
+            let label = if busy {
+                " Stop "
+            } else if self.editor.is_shell() {
+                " Run  "
+            } else {
+                " Send "
+            };
             border = border.title(Line::styled(label, th.base().fg(th.neural)).right_aligned());
             pointer.action = Rect::new(prompt.right() - 7, prompt.y, 6, 1);
         }
@@ -280,10 +378,10 @@ pub(crate) fn reply(text: &str, width: usize, open: bool) -> (Vec<Line<'static>>
         ));
     }
     if !folded {
-        answer(&mut lines, text, theme(), width);
+        answer(&mut lines, text, theme(), width, false);
     } else if open {
         let mut body = vec![];
-        answer(&mut body, text, theme(), width.saturating_sub(3));
+        answer(&mut body, text, theme(), width.saturating_sub(3), false);
         lines.extend(indent(body, width));
     }
     (lines, folded)

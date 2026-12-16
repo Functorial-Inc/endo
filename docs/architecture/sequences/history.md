@@ -1,8 +1,25 @@
 # Revisions: open, edit, undo and save
 
-F1 lists projects by history modification time. A new name selects a sibling
+Ctrl+O lists projects by history modification time. A new name selects a sibling
 spec path. Switching loads a fresh desk from that path's history. Pending jobs
 and unsent messages stay with the current project until resolved.
+
+F10 reads the current project's question revisions in order. The selected
+question's child revision supplies the reply, even if the author moved to a
+different branch while waiting. The Agent input recalls prompts from the same
+list. Neither action checks out a revision or sends another branch's log to
+the model. Shell commands stay in the revision log.
+
+A project is hidden from the list while its saved file is missing.
+`Project::archived` works this out from the last export and the path each time,
+so nothing is moved or deleted, and the project returns with its file. A draft
+that was never saved has a blank export and stays listed. When a file is opened
+at a path with no history, `Project::adopt` looks for a hidden project whose last
+export has the same content and renames its database to the new path.
+
+A snapshot captures the initial layout. The local `revision_view` table records
+subsequent tab, split, focus and size changes for that revision. Preview and
+checkout read the same layout. Dragging writes only after the gesture ends.
 
 The database keeps every revision, including unsaved ones. The JSON file is an export of the selected one, and Endo notices when something else changes it.
 
@@ -27,7 +44,7 @@ sequenceDiagram
   %% spec::view::session
   spec__view->>spec__project: record, or amend_typing within 750 ms
   end
-  opt Ctrl+Z, Ctrl+Y or a pick in Ctrl+O
+  opt Ctrl+Z, Ctrl+Y or a pick in Ctrl+H
   %% spec::view::session
   spec__view->>spec__project: checkout(revision)
   %% spec::project::Project::checkout

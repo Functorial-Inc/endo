@@ -1,11 +1,11 @@
 // @arch module core: Export an executable Lean snapshot after a fresh check of its linked theorems
 use super::*;
 
-fn audit(doc: &Document) -> Result<(String, Vec<String>)> {
+pub(super) fn audit(doc: &Document, executable: bool) -> Result<(String, Vec<String>)> {
     progress::validate_source(&doc.lean)?;
     ensure!(
         doc.progress.matches(&doc.spec),
-        "Refine the current intent with Ctrl+R before exporting"
+        "Intent needs current properties · Ctrl+R to revisit the program and links"
     );
     let names: Vec<_> = doc
         .rows()
@@ -20,22 +20,28 @@ fn audit(doc: &Document) -> Result<(String, Vec<String>)> {
         .collect();
     ensure!(
         !names.is_empty(),
-        "Link a named theorem to a proposed property before exporting"
+        "No linked theorem yet · {}",
+        doc.next_step()
     );
     ensure!(
-        doc.declarations()
-            .iter()
-            .any(|d| d.kind == "def" && d.name == "main"),
-        "Add def main : IO Unit to run this program"
+        !executable
+            || doc
+                .declarations()
+                .iter()
+                .any(|d| d.kind == "def" && d.name == "main"),
+        "Add an executable def main to run this program"
     );
-    let mut code = format!("{}\n\n#check (main : IO Unit)\n", doc.lean);
+    let mut code = format!("{}\n\n", doc.lean);
+    if executable {
+        code.push_str("#check main\n");
+    }
     for name in &names {
         code.push_str(&format!("#print axioms {name}\n"));
     }
     Ok((code, names))
 }
 
-fn allowed(report: &str, name: &str) -> bool {
+pub(super) fn allowed(report: &str, name: &str) -> bool {
     let prefix = format!("'{name}' ");
     report.lines().any(|line| {
         let Some((_, body)) = line.split_once(&prefix) else {
@@ -61,7 +67,7 @@ fn allowed(report: &str, name: &str) -> bool {
 pub(super) async fn run(input: &Path, path: &Path) -> Result<()> {
     let bytes = std::fs::read(input)?;
     let doc = Document::parse(&bytes)?;
-    let (code, names) = audit(&doc)?;
+    let (code, names) = audit(&doc, true)?;
     let gateway = Gateway::open(false)?;
     lean::check(&gateway, &doc.lean).await?;
     let report = lean::check(&gateway, &code).await?;
@@ -95,7 +101,7 @@ mod tests {
     #[test]
     fn audit_requires_current_intent_main_and_standard_axioms() {
         let mut doc = Document::parse(include_bytes!("../../examples/partial.spec.json")).unwrap();
-        let (_, names) = audit(&doc).unwrap();
+        let (_, names) = audit(&doc, true).unwrap();
         assert_eq!(names.len(), 2);
         assert!(allowed(
             "'double' depends on axioms: [propext, Quot.sound, Classical.choice]",
@@ -104,9 +110,9 @@ mod tests {
         assert!(!allowed("'double' depends on axioms: [sorryAx]", "double"));
         assert!(!allowed("'other' does not depend on any axioms", "double"));
         doc.spec.push('!');
-        assert!(audit(&doc).is_err());
+        assert!(audit(&doc, true).is_err());
         doc.spec.pop();
         doc.lean = doc.lean.replace("def main", "def demo");
-        assert!(audit(&doc).is_err());
+        assert!(audit(&doc, true).is_err());
     }
 }

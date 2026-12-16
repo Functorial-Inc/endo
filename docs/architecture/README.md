@@ -28,6 +28,7 @@ flowchart LR
   ext_git(["git"]):::external
   ext_handoff(["Restart file"]):::external
   ext_keychain(["macOS Keychain"]):::external
+  ext_lean_tools(["Lean toolchain"]):::external
   ext_ledger(["Spend ledger"]):::external
   ext_packages(["Binary cache"]):::external
   ext_project_shell(["Project shell"]):::external
@@ -69,6 +70,7 @@ flowchart LR
   session --> ext_gateway
   shell --> ext_project_shell
   spec --> ext_dot_endo
+  spec --> ext_lean_tools
   spec --> ext_projects
   spec --> ext_user
   spec --> ext_worktree
@@ -156,6 +158,7 @@ flowchart LR
   spec --> inference
   spec --> lean
   spec --> nix
+  spec --> shell
   spec --> tools
   spec --> tui
   toolchain --> auth
@@ -198,15 +201,16 @@ Draws the terminal and turns keys into actions.
 | [`repl`](../../src/repl.rs) | The Lean REPL: prompts, commands and printed answers |
 | [`repl::line`](../../src/repl/line.rs) | The inline prompt: editing, highlighting and history |
 | [`repl::paint`](../../src/repl/paint.rs) | Styled text as plain SGR escapes |
-| [`spec::view`](../../src/spec/view.rs) | The spec editor: its state, drawing and event loop |
+| [`spec::view`](../../src/spec/view.rs) | Edit a spec and browse the selected project’s workflow and conversation |
 | [`spec::view::controls`](../../src/spec/view/controls.rs) | Keys, buttons, tabs and the pane layout |
+| [`spec::view::diagram`](../../src/spec/view/diagram.rs) | Show live stages, recovery actions and formatted obligations over the editor |
 | [`spec::view::history`](../../src/spec/view/history.rs) | The history window: browse revisions without checking them out |
 | [`spec::view::history::preview`](../../src/spec/view/history/preview.rs) | A revision, or its difference from its parent |
 | [`spec::view::interpret`](../../src/spec/view/interpret.rs) | The dialog that changes the binding of a term |
 | [`spec::view::panels`](../../src/spec/view/panels.rs) | Show intent links, suggestions and the next open property in Checks |
 | [`spec::view::projects`](../../src/spec/view/projects.rs) | Start a named draft or return to a project without mixing revision histories |
-| [`spec::view::resize`](../../src/spec/view/resize.rs) | Draggable borders between panes |
-| [`spec::view::transcript`](../../src/spec/view/transcript.rs) | Fold agent stages and link current checks to source lines |
+| [`spec::view::resize`](../../src/spec/view/resize.rs) | Keep pane proportions separate from transient drag and screen coordinates |
+| [`spec::view::transcript`](../../src/spec/view/transcript.rs) | Browse project conversations and link current checks to source lines |
 | [`tui`](../../src/tui.rs) | The standalone chat: its state and event loop |
 | [`tui::editor`](../../src/tui/editor.rs) | The line editor under every prompt, with no terminal in it |
 | [`tui::editor::keymap`](../../src/tui/editor/keymap.rs) | Emacs and Vim keys for every editor |
@@ -215,7 +219,7 @@ Draws the terminal and turns keys into actions.
 | [`tui::input`](../../src/tui/input.rs) | Keys, commands and completion in the chat |
 | [`tui::latex`](../../src/tui/latex.rs) | TeX math as Unicode |
 | [`tui::pointer`](../../src/tui/pointer.rs) | Mouse input in the chat |
-| [`tui::screen`](../../src/tui/screen.rs) | Draw the chat: replies, tool groups, composer and footer |
+| [`tui::screen`](../../src/tui/screen.rs) | Render Markdown in chat and specification reviews and distinguish local shell commands from agent prompts |
 | [`tui::symbols`](../../src/tui/symbols.rs) | The Lean `\name` abbreviation table |
 | [`tui::theme`](../../src/tui/theme.rs) | Light and dark palettes that follow the system |
 
@@ -236,7 +240,8 @@ Decides what happens: turns, specs, revisions, limits.
 | [`spec::progress`](../../src/spec/progress.rs) | Keep proposed readings of intent separate from the evidence Lean returned |
 | [`spec::rebind`](../../src/spec/rebind.rs) | Change what one phrase means, without replacing the file |
 | [`spec::terms`](../../src/spec/terms.rs) | A tiny classifier for terms the rules do not know |
-| [`spec::workspace`](../../src/spec/workspace.rs) | Let Ergo edit Lean, intent and links in one chat turn |
+| [`spec::workflow`](../../src/spec/workflow.rs) | Keep the actual path through a Lean refinement with its revision |
+| [`spec::workspace`](../../src/spec/workspace.rs) | Give the agent the editor’s refinement, proof, binding and output actions |
 
 ### remote
 
@@ -263,6 +268,8 @@ Touches this machine: files, processes, the ledger.
 | [`auth::creds`](../../src/auth/creds.rs) | Keep one credential per gateway, in the Keychain or a private file |
 | [`mention`](../../src/mention.rs) | Complete @paths and attach their contents |
 | [`shell`](../../src/shell.rs) | Run a command in the project, and stop all of it on cancel |
+| [`spec::artifacts`](../../src/spec/artifacts.rs) | Publish immutable, revision-specific files beside a portable spec |
+| [`spec::native`](../../src/spec/native.rs) | Lower audited Lean definitions to runtime C and optionally link a host executable |
 | [`spec::project`](../../src/spec/project.rs) | Every revision of a spec, in a private SQLite database |
 | [`toolchain`](../../src/toolchain.rs) | Bootstrap a private Nix store without installing a system profile |
 | [`tools`](../../src/tools.rs) | The tools the model may call, confined to the working directory |
@@ -327,6 +334,7 @@ The pages are compiled into [one interactive file](../architecture.html). `AGENT
 - [Authenticated request and token rotation](sequences/request.md)
 - [Reloading Endo with /restart](sequences/restart.md)
 - [Asking Ergo to change the spec](sequences/spec-chat.md)
+- [Running a local command from Spec chat](sequences/spec-shell.md)
 - [One agent turn](sequences/turn.md)
 - [Updating Endo](sequences/update.md)
 
@@ -338,6 +346,7 @@ The pages are compiled into [one interactive file](../architecture.html). `AGENT
 - [Conversation protocol](states/protocol.md)
 - [Checker package in the Nix service](states/verifier-package.md)
 - [Vim modes](states/vim.md)
+- [Following a Lean refinement](states/workflow.md)
 
 **Modules and call graphs**
 

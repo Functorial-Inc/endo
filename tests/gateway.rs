@@ -158,9 +158,7 @@ impl State {
                 assert_eq!(bearer(), "Bearer second");
                 let req: Value = serde_json::from_str(&body).unwrap();
                 if req["code"]
-                    == format!(
-                        "{CORE}\n\n{PROOF}\n\n#check (main : IO Unit)\n#print axioms zero_eq\n"
-                    )
+                    == format!("{CORE}\n\n{PROOF}\n\n#check main\n#print axioms zero_eq\n")
                 {
                     return json!({"failed":false,"end":"done","messages":[{"severity":"info","text":"'zero_eq' does not depend on any axioms"}]}).to_string().into_response();
                 }
@@ -268,6 +266,18 @@ async fn login_refresh_inference_lean_logout() {
     assert!(output.status.success());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["compiled"], true);
+    assert_eq!(
+        report["document"]["workflow"]["stages"],
+        json!([
+            "Prepare",
+            "Properties",
+            "Synthesis",
+            "Preflight",
+            "Proof",
+            "Lean",
+            "Review"
+        ])
+    );
     assert_eq!(report["goals"][0]["state"], "checked");
     assert_eq!(report["goals"][1]["state"], "clarify");
     assert_eq!(

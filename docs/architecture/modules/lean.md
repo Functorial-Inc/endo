@@ -54,6 +54,7 @@ flowchart LR
 | [`lean::env_key`](../../../src/lean.rs) | The Lean environment: flag, LEAN_ENV or the default |
 | [`lean::check`](../../../src/lean.rs) | Compile one file. A failure or a `sorry` is an error |
 | [`lean::evaluate`](../../../src/lean.rs) | Post the file, waiting while every worker is busy |
-| [`lean::diagnostics`](../../../src/lean.rs) | Render messages, and decide whether the check failed |
+| [`lean::MemoryStop`](../../../src/lean.rs) | Distinguish a remote memory stop from an error in the Lean source |
+| [`lean::diagnostics`](../../../src/lean.rs) | Render diagnostics and retain the worker's memory stop as a typed error |
 | [`lean::new_failures`](../../../src/lean.rs) | Failures an edit added, ignoring moved lines |
 <!-- arch:end items -->

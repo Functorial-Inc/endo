@@ -12,7 +12,7 @@
 | [`tui::latex`](../../../src/tui/latex.rs) | ui | TeX math as Unicode |
 | [`tui::pointer`](../../../src/tui/pointer.rs) | ui | Mouse input in the chat |
 | [`tui::restart`](../../../src/tui/restart.rs) | local | Hand the conversation to a new executable |
-| [`tui::screen`](../../../src/tui/screen.rs) | ui | Draw the chat: replies, tool groups, composer and footer |
+| [`tui::screen`](../../../src/tui/screen.rs) | ui | Render Markdown in chat and specification reviews and distinguish local shell commands from agent prompts |
 | [`tui::symbols`](../../../src/tui/symbols.rs) | ui | The Lean `\name` abbreviation table |
 | [`tui::theme`](../../../src/tui/theme.rs) | ui | Light and dark palettes that follow the system |
 <!-- arch:end files -->

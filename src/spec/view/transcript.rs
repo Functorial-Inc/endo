@@ -1,4 +1,4 @@
-// @arch module ui: Fold agent stages and link current checks to source lines
+// @arch module ui: Browse project conversations and link current checks to source lines
 use super::*;
 
 fn stage(msg: &str) -> Option<&'static str> {
@@ -68,7 +68,11 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
                 ));
             }
             if let Some(last) = messages.get(i - 1) {
-                if last.starts_with("×") {
+                if last.starts_with("× Lean gave no verdict")
+                    && last.contains("Lean ended early (memory)")
+                {
+                    title.push_str(" · remote memory limit");
+                } else if last.starts_with("×") {
                     title.push_str(" · failed");
                 } else if last.starts_with("✓") {
                     title.push_str(" · passed");
@@ -103,7 +107,159 @@ fn diagnostic(line: &mut Line) -> Option<Hit> {
     Some(Hit::Diagnostic(row.checked_sub(1)?, col))
 }
 
+// @arch node: Browse saved questions across branches without adding them to the current model context
+pub(super) struct Conversation {
+    questions: Vec<(i64, String)>,
+    selected: usize,
+    reply: Vec<String>,
+    scroll: u16,
+    page: u16,
+}
+
+impl Conversation {
+    pub fn open(project: &Project) -> Result<Self> {
+        let questions = project.chat_prompts()?;
+        let mut chat = Self {
+            selected: questions.len().saturating_sub(1),
+            questions,
+            reply: vec![],
+            scroll: 0,
+            page: 1,
+        };
+        chat.refresh(project)?;
+        Ok(chat)
+    }
+    pub fn refresh(&mut self, project: &Project) -> Result<()> {
+        if let Some((id, _)) = self.questions.get(self.selected) {
+            self.reply = project.chat_reply(*id)?;
+        }
+        Ok(())
+    }
+}
+
 impl Desk {
+    pub(super) fn load_prompts(&mut self, project: &Project) -> Result<()> {
+        let history = &mut self.editors[2].hist;
+        *history = project
+            .chat_prompts()?
+            .into_iter()
+            .map(|(_, q)| q)
+            .collect();
+        history.dedup();
+        Ok(())
+    }
+
+    pub(super) fn chat_history(&mut self, f: &mut Frame) {
+        let [body, buttons] = self.modal_frame(f, " ◆  PROJECT CHAT · ALL BRANCHES ");
+        let t = theme();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        self.buttons(
+            f,
+            buttons,
+            &[
+                (" Esc Close ", key(KeyCode::Esc)),
+                (" ↑ Older ", key(KeyCode::Up)),
+                (" ↓ Newer ", key(KeyCode::Down)),
+                (" PgUp ", key(KeyCode::PageUp)),
+                (" PgDn ", key(KeyCode::PageDown)),
+                (" Home First ", key(KeyCode::Home)),
+                (" End Latest ", key(KeyCode::End)),
+            ],
+        );
+        let c = self.conversation.as_mut().unwrap();
+        let Some((id, question)) = c.questions.get(c.selected) else {
+            f.render_widget(
+                Paragraph::new("No chat yet. Press Esc, then Ctrl+J to ask a question.")
+                    .style(t.dim()),
+                body,
+            );
+            return;
+        };
+        let mut lines = vec![
+            Line::from(format!(
+                " {}   ·   {} of {}   ·   revision {id}",
+                self.project_name,
+                c.selected + 1,
+                c.questions.len()
+            ))
+            .fg(t.muted),
+            Line::default(),
+        ];
+        lines.extend(screen::user_message(question));
+        lines.push(Line::default());
+        if c.reply.is_empty() {
+            lines.push(" No saved reply yet".fg(t.muted).into());
+        }
+        for msg in &c.reply {
+            if let Some(text) = msg.strip_prefix("Ergo\n") {
+                lines.push(" ◆ Agent".fg(t.neural).bold().into());
+                screen::answer(&mut lines, text, t, body.width.into(), false);
+            } else {
+                lines.extend(
+                    msg.lines().map(|s| {
+                        Line::from(s).fg(if msg.starts_with('×') { t.bad } else { t.lean })
+                    }),
+                );
+            }
+        }
+        let pane = Paragraph::new(lines)
+            .style(t.base())
+            .wrap(Wrap { trim: false });
+        c.page = body.height.saturating_sub(1).max(1);
+        c.scroll = c.scroll.min(
+            pane.line_count(body.width)
+                .saturating_sub(body.height as usize)
+                .min(u16::MAX as usize) as u16,
+        );
+        f.render_widget(pane.scroll((c.scroll, 0)), body);
+    }
+
+    pub(super) fn chat_history_event(&mut self, event: Event, project: &Project) -> Result<()> {
+        let c = self.conversation.as_mut().unwrap();
+        let last = c.questions.len().saturating_sub(1);
+        let next = match event {
+            Event::Key(k) if k.kind != KeyEventKind::Release => match k.code {
+                KeyCode::Esc | KeyCode::F(10) => {
+                    self.conversation = None;
+                    return Ok(());
+                }
+                KeyCode::Up | KeyCode::Left => c.selected.saturating_sub(1),
+                KeyCode::Down | KeyCode::Right => (c.selected + 1).min(last),
+                KeyCode::Home => 0,
+                KeyCode::End => last,
+                KeyCode::PageUp => {
+                    c.scroll = c.scroll.saturating_sub(c.page);
+                    return Ok(());
+                }
+                KeyCode::PageDown => {
+                    c.scroll = c.scroll.saturating_add(c.page);
+                    return Ok(());
+                }
+                _ => return Ok(()),
+            },
+            Event::Mouse(m) => {
+                match m.kind {
+                    MouseEventKind::ScrollUp => c.scroll = c.scroll.saturating_sub(3),
+                    MouseEventKind::ScrollDown => c.scroll = c.scroll.saturating_add(3),
+                    MouseEventKind::Down(MouseButton::Left)
+                        if !self.modal.contains((m.column, m.row).into()) =>
+                    {
+                        self.conversation = None
+                    }
+                    _ => {}
+                }
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        if next != c.selected {
+            c.selected = next;
+            c.scroll = 0;
+            c.refresh(project)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn toggle_log(&mut self, i: usize) {
         if !self.expanded.insert(i) {
             self.expanded.remove(&i);
@@ -212,6 +368,7 @@ impl Desk {
                             tail,
                             t,
                             usize::from(inner.width).saturating_sub(if nested { 3 } else { 0 }),
+                            messages[index] == "Lean edit",
                         );
                     }
                     entry
@@ -282,6 +439,44 @@ mod tests {
             .map(|c| c.symbol())
             .collect()
     }
+    #[test]
+    fn chat_browser_and_recall_preserve_draft_and_branch_context() -> Result<()> {
+        let mut d = Desk {
+            focus: 2,
+            ..Default::default()
+        };
+        d.areas[2] = Rect::new(0, 0, 90, 5);
+        let base = d.snapshot("");
+        let mut p = Project::new(Path::new("demo"), &base)?;
+        for question in ["First", "Second"] {
+            let mut turn = base.clone();
+            turn.logs.push(format!("› {question}"));
+            let q = p.record(1, "You · chat", &turn, false)?;
+            turn.logs.push(format!("Ergo\n**{question}** reply"));
+            p.record(q, "Ergo · reply", &turn, false)?;
+        }
+        d.load_prompts(&p)?;
+        d.editors[2].set("my draft");
+        d.edit(KeyCode::Up, None);
+        assert_eq!(d.editors[2].string(), "Second");
+        d.edit(KeyCode::Down, None);
+        assert_eq!(d.editors[2].string(), "my draft");
+        d.conversation = Some(Conversation::open(&p)?);
+        let mut term = Terminal::new(TestBackend::new(100, 25))?;
+        term.draw(|f| d.chat_history(f))?;
+        assert!(screen(&term).contains("Second reply"));
+        let key = |k| Event::Key(KeyEvent::new(k, KeyModifiers::NONE));
+        d.chat_history_event(key(KeyCode::Up), &p)?;
+        term.draw(|f| d.chat_history(f))?;
+        assert!(screen(&term).contains("First reply") && !screen(&term).contains("Second reply"));
+        d.chat_history_event(key(KeyCode::Esc), &p)?;
+        assert!(d.conversation.is_none());
+        assert_eq!(p.head, 1);
+        assert_eq!(d.snapshot("").context(), base.context());
+        assert_eq!(d.editors[2].string(), "my draft");
+        Ok(())
+    }
+
     #[test]
     fn checks_distinguish_open_and_stale_from_checked() -> Result<()> {
         let mut d = Desk::default();
@@ -365,6 +560,46 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn diffs_color_changes_and_lean_syntax() -> Result<()> {
+        let t = theme();
+        let diff = "```diff\n@@ -1,3 +1,3 @@\n /- note -/\n-def x := 1 /- old\n+def x := 2\n def y := 3\n```";
+        for (stage, lean) in [("Lean edit", true), ("Intent edit", false)] {
+            let mut d = Desk::default();
+            d.log(stage);
+            d.log(format!("Change\n{diff}"));
+            d.expanded.insert(0);
+            let mut term = Terminal::new(TestBackend::new(70, 32))?;
+            term.draw(|f| d.draw(f, &[], false))?;
+            let buffer = term.backend().buffer();
+            // Find a row by its text, and return its cells from there on.
+            let find = |text: &str| {
+                buffer
+                    .content
+                    .chunks(70)
+                    .find_map(|row| {
+                        let s: Vec<_> = row.iter().map(|c| c.symbol()).collect();
+                        (0..70)
+                            .find(|&x| s[x..].concat().starts_with(text))
+                            .map(|x| &row[x..])
+                    })
+                    .unwrap()
+            };
+            for (row, ink) in [("-def x := 1", t.bad), ("+def x := 2", t.good)] {
+                let cells = find(row);
+                assert_eq!(cells[0].fg, ink);
+                assert_eq!(cells[1].fg, if lean { t.kw } else { ink });
+                assert_eq!(cells[10].fg, if lean { t.num } else { ink });
+                assert!(cells[..11].iter().all(|c| c.bg == t.tint(ink)));
+            }
+            // The comment opened by the removed line does not reach the new text.
+            let same = find("def y := 3");
+            assert_eq!(same[0].fg, if lean { t.kw } else { t.fg });
+            assert_eq!(same[0].bg, t.panel);
+            assert_eq!(find("@@ -1,3")[0].fg, t.muted);
+        }
+        Ok(())
+    }
+    #[test]
     fn diagnostics_link_to_their_lean_position() -> Result<()> {
         let lean = "def a := 1\n\ntheorem b : a = 1 := by\n  skip\n  decide\n\ndef c := 2";
         let log = "× Lean failed\nLean failed\n5:2: error: failed to synthesize\n  Decidable p\n99:7: error: stale";
@@ -422,10 +657,11 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         let mut job = Work {
             base: 1,
-            kind: Job::Chat,
+            kind: Job::Chat(PathBuf::new()),
             state: d.snapshot(""),
             log: vec![],
             partial: String::new(),
+            flow: None,
             rx,
             task: tokio::spawn(std::future::pending()),
         };

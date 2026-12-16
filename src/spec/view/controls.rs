@@ -26,12 +26,13 @@ pub(super) fn normalize(k: KeyEvent) -> KeyEvent {
         };
     }
     match k.code {
+        F(1) => ctrl('o'),
         F(2) => ctrl('t'),
         F(3) => ctrl('u'),
         F(4) => ctrl('k'),
         F(5) => ctrl('r'),
         F(6) => ctrl('d'),
-        F(7) => ctrl('o'),
+        F(7) => ctrl('h'),
         F(8) => ctrl('j'),
         F(9) => ctrl('x'),
         _ => k,
@@ -122,8 +123,9 @@ impl Desk {
                 a,
                 &[
                     (" ^R Refine ", ctrl('r')),
+                    (" ^V Workflow ", ctrl('v')),
                     (" ^D Check ", ctrl('d')),
-                    (" ^O History ", ctrl('o')),
+                    (" ^H History ", ctrl('h')),
                     (" ^J Chat ", ctrl('j')),
                     (" ^U Term ", ctrl('u')),
                     (" ^K Bind ", ctrl('k')),
@@ -136,7 +138,7 @@ impl Desk {
                 b,
                 &[
                     (" ^S Save ", ctrl('s')),
-                    (" F1 Projects ", key(KeyCode::F(1))),
+                    (" ^O Open/New ", ctrl('o')),
                     (" ^Z Undo ", ctrl('z')),
                     (" ^Y Redo ", ctrl('y')),
                     (" ^Q Quit ", ctrl('q')),
@@ -278,5 +280,36 @@ fn tab_reveals_lean_and_split_keeps_both_visible() -> Result<()> {
     );
     d.toggle_split();
     assert_eq!(d.bottom, 1);
+    Ok(())
+}
+
+#[test]
+fn project_and_history_shortcuts_match_the_toolbar() -> Result<()> {
+    let mut desk = Desk::default();
+    let mut terminal = Terminal::new(ratatui::backend::TestBackend::new(100, 30))?;
+    terminal.draw(|f| desk.draw(f, &[], false))?;
+    for (alias, shortcut, label) in [(1, 'o', "^O Open/New"), (7, 'h', "^H History")] {
+        assert_eq!(normalize(key(KeyCode::F(alias))), ctrl(shortcut));
+        let row = desk
+            .hits
+            .iter()
+            .find_map(|(area, hit)| {
+                if !matches!(hit,Hit::Key(k) if *k==ctrl(shortcut)) {
+                    return None;
+                }
+                let text: String = (area.x..area.right())
+                    .map(|x| terminal.backend().buffer()[(x, area.y)].symbol())
+                    .collect();
+                (text.trim() == label).then_some(*area)
+            })
+            .expect("toolbar shortcut");
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: row.x,
+            row: row.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(desk.input(click), Event::Key(ctrl(shortcut)));
+    }
     Ok(())
 }

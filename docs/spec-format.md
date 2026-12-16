@@ -63,12 +63,13 @@ save. Other programs should read them, and leave writing them to Endo.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | integer | 1 for plain documents, 2 with progress. Absent before Endo 0.16.9 |
+| `version` | integer | 1 for plain documents, 2 with progress, 3 with a workflow. Absent before Endo 0.16.9 |
 | `id` | string | A name chosen by the author. May be empty |
 | `spec` | string | The intent. Required |
 | `lean` | string | One standalone Lean 4 file. May be empty |
 | `bindings` | array | The links, ordered by `start`. Absent when there are none |
-| `progress` | object | Proposals and last check, present in version 2 |
+| `progress` | object | Proposals and last remote check in versions 2 and 3 |
+| `workflow` | object | Last refinement, check, lowering or build in version 3 |
 
 Endo refuses a file with a higher `version` than it knows. It drops fields it
 does not know when it saves.
@@ -82,22 +83,50 @@ unique `theorem` name or a `question`. Optional `blockers` maps theorem
 names to reasons for deferring a proof. Chat can address them while
 refinement continues with independent properties.
 
+Optional `inspection` pairs the source digest with a review of the existing
+program and its bindings. The editor hides these notes when intent or source
+changes. Review notes provide guidance and carry no proof evidence.
+
 Optional `evidence` records the SHA-256 `lean_hash`, environment key `env`,
 whole-file verdict `compiled` and one-based lines accepted in a `subset`
-after a failure. A changed intent makes the proposals stale. Changed Lean
+after a failure. A worker memory stop records `end` as `memory`, `compiled` as
+`null` and an empty subset. A changed intent makes the proposals stale. Changed Lean
 or a different environment invalidates the verdict. A checked row needs
 a unique named theorem or lemma linked to the exact phrase. The author
 still decides whether its statement covers the requirement. A cached
 verdict is editable data. Export checks the source again, requires
-`main : IO Unit` and at least one linked theorem, and inspects those
+at least one linked theorem and inspects those
 theorems' axiom reports for dependencies beyond `propext`, `Quot.sound`
-and `Classical.choice`. Other proposals can remain open. Export neither
+and `Classical.choice`. A native executable also requires `main`. Other proposals can remain open. Export neither
 runs the code nor guarantees that the IO wrapper implements the intent.
 
 For one headless refinement, pipe a spec to `endo spec --batch`. The JSON
 report includes derived `goals`, a suggested `next` step, diagnostics and a
 complete `document` for the next round. A clarification-only round has no
 compiler evidence. A successful process exit indicates a report was produced.
+
+## Workflow and local files
+
+The workflow records stages visited, a snapshot digest, claim outcomes, diagnostics
+and an optional error. Optional `pending` records a requested `C` or `Binary`
+output during recovery. A successful build or an intent edit clears it.
+The digest covers intent, source, bindings, progress and
+Lean environment. A changed digest hides earlier results in the diagram. A local
+build also records the relative directory name, audited theorems, binary flag
+and manifest digest. The remote checker keeps its own evidence.
+
+Saving or synchronizing a spec and completing a refinement publish a snapshot
+in `<spec>.artifacts/<digest>/`. The digest covers the document and environment.
+Each directory contains intent.md, obligations.json, manifest.json and Main.lean
+when source exists. Treat these files as private. Edit the spec itself. Endo
+refuses to overwrite modified copies. The portable JSON remains authoritative.
+The history proof covers JSON replacement and database writes. A failed save
+can leave a complete unreferenced artifact directory.
+
+Local builds under `<spec>.artifacts/builds/` retain exact source, emitted C,
+axiom diagnostics and a manifest with hashes and open obligations. Keep the
+directory beside the spec when moving it. Build accepts partial coverage.
+Check the statements and remaining obligations before relying on a result.
 
 ## Link
 
@@ -193,7 +222,15 @@ did not see: one whose phrase is no longer at its offsets loses its `line`.
 The JSON file holds the current version only. The project database, one SQLite
 file per spec path in `~/.endo/projects/`, holds every revision. Each revision
 stores the whole document, so undo and checkout restore the links with the text
-they belong to. The history preview in **Ctrl+O** shows how links changed.
+they belong to. The history preview in **Ctrl+H** shows how links changed.
+The database also remembers each revision’s last tab, focused editor, Lean
+split and pane sizes. Adjusting the layout leaves the JSON and undo stack unchanged.
+
+If a saved JSON file is missing, **Ctrl+O** hides its project and the database
+stays. If you open a file at a path with no history, and its content matches the
+last export of a hidden project, Endo moves that history to the new path. A file
+edited outside Endo after it was moved does not match and starts a new history.
+Neither does a copy, while the original is still in place.
 
 Revisions recorded before version 1 contain only `user` links. Endo derives the
 others from that revision's own text when it reads it, and leaves the stored row

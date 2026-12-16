@@ -1,4 +1,4 @@
-// @arch module ui: Draggable borders between panes
+// @arch module ui: Keep pane proportions separate from transient drag and screen coordinates
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -13,12 +13,7 @@ enum Divider {
 
 #[derive(Default)]
 pub(super) struct Sizes {
-    intent: Option<f32>,
-    rows: Option<f32>,
-    lean: Option<f32>,
-    chat: Option<u16>,
-    history: Option<f32>,
-    history_rows: Option<f32>,
+    pub(super) panes: PaneSizes,
     drag: Option<(Divider, i32)>,
     body: Rect,
     tree: Rect,
@@ -35,26 +30,36 @@ fn extent(ratio: Option<f32>, total: u16, initial: u16, min: u16, other: u16) ->
 }
 
 impl Sizes {
+    pub(super) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
     pub(super) fn layout(&mut self, body: Rect) -> (u16, u16, u16) {
         self.body = body;
         let w = body.width;
         let h = body.height;
         let initial = w - (w / 3).max(24).min(w / 2);
         (
-            extent(self.intent, w, initial, 20, 20),
-            extent(self.rows, h, (f32::from(h) * 0.27).round() as u16, 3, 8),
-            extent(self.lean, w, w / 2, 20, 20),
+            extent(self.panes.intent, w, initial, 20, 20),
+            extent(
+                self.panes.rows,
+                h,
+                (f32::from(h) * 0.27).round() as u16,
+                3,
+                8,
+            ),
+            extent(self.panes.lean, w, w / 2, 20, 20),
         )
     }
     pub(super) fn chat_height(&self, available: u16, auto: u16) -> u16 {
         let min = 3 + u16::from(available >= 7);
-        self.chat
+        self.panes
+            .chat
             .map_or(auto, |h| h.clamp(min, available.saturating_sub(2).max(min)))
     }
     pub(super) fn history(&mut self, body: Rect) -> [Rect; 2] {
         let areas = if body.width < 60 {
             let h = extent(
-                self.history_rows,
+                self.panes.history_rows,
                 body.height,
                 (f32::from(body.height) * 0.35).round() as u16,
                 3,
@@ -63,7 +68,7 @@ impl Sizes {
             Layout::vertical([Constraint::Length(h), Constraint::Fill(1)]).areas(body)
         } else {
             let w = extent(
-                self.history,
+                self.panes.history,
                 body.width,
                 (f32::from(body.width) * 0.38).round() as u16,
                 18,
@@ -173,19 +178,19 @@ impl Desk {
                     Some((distance as f32 / f32::from(total.max(1))).clamp(0., 1.))
                 };
                 match id {
-                    Intent => self.sizes.intent = ratio(m.column, body.x, body.width),
-                    Rows => self.sizes.rows = ratio(m.row, body.y, body.height),
-                    Lean => self.sizes.lean = ratio(m.column, body.x, body.width),
-                    Chat => self.sizes.chat = Some(body.bottom().saturating_sub(m.row)),
+                    Intent => self.sizes.panes.intent = ratio(m.column, body.x, body.width),
+                    Rows => self.sizes.panes.rows = ratio(m.row, body.y, body.height),
+                    Lean => self.sizes.panes.lean = ratio(m.column, body.x, body.width),
+                    Chat => self.sizes.panes.chat = Some(body.bottom().saturating_sub(m.row)),
                     HistoryRows => {
-                        self.sizes.history_rows = ratio(
+                        self.sizes.panes.history_rows = ratio(
                             m.row,
                             self.sizes.tree.y,
                             self.sizes.tree.height + self.preview_area.height,
                         )
                     }
                     History => {
-                        self.sizes.history = ratio(
+                        self.sizes.panes.history = ratio(
                             m.column,
                             self.sizes.tree.x,
                             self.sizes.tree.width + self.preview_area.width,

@@ -25,13 +25,17 @@ pub(super) struct Progress {
     evidence: Option<Evidence>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blockers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    inspection: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Evidence {
     lean_hash: String,
     env: String,
-    compiled: bool,
+    compiled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    end: Option<String>,
     subset: Vec<usize>,
 }
 
@@ -58,6 +62,30 @@ pub(super) struct Row<'a> {
     pub blocker: Option<&'a str>,
 }
 
+impl Row<'_> {
+    pub fn label(&self) -> String {
+        let label = match self.state {
+            State::Clarify => "Question",
+            State::Open => "Open",
+            State::Blocked => "Blocked",
+            State::Review => "Review link",
+            State::Unchecked => "Unchecked",
+            State::Subset => "Subset only",
+            State::Checked => "Lean checked",
+            State::Stale => "Stale",
+        };
+        self.line
+            .map_or_else(|| label.to_owned(), |l| format!("L{l} {label}"))
+    }
+    pub fn detail(&self) -> &str {
+        self.blocker.unwrap_or(if self.goal.theorem.is_empty() {
+            &self.goal.question
+        } else {
+            &self.goal.theorem
+        })
+    }
+}
+
 fn digest(s: &str) -> String {
     format!("{:x}", Sha256::digest(s))
 }
@@ -68,6 +96,24 @@ fn name_ok(s: &str) -> bool {
 }
 
 impl Progress {
+    pub fn reinspect(&mut self) {
+        self.invalidate();
+        self.intent_hash.clear();
+    }
+    pub fn invalidate(&mut self) {
+        self.evidence = None;
+        self.inspection = None;
+        self.blockers.clear();
+    }
+    pub fn inspect(&mut self, lean: &str, notes: String) {
+        self.inspection = Some((digest(lean), notes));
+    }
+    pub fn inspection(&self, lean: &str) -> Option<&str> {
+        self.inspection
+            .as_ref()
+            .filter(|(h, _)| *h == digest(lean))
+            .map(|(_, s)| s.as_str())
+    }
     pub fn empty(&self) -> bool {
         self.goals.is_empty() && self.evidence.is_none()
     }
@@ -115,9 +161,39 @@ impl Progress {
         self.evidence = compiled.map(|compiled| Evidence {
             lean_hash: digest(lean),
             env: lean::env_key(None),
-            compiled,
+            compiled: Some(compiled),
+            end: None,
             subset,
         });
+    }
+    // @arch node: A worker memory stop belongs to this source and environment and carries no verdict
+    pub fn record_result(
+        &mut self,
+        lean: &str,
+        result: &Result<String>,
+        subset: Vec<usize>,
+    ) -> Option<bool> {
+        let verdict = match result {
+            Ok(_) => Some(true),
+            Err(e) if e.to_string().starts_with("Lean failed") => Some(false),
+            Err(e) if e.is::<lean::MemoryStop>() && !self.goals.is_empty() => {
+                self.evidence = Some(Evidence {
+                    lean_hash: digest(lean),
+                    env: lean::env_key(None),
+                    compiled: None,
+                    end: Some("memory".into()),
+                    subset: vec![],
+                });
+                return None;
+            }
+            Err(_) => None,
+        };
+        self.record(lean, verdict, subset);
+        verdict
+    }
+    pub fn memory_stop(&self, lean: &str) -> bool {
+        self.current(lean)
+            .is_some_and(|e| e.end.as_deref() == Some("memory"))
     }
     fn current(&self, lean: &str) -> Option<&Evidence> {
         self.evidence
@@ -125,7 +201,7 @@ impl Progress {
             .filter(|e| e.env == lean::env_key(None) && e.lean_hash == digest(lean))
     }
     pub fn checked(&self, lean: &str) -> Option<bool> {
-        self.current(lean).map(|e| e.compiled)
+        self.current(lean).and_then(|e| e.compiled)
     }
 }
 
@@ -170,7 +246,7 @@ impl Document {
                     {
                         State::Review
                     } else if let Some(e) = evidence {
-                        if e.compiled {
+                        if e.compiled == Some(true) {
                             State::Checked
                         } else if e.subset.contains(&(d.line + 1)) {
                             State::Subset
@@ -196,7 +272,8 @@ impl Document {
     }
     pub fn next_goal(&self) -> Option<&Goal> {
         let rows = self.rows();
-        if self.progress.checked(&self.lean) == Some(false)
+        if self.progress.memory_stop(&self.lean)
+            || self.progress.checked(&self.lean) == Some(false)
             || rows
                 .iter()
                 .any(|r| matches!(r.state, State::Review | State::Unchecked))
@@ -210,10 +287,18 @@ impl Document {
     pub fn next_step(&self) -> String {
         let rows = self.rows();
         if rows.is_empty() {
-            return String::new();
+            return if self.spec.trim().is_empty() {
+                "Write the intent first".into()
+            } else {
+                "^R propose properties".into()
+            };
         }
         if !self.progress.matches(&self.spec) {
             return "Intent changed · ^R revisit properties".into();
+        }
+        if self.progress.memory_stop(&self.lean) {
+            return "Remote Lean ran out of memory · ^J simplify the proof before checking again"
+                .into();
         }
         if self.progress.checked(&self.lean) == Some(false) {
             return "Lean failed · ^J repair the first error".into();
@@ -238,27 +323,12 @@ impl Document {
     pub fn check_rows(&self) -> Vec<String> {
         let mut lines = vec![];
         for r in self.rows() {
-            let label = match r.state {
-                State::Clarify => "Question",
-                State::Open => "Open",
-                State::Blocked => "Blocked",
-                State::Review => "Review link",
-                State::Unchecked => "Unchecked",
-                State::Subset => "Subset only",
-                State::Checked => "Lean checked",
-                State::Stale => "Stale",
-            };
-            let pos = r.line.map(|l| format!("L{l} ")).unwrap_or_default();
-            let detail = if let Some(reason) = r.blocker {
-                reason
-            } else if r.goal.theorem.is_empty() {
-                &r.goal.question
-            } else {
-                &r.goal.theorem
-            };
             lines.push(clean(&format!(
-                "{pos}{label} · {detail}\n“{}” → {}",
-                r.goal.phrase, r.goal.property
+                "{} · {}\n“{}” → {}",
+                r.label(),
+                r.detail(),
+                r.goal.phrase,
+                r.goal.property
             )));
         }
         if !lines.is_empty() {
@@ -390,6 +460,21 @@ mod tests {
         assert_eq!(d.rows()[0].state, State::Unchecked);
         d.spec.push('.');
         assert!(d.rows().iter().all(|r| r.state == State::Stale));
+    }
+    #[test]
+    fn memory_stop_guides_repair_only_for_the_exact_source() {
+        let mut d = draft();
+        let err = Err(lean::MemoryStop("worker limit".into()).into());
+        assert_eq!(d.progress.record_result(&d.lean, &err, vec![]), None);
+        assert_eq!(d.progress.checked(&d.lean), None);
+        assert!(d.next_step().contains("^J"));
+        assert!(d.next_goal().is_none());
+        d.lean.push(' ');
+        assert!(!d.progress.memory_stop(&d.lean));
+        assert!(d.next_goal().is_some());
+        d.lean.pop();
+        d.progress.record_result(&d.lean, &Ok("ok".into()), vec![]);
+        assert_eq!(d.progress.checked(&d.lean), Some(true));
     }
     #[test]
     fn reject_guesswork_and_ambiguous_names() {

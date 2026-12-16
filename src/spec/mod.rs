@@ -1,15 +1,18 @@
 // @arch module core: The spec document, and the model and Lean calls that work on it
 //! Portable co-specification document and harness. No terminal coordinates or events.
+mod artifacts;
 mod binding;
 mod commit;
 mod decision;
 mod export;
 mod impact;
+mod native;
 mod progress;
 mod project;
 mod rebind;
 mod terms;
 mod view;
+mod workflow;
 mod workspace;
 use crate::{
     accounting,
@@ -25,11 +28,12 @@ use std::{
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
 };
+use workflow::{Action, Stage, Workflow};
 
 /// The stored format. Raise it when an older Endo would misread a file.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
-// @arch node: Intent, Lean, proposed properties and the evidence for this revision
+// @arch node: Intent, Lean, workflow and the evidence for this revision
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Document {
     /// Zero in files from before 0.16.9, which hold only the user's own links.
@@ -44,6 +48,8 @@ struct Document {
     bindings: Vec<Binding>,
     #[serde(default, skip_serializing_if = "progress::Progress::empty")]
     progress: progress::Progress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow: Option<Workflow>,
 }
 
 // @arch node: A top-level Lean declaration and the phrases it is linked to
@@ -194,6 +200,7 @@ impl Document {
     // @arch node: Replace the spec JSON atomically
     // @arch io worktree: Writes endo.spec.json
     fn save(&self, path: &Path) -> Result<()> {
+        self.publish(path)?;
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("invalid path")?)?;
         serde_json::to_writer_pretty(&mut tmp, self)?;
         tmp.flush()?;
@@ -296,7 +303,7 @@ fn subset(code: &str, claims: &[&Decl], keep: &[usize]) -> String {
     lines.join("\n")
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Check {
     line: usize,
     name: String,
@@ -321,31 +328,61 @@ struct Outcome {
 // @arch node: Advance one open property or check the current Lean without generation
 // @arch sequence generate: Ctrl+R, from intent to checked Lean
 async fn evaluate(
-    mut doc: Document,
+    doc: Document,
     generate: bool,
     context: String,
     log: impl Fn(String),
     delta: impl Fn(&str),
+    stage: impl FnMut(Stage),
 ) -> Result<Outcome> {
+    if generate && doc.progress.matches(&doc.spec) && doc.progress.memory_stop(&doc.lean) {
+        anyhow::bail!("{}", doc.next_step());
+    }
     let g = Gateway::open(false)?;
     ensure!(g.signed_in()?, "Run endo auth login first");
+    let model = if generate {
+        Some(
+            inference::models(&g)
+                .await?
+                .into_iter()
+                .find(|m| m.id == MODEL)
+                .context("ergo-1.0 unavailable")?,
+        )
+    } else {
+        None
+    };
+    evaluate_with(&g, model.as_ref(), doc, context, log, delta, stage).await
+}
+
+// @arch node: Share the refinement and checking pipeline between agent tools and the editor
+async fn evaluate_with(
+    g: &Gateway,
+    model: Option<&Model>,
+    mut doc: Document,
+    context: String,
+    log: impl Fn(String),
+    delta: impl Fn(&str),
+    mut stage: impl FnMut(Stage),
+) -> Result<Outcome> {
     let mut request_id = None;
     let mut properties = String::new();
     let mut preflight = None;
-    if generate {
+    if let Some(m) = model {
         ensure!(!doc.spec.trim().is_empty(), "Enter a specification first");
-        let m = inference::models(&g)
-            .await?
-            .into_iter()
-            .find(|m| m.id == MODEL)
-            .context("ergo-1.0 unavailable")?;
-        doc.retain_active_bindings();
+        ensure!(
+            !doc.progress.matches(&doc.spec) || !doc.progress.memory_stop(&doc.lean),
+            "{}",
+            doc.next_step()
+        );
+        doc.sync();
+        let revisit = !doc.progress.matches(&doc.spec) && !doc.lean.trim().is_empty();
         if !doc.progress.matches(&doc.spec) {
+            stage(Stage::Properties);
             log(format!("01  Properties · {MODEL}"));
             // @arch step generate 30: spec -> inference: propose properties and questions from intent
             let mut plan = ask(
-                &g,
-                &m,
+                g,
+                m,
                 include_str!("properties.txt"),
                 json!({"spec":doc.spec,"previous":doc.progress.goals,"bindings":doc.bindings}),
                 &log,
@@ -359,7 +396,7 @@ async fn evaluate(
                     log(format!("Revising proposed properties · {e}"));
                     // @arch step generate 41: opt the proposed list failed validation
                     // @arch step generate 42: spec -> inference: return one corrected list using the source lines
-                    plan=ask(&g,&m,include_str!("properties.txt"),
+                    plan=ask(g,m,include_str!("properties.txt"),
                         json!({"spec":doc.spec,"lines":doc.spec.lines().collect::<Vec<_>>(),"rejected":plan.text,"error":e.to_string()}),&log,&delta).await?;
                     // @arch step generate 43: end
                     progress::Progress::propose(&doc.spec, &plan.text)?
@@ -392,18 +429,19 @@ async fn evaluate(
             });
         }
         if doc.lean.trim().is_empty() {
+            stage(Stage::Synthesis);
             log(format!("02  Synthesis · {MODEL}"));
             // @arch step generate 50: spec -> inference: implement the original intent independently
             let r = ask(
-                &g,
-                &m,
+                g,
+                m,
                 include_str!("synthesis.txt"),
                 json!({"spec":doc.spec}),
                 &log,
                 &delta,
             )
             .await?;
-            // @arch step generate 55: inference --> spec: executable Lean definitions
+            // @arch step generate 51: inference --> spec: executable Lean definitions
             request_id = r.request_id;
             doc.lean = source(&r.text)?;
             progress::validate_source(&doc.lean)?;
@@ -415,12 +453,34 @@ async fn evaluate(
             );
             log(format!("Candidate\n{}", doc.lean));
         }
-        let mut goal = doc.next_goal().cloned();
-        if goal.is_some() && doc.progress.checked(&doc.lean).is_none() {
-            log("Checking the program before attempting a proof".into());
+        if revisit {
+            stage(Stage::Inspect);
+            log("Inspecting existing Lean against the revised intent".into());
+            doc.sync();
+            // @arch step generate 52: opt existing Lean after intent changed
+            // @arch step generate 53: spec -> inference: compare intent, proposed properties, source and bindings
+            let review=ask(g,m,include_str!("inspect.txt"),json!({"intent":doc.spec,"properties":doc.progress.goals,"lean":doc.lean,"bindings":doc.bindings,"declarations":impact::outline(&doc)}),&log,&delta).await;
+            let notes = match review {
+                Ok(reply) => clean(reply.text.trim()),
+                Err(e) => format!("Inspection unavailable · {e:#}"),
+            };
+            stage(Stage::Bindings);
+            log(format!("Inspect bindings · {notes}"));
+            doc.progress.inspect(&doc.lean, notes);
+            // @arch step generate 55: end
+        }
+        // Review a changed interpretation before attempting a theorem about it.
+        let mut goal = if revisit {
+            None
+        } else {
+            doc.next_goal().cloned()
+        };
+        if revisit || (goal.is_some() && doc.progress.checked(&doc.lean).is_none()) {
+            stage(Stage::Preflight);
+            log("Checking the program and its current declarations".into());
             // @arch step generate 56: opt the program has no current verdict
             // @arch step generate 57: spec -> lean: check the program before attempting a proof
-            let check = lean::check(&g, &doc.lean).await;
+            let check = lean::check(g, &doc.lean).await;
             if check.is_err() {
                 goal = None
             }
@@ -428,11 +488,12 @@ async fn evaluate(
             // @arch step generate 58: end
         }
         if let Some(goal) = goal {
+            stage(Stage::Proof);
             log(format!("Proof · {}", goal.theorem));
             // @arch step generate 60: spec -> inference: attempt one open property about this implementation
             let r = ask(
-                &g,
-                &m,
+                g,
+                m,
                 include_str!("proof.txt"),
                 json!({"history":context,"spec":doc.spec,
                 "lean":doc.lean,"goal":goal,"bindings":doc.bindings}),
@@ -462,11 +523,12 @@ async fn evaluate(
             }
         }
     }
+    stage(Stage::Lean);
     log("03  Lean · whole file".into());
     // @arch step generate 70: spec -> lean: check the whole file
     let result = match preflight {
         Some(check) => check,
-        None => lean::check(&g, &doc.lean).await,
+        None => lean::check(g, &doc.lean).await,
     };
     let ds = doc.declarations();
     let contracts: Vec<_> = ds
@@ -484,10 +546,11 @@ async fn evaluate(
         if result.is_ok() {
             status = "compiled";
         } else if retry && i < 6 {
+            stage(Stage::Isolate);
             log(format!("04  Isolating L{} · {}", d.line + 1, d.name));
             keep.push(d.line);
             // @arch step generate 100: spec -> lean: check the definitions, accepted claims and this one
-            match lean::check(&g, &subset(&doc.lean, &contracts, &keep)).await {
+            match lean::check(g, &subset(&doc.lean, &contracts, &keep)).await {
                 Ok(_) => status = "compiled in subset",
                 Err(e) => {
                     keep.pop();
@@ -511,13 +574,8 @@ async fn evaluate(
     }
     // @arch step generate 110: end
     // @arch step generate 120: end
-    let verdict = match &result {
-        Ok(_) => Some(true),
-        Err(e) if e.to_string().starts_with("Lean failed") => Some(false),
-        Err(_) => None,
-    };
     doc.progress
-        .record(&doc.lean, verdict, keep.iter().map(|l| l + 1).collect());
+        .record_result(&doc.lean, &result, keep.iter().map(|l| l + 1).collect());
     Ok(Outcome {
         progress: doc.progress,
         claims,
@@ -538,6 +596,8 @@ fn sync_file(path: &Path) -> Result<String> {
     doc.sync();
     if doc != old {
         doc.save(path)?;
+    } else {
+        doc.publish(path)?;
     }
     let count = |o| doc.bindings.iter().filter(|b| b.origin == o).count();
     Ok(format!(
@@ -552,7 +612,7 @@ fn sync_file(path: &Path) -> Result<String> {
     ))
 }
 
-// @arch node: Open, refine, synchronize or export the same revisioned document
+// @arch node: Open, refine, synchronize, build or export the same revisioned document
 // @arch io worktree: Reads the spec JSON
 // @arch io user: With --batch, a document on stdin and a report on stdout
 pub async fn run(
@@ -560,7 +620,20 @@ pub async fn run(
     batch: bool,
     sync: bool,
     export: Option<PathBuf>,
+    build: bool,
+    lower: bool,
 ) -> Result<()> {
+    if build || lower {
+        return native::run(
+            &file.unwrap_or_else(|| "endo.spec.json".into()),
+            if build {
+                native::Target::Binary
+            } else {
+                native::Target::C
+            },
+        )
+        .await;
+    }
     if let Some(path) = export {
         return export::run(&file.unwrap_or_else(|| "endo.spec.json".into()), &path).await;
     }
@@ -571,12 +644,24 @@ pub async fn run(
     }
     if batch {
         let mut d = Document::parse(io::read_to_string(io::stdin())?.as_bytes())?;
-        let result = evaluate(d.clone(), true, String::new(), |s| eprintln!("{s}"), |_| {}).await?;
+        let mut flow = Workflow::resume(&d);
+        let result = evaluate(
+            d.clone(),
+            true,
+            String::new(),
+            |s| eprintln!("{s}"),
+            |_| {},
+            |s| flow.enter(s),
+        )
+        .await?;
         d.apply_outcome(&result);
+        flow.result(&result);
+        flow.attach(&mut d);
         let mut report = serde_json::to_value(result)?;
         report["document"] = json!(d);
         report["goals"] = json!(d.rows());
         report["next"] = json!(d.next_step());
+        report["workflow"] = d.workflow_status();
         report["declarations"] = json!(d.declarations());
         report["bindings"] = json!(d.bindings);
         report["model"] = json!(MODEL);

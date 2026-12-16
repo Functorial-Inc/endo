@@ -76,6 +76,6 @@ flowchart LR
 | --- | --- |
 | [`main::lean_build`](../../../src/main.rs) | Route `endo lean build` and its subcommands |
 | [`main::run`](../../../src/main.rs) | Route the Lean REPL and builds, which choose their own exit code |
-| [`main::run_once`](../../../src/main.rs) | Dispatch Spec editing, checking and export with the same document format |
+| [`main::run_once`](../../../src/main.rs) | Dispatch Spec editing, checking, native builds and export with the same document format |
 | [`main::main`](../../../src/main.rs) | Run one command, stop it on Ctrl+C, and let a token refresh finish |
 <!-- arch:end items -->

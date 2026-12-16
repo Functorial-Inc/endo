@@ -2,6 +2,10 @@
 
 A 503 means no worker took the file, so asking again never runs it twice. `lean::check` gives up after 130 seconds.
 
+A worker that reports `end=memory` stopped before a verdict. The editor keeps
+that result with the source hash and environment. Ctrl+R points to a repair
+in chat until the code changes. Ctrl+D remains available for an explicit retry.
+
 <!-- arch:begin diagram -->
 ```mermaid
 sequenceDiagram

@@ -1,0 +1,175 @@
+{
+  "version": 2,
+  "id": "",
+  "spec": "Build a retry CLI. Allow at most three retries. Stop incrementing at the limit. Print retry or stop for the number already used. Reject invalid arguments with exit code 2. List decisions for counts zero through three with --table. Emit a JSON array.",
+  "lean": "-- Inputs are the number of retries already used, starting at zero.\ndef retry (used : Nat) : Bool := -- @spec Allow at most three retries\n  decide (used < 3)\n\ndef step (used : Nat) : Nat := -- @spec Stop incrementing at the limit\n  if retry used then used + 1 else used\n\ntheorem retry_rule (n : Nat) : retry n = true ↔ n < 3 := by -- @spec Allow at most three retries\n  simp [retry]\n\ntheorem step_limit (n : Nat) (h : 3 ≤ n) : step n = n := by -- @spec Stop incrementing at the limit\n  simp [step, retry, Nat.not_lt.mpr h]\n\ndef table : List Bool := -- @spec List decisions for counts zero through three\n  (List.range 4).map retry\n\ntheorem table_correct (i : Fin 4) : table[i.val]? = some (decide (i.val < 3)) := by -- @spec List decisions for counts zero through three\n  simp [table, i.isLt, retry]\n\ndef render : String := -- @spec Emit a JSON array\n  \"[\" ++ String.intercalate \",\" (table.map toString) ++ \"]\"\n\ntheorem emitted_text : render = \"[true,true,true,false]\" := by -- @spec Emit a JSON array\n  decide\n\ndef decision (n : Nat) : String := -- @spec Print retry or stop\n  if retry n then \"retry\" else \"stop\"\n\ntheorem decision_text (n : Nat) : decision n = if n < 3 then \"retry\" else \"stop\" := by -- @spec Print retry or stop\n  simp [decision, retry]\n\ndef usage : String :=\n  \"Usage: retry COUNT | --table | --help\\nCOUNT is the number of retries already used.\"\n\ndef cli (args : List String) : UInt32 × String := -- @spec Reject invalid arguments\n  match args with\n  | [\"--table\"] => (0, render)\n  | [\"--help\"] => (0, usage)\n  | [arg] =>\n    match arg.toNat? with\n    | some n => (0, decision n)\n    | none => (2, usage)\n  | _ => (2, usage)\n\ndef contract (args : List String) : UInt32 × String :=\n  match args with\n  | [\"--table\"] => (0, \"[true,true,true,false]\")\n  | [\"--help\"] => (0, usage)\n  | [arg] => match arg.toNat? with\n    | some n => (0, if n < 3 then \"retry\" else \"stop\")\n    | none => (2, usage)\n  | _ => (2, usage)\n\ntheorem cli_correct (args : List String) : cli args = contract args := by -- @spec Reject invalid arguments\n  unfold cli contract\n  simp only [emitted_text, decision_text]\n\ndef main (args : List String) : IO UInt32 := do\n  let (exitCode, text) := cli args\n  if exitCode == 0 then IO.println text else IO.eprintln text\n  return exitCode\n",
+  "bindings": [
+    {
+      "origin": "comment",
+      "start": 19,
+      "end": 46,
+      "exact": "Allow at most three retries",
+      "language": "lean",
+      "declaration": "retry",
+      "kind": "def",
+      "line": 2,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 19,
+      "end": 46,
+      "exact": "Allow at most three retries",
+      "language": "lean",
+      "declaration": "retry_rule",
+      "kind": "theorem",
+      "line": 8,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 48,
+      "end": 78,
+      "exact": "Stop incrementing at the limit",
+      "language": "lean",
+      "declaration": "step",
+      "kind": "def",
+      "line": 5,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 48,
+      "end": 78,
+      "exact": "Stop incrementing at the limit",
+      "language": "lean",
+      "declaration": "step_limit",
+      "kind": "theorem",
+      "line": 11,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 80,
+      "end": 99,
+      "exact": "Print retry or stop",
+      "language": "lean",
+      "declaration": "decision",
+      "kind": "def",
+      "line": 26,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 80,
+      "end": 99,
+      "exact": "Print retry or stop",
+      "language": "lean",
+      "declaration": "decision_text",
+      "kind": "theorem",
+      "line": 29,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 129,
+      "end": 153,
+      "exact": "Reject invalid arguments",
+      "language": "lean",
+      "declaration": "cli",
+      "kind": "def",
+      "line": 35,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 129,
+      "end": 153,
+      "exact": "Reject invalid arguments",
+      "language": "lean",
+      "declaration": "cli_correct",
+      "kind": "theorem",
+      "line": 54,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 172,
+      "end": 216,
+      "exact": "List decisions for counts zero through three",
+      "language": "lean",
+      "declaration": "table",
+      "kind": "def",
+      "line": 14,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 172,
+      "end": 216,
+      "exact": "List decisions for counts zero through three",
+      "language": "lean",
+      "declaration": "table_correct",
+      "kind": "theorem",
+      "line": 17,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 231,
+      "end": 248,
+      "exact": "Emit a JSON array",
+      "language": "lean",
+      "declaration": "render",
+      "kind": "def",
+      "line": 20,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 231,
+      "end": 248,
+      "exact": "Emit a JSON array",
+      "language": "lean",
+      "declaration": "emitted_text",
+      "kind": "theorem",
+      "line": 23,
+      "review": false
+    }
+  ],
+  "progress": {
+    "intent_hash": "ed865e26708c84e4505a8c3a19ea72c86c254b561e7471fe66e5e70b1c9b67b1",
+    "goals": [
+      {
+        "phrase": "Allow at most three retries",
+        "property": "Retry exactly when fewer than three retries were used.",
+        "theorem": "retry_rule"
+      },
+      {
+        "phrase": "Stop incrementing at the limit",
+        "property": "The step function leaves exhausted counters unchanged.",
+        "theorem": "step_limit"
+      },
+      {
+        "phrase": "Print retry or stop",
+        "property": "The decision string agrees with the limit for every natural number.",
+        "theorem": "decision_text"
+      },
+      {
+        "phrase": "Reject invalid arguments",
+        "property": "For all argument lists the pure CLI result agrees with the contract for exit status and output.",
+        "theorem": "cli_correct"
+      },
+      {
+        "phrase": "List decisions for counts zero through three",
+        "property": "Each of the four entries satisfies the retry rule.",
+        "theorem": "table_correct"
+      },
+      {
+        "phrase": "Emit a JSON array",
+        "property": "The rendered text equals the specified four Boolean literals in JSON array syntax.",
+        "theorem": "emitted_text"
+      }
+    ]
+  }
+}

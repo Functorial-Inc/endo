@@ -57,6 +57,12 @@ enum Command {
         /// Check the saved program and its linked theorems and create a new Lean source file
         #[arg(long,conflicts_with_all=["batch","sync"],value_name="MAIN.lean")]
         export: Option<std::path::PathBuf>,
+        /// Audit and build a reviewed standalone Lean CLI locally for this machine
+        #[arg(long,conflicts_with_all=["batch","sync","export"])]
+        build: bool,
+        /// Lower reviewed Lean definitions to C using the local Lean compiler
+        #[arg(long,conflicts_with_all=["batch","sync","export","build"])]
+        lower: bool,
     },
     /// Ask once. Reads stdin if no prompt is given
     Run { prompt: Vec<String> },
@@ -204,7 +210,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-// @arch node: Dispatch Spec editing, checking and export with the same document format
+// @arch node: Dispatch Spec editing, checking, native builds and export with the same document format
 // @arch external user: Person · Types in the terminal, or pipes text into Endo
 // @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
@@ -215,7 +221,9 @@ async fn run_once(cli: Cli) -> Result<()> {
             batch,
             sync,
             export,
-        }) => spec::run(file, batch, sync, export).await,
+            build,
+            lower,
+        }) => spec::run(file, batch, sync, export, build, lower).await,
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {
                 staging,
@@ -244,7 +252,7 @@ async fn run_once(cli: Cli) -> Result<()> {
             Ok(())
         }
         None if cli.resume.is_none() && io::stdin().is_terminal() && io::stdout().is_terminal() => {
-            spec::run(None, false, false, None).await
+            spec::run(None, false, false, None, false, false).await
         }
         None | Some(Command::Agent) if io::stdin().is_terminal() && io::stdout().is_terminal() => {
             tui::run(Agent::new()?, cli.resume).await

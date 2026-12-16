@@ -5,26 +5,8 @@ pub(super) use preview::Preview;
 
 impl Desk {
     pub(super) fn history(&mut self, f: &mut Frame) {
-        self.hits.clear();
         let t = theme();
-        let screen = f.area();
-        let area = screen.inner(Margin {
-            horizontal: screen.width / 14,
-            vertical: screen.height / 10,
-        });
-        self.modal = area;
-        f.buffer_mut()
-            .set_style(screen, Style::default().add_modifier(Modifier::DIM));
-        f.render_widget(ratatui::widgets::Clear, area);
-        let block = Block::bordered()
-            .border_type(ratatui::widgets::BorderType::Rounded)
-            .title(" ⑂  PROJECT HISTORY ")
-            .border_style(t.base().fg(t.neural))
-            .style(t.base());
-        let a = block.inner(area);
-        f.render_widget(block, area);
-        let [body, buttons] =
-            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(a);
+        let [body, buttons] = self.modal_frame(f, " ⑂  PROJECT HISTORY ");
         let [tree, preview] = self.sizes.history(body);
         self.preview_area = preview;
         let start = self
@@ -129,7 +111,7 @@ impl Desk {
         let mut step = 0;
         match event {
             Event::Key(k) => match k.code {
-                KeyCode::Esc | KeyCode::Char('o')
+                KeyCode::Esc | KeyCode::Char('h')
                     if k.code == KeyCode::Esc || k.modifiers.contains(KeyModifiers::CONTROL) =>
                 {
                     self.graph.clear()

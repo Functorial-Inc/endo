@@ -122,6 +122,15 @@ Reached through /usr/bin/security.
 | [`auth::creds::keychain_read`](../../src/auth/creds.rs) | security find-generic-password |
 | [`auth::creds::keychain_write`](../../src/auth/creds.rs) | security -i, so a token is never an argument |
 
+## Lean toolchain
+
+Local Lean compiler and leanc.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`spec::native::build`](../../src/spec/native.rs) | Checks linked theorems before compiling the executable without running it |
+| [`spec::native::invoke`](../../src/spec/native.rs) | Invokes Lean or leanc in a fresh directory and reads diagnostics |
+
 ## Spend ledger
 
 ~/.local/share/endo/ledger/spend.jsonl, one JSON line per model call.
@@ -155,12 +164,17 @@ One SQLite file per spec path in ~/.endo/projects.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`spec::project::Project::adopt`](../../src/spec/project.rs) | Renames the matching history to the key of the new path |
+| [`spec::project::Project::chat_prompts`](../../src/spec/project.rs) | Reads the last log entry of each question revision |
+| [`spec::project::Project::chat_reply`](../../src/spec/project.rs) | Reads the chat result and optional review from a child revision |
 | [`spec::project::Project::checkout`](../../src/spec/project.rs) | Reads a revision |
 | [`spec::project::Project::graph`](../../src/spec/project.rs) | Reads every revision label |
+| [`spec::project::Project::histories`](../../src/spec/project.rs) | Opens existing histories read-only |
 | [`spec::project::Project::init`](../../src/spec/project.rs) | Creates the schema and compares the last exported document |
 | [`spec::project::Project::open_in`](../../src/spec/project.rs) | Opens the database, mode 0600 |
-| [`spec::project::Project::recent_in`](../../src/spec/project.rs) | Opens existing histories read-only |
+| [`spec::project::Project::preview`](../../src/spec/project.rs) | Reads a revision and its optional layout |
 | [`spec::project::Project::recent`](../../src/spec/project.rs) | Reads path metadata from private SQLite histories in modification order |
+| [`spec::project::Project::remember_view`](../../src/spec/project.rs) | Updates only the current revision's local view preferences |
 | [`spec::project::Project::steps`](../../src/spec/project.rs) | Every write to the history |
 
 ## Release site
@@ -196,7 +210,12 @@ The project Endo was started in.
 | [`repl::Repl::command`](../../src/repl.rs) | :load reads a file |
 | [`spec::Document::read`](../../src/spec/mod.rs) | Reads the selected project's spec JSON |
 | [`spec::Document::save`](../../src/spec/mod.rs) | Writes endo.spec.json |
+| [`spec::artifacts::Document::publish`](../../src/spec/artifacts.rs) | Renames a complete temporary directory beside the spec |
+| [`spec::artifacts::directory`](../../src/spec/artifacts.rs) | Creates a directory and refuses symbolic links |
 | [`spec::export::run`](../../src/spec/export.rs) | Reads one saved spec and writes its Lean bytes without overwriting an existing file |
+| [`spec::native::build`](../../src/spec/native.rs) | Writes only in a private build directory beside the spec and temporary compiler scratch space |
+| [`spec::native::run`](../../src/spec/native.rs) | Checks that the saved spec still matches the build input |
+| [`spec::project::Project::archived`](../../src/spec/project.rs) | Checks whether a saved spec is still at its path |
 | [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::sync_file`](../../src/spec/mod.rs) | Reads and replaces the spec JSON |

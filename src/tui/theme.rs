@@ -218,6 +218,17 @@ impl Theme {
     pub fn dim(&self) -> Style {
         Style::default().fg(self.muted)
     }
+    /// A faint wash of `ink` over the background, for added and removed lines.
+    pub fn tint(&self, ink: Color) -> Color {
+        match (self.bg.unwrap_or(self.panel), ink) {
+            (Color::Rgb(a, b, c), Color::Rgb(x, y, z)) => {
+                let blend =
+                    |base: u8, color: u8| ((u16::from(base) * 7 + u16::from(color)) / 8) as u8;
+                Color::Rgb(blend(a, x), blend(b, y), blend(c, z))
+            }
+            _ => self.panel,
+        }
+    }
     /// The yellow card: navy on yellow, like the site's "Coming soon" banner.
     pub fn card(&self) -> Style {
         Style::default().fg(self.on_pending).bg(self.pending)

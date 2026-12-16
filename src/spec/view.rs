@@ -1,5 +1,6 @@
-// @arch module ui: The spec editor: its state, drawing and event loop
+// @arch module ui: Edit a spec and browse the selected project’s workflow and conversation
 mod controls;
+mod diagram;
 mod interpret;
 use super::rebind::Target;
 mod history;
@@ -7,7 +8,7 @@ mod panels;
 mod projects;
 mod resize;
 mod transcript;
-use super::project::{Project, Snapshot};
+use super::project::{PaneSizes, Project, Snapshot, ViewState};
 use super::workspace::{chat, Answer};
 use super::*;
 use crate::tui::{editor::Editor, highlight, screen, theme::theme};
@@ -35,10 +36,14 @@ enum Hit {
     Fold(usize),
 }
 
-// @arch node: Intent, Lean, Agent and the current revision’s open properties
+// @arch node: Intent, Lean, Agent and the revision’s verification workflow
 // @arch states check-status: Lean status of the open document
 #[derive(Default)]
 struct Desk {
+    path: Option<PathBuf>,
+    diagram: Option<diagram::Diagram>,
+    conversation: Option<transcript::Conversation>,
+    workflow: Option<Workflow>,
     project_name: String,
     editors: [Editor; 3],
     focus: usize,
@@ -93,7 +98,14 @@ fn tint(i: usize) -> Color {
 }
 
 impl Desk {
-    // @arch node: Capture the screen as a revision
+    fn view_state(&self) -> ViewState {
+        ViewState {
+            split: self.split,
+            bottom: self.bottom,
+            sizes: self.sizes.panes,
+        }
+    }
+    // @arch node: Capture the document and current pane layout as a revision
     fn snapshot(&self, id: &str) -> Snapshot {
         Snapshot {
             doc: self.doc(id),
@@ -104,20 +116,24 @@ impl Desk {
             folds: self.folds,
             cursor: [self.editors[0].cur, self.editors[1].cur],
             focus: self.focus,
+            view: Some(self.view_state()),
         }
     }
-    // @arch node: Put a revision on screen
+    // @arch node: Restore the selected revision and its panes, inferring the tab for older histories
     fn restore(&mut self, s: Snapshot, saved: &Document) {
         self.dirty = &s.doc != saved;
         self.bindings = s.doc.user_bindings().cloned().collect();
         self.picked = None;
         self.suggestion_start = 0;
-        if s.focus == 2 {
-            self.bottom = 0;
-        } else if s.focus == 1 {
-            self.bottom = 1;
-        }
+        let view = s.view.unwrap_or_else(|| ViewState {
+            bottom: usize::from(s.focus == 1),
+            ..Default::default()
+        });
+        self.split = view.split;
+        self.bottom = view.bottom.min(3);
+        self.sizes.panes = view.sizes;
         self.progress = s.doc.progress.clone();
+        self.workflow = s.doc.workflow.clone();
         self.checked = if self.progress.empty() {
             s.checked
         } else {
@@ -148,6 +164,7 @@ impl Desk {
             lean: self.editors[1].string(),
             bindings: self.bindings.clone(),
             progress: self.progress.clone(),
+            workflow: self.workflow.clone(),
         };
         doc.sync();
         doc
@@ -296,10 +313,14 @@ impl Desk {
             KeyCode::Right => e.right(),
             KeyCode::Home => e.home(),
             KeyCode::End => e.end(),
-            KeyCode::Up | KeyCode::Down if self.focus == 2 => e.scroll_lines(
-                usize::from(self.areas[2].width.saturating_sub(6)),
-                if key == KeyCode::Up { -1 } else { 1 },
-            ),
+            KeyCode::Up | KeyCode::Down if self.focus == 2 => {
+                let width = usize::from(self.areas[2].width.saturating_sub(6)).max(1);
+                if key == KeyCode::Up {
+                    e.up(width)
+                } else {
+                    e.down(width)
+                }
+            }
             KeyCode::Up | KeyCode::Down => {
                 if let Some(&(_, x, y)) = self.vertical.iter().find(|p| p.0 == e.cur) {
                     let dest = if key == KeyCode::Up {
@@ -338,6 +359,29 @@ impl Desk {
         }
     }
 
+    // @arch node: Dim the editor and reserve the same inset frame and button row for history and workflow
+    fn modal_frame(&mut self, f: &mut Frame, title: &'static str) -> [Rect; 2] {
+        self.hits.clear();
+        let t = theme();
+        let screen = f.area();
+        let area = screen.inner(Margin {
+            horizontal: screen.width / 14,
+            vertical: screen.height / 10,
+        });
+        self.modal = area;
+        f.buffer_mut()
+            .set_style(screen, Style::default().add_modifier(Modifier::DIM));
+        f.render_widget(ratatui::widgets::Clear, area);
+        let block = Block::bordered()
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .title(title)
+            .border_style(t.base().fg(t.neural))
+            .style(t.base());
+        let a = block.inner(area);
+        f.render_widget(block, area);
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(a)
+    }
+
     // @arch node: Lay out and paint one frame
     fn draw(&mut self, f: &mut Frame, ds: &[Decl], busy: bool) {
         self.hits.clear();
@@ -373,20 +417,45 @@ impl Desk {
             };
             if !footer.is_empty() {
                 f.render_widget(screen::activity_status(busy, self.tick), footer);
+                if footer.width >= 66 {
+                    let label = " F10 Chat history ";
+                    let r = Rect::new(
+                        footer.right() - 21 - label.width() as u16,
+                        footer.y,
+                        label.width() as u16,
+                        1,
+                    );
+                    self.buttons(
+                        f,
+                        r,
+                        &[(label, KeyEvent::new(KeyCode::F(10), KeyModifiers::NONE))],
+                    );
+                }
                 if footer.width > 45 {
                     self.hits.push((
                         Rect::new(footer.right() - 21, footer.y, 21, 1),
                         Hit::Panel(0),
                     ));
                     f.render_widget(
-                        Line::styled(" ^J Chat · Enter send ", t.dim()).right_aligned(),
+                        Line::styled(
+                            if self.editors[2].is_shell() {
+                                " Local · Enter run "
+                            } else {
+                                " ^J Chat · Enter send "
+                            },
+                            t.dim(),
+                        )
+                        .right_aligned(),
                         footer,
                     );
                 }
             }
             let prompt = screen::Composer {
                 editor: &self.editors[2],
-                focused: self.focus == 2 && self.graph.is_empty(),
+                focused: self.focus == 2
+                    && self.graph.is_empty()
+                    && self.diagram.is_none()
+                    && self.conversation.is_none(),
                 spec: true,
                 quit_armed: false,
                 scroll: self.scroll.into(),
@@ -462,7 +531,7 @@ impl Desk {
             ctrl('d'),
         ));
         self.hits
-            .push((Rect::new(offset, top.y, history_width, 1), ctrl('o')));
+            .push((Rect::new(offset, top.y, history_width, 1), ctrl('h')));
         if busy {
             self.hits.push((
                 Rect::new(offset + history_width, top.y, 22, 1),
@@ -749,7 +818,7 @@ impl Desk {
             self.hits.push((row, Hit::Move(p, last)));
         }
         self.hits.push((area, Hit::Move(p, e.text.len())));
-        if active && self.graph.is_empty() {
+        if active && self.graph.is_empty() && self.diagram.is_none() {
             if let Some((x, r)) = cursor.filter(|(_, r)| (start..start + height).contains(r)) {
                 f.set_cursor_position((a.x + 4 + x as u16, a.y + (r - start) as u16));
             }
@@ -757,20 +826,26 @@ impl Desk {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Job {
+    Build(PathBuf, native::Target),
     Generate,
+    Reinspect,
     Check,
-    Chat,
+    Chat(PathBuf),
+    Shell(PathBuf),
     Rebind(Target),
 }
 enum Response {
+    Built(native::Receipt),
     Verification(Outcome),
     Chat(Answer),
+    Shell(String),
     // The flag is whether the whole file passed Lean.
     Bound(Document, bool),
 }
 enum EventMsg {
+    Stage(Stage),
     Delta(String),
     Log(String),
     Done(Box<Result<Response>>),
@@ -846,6 +921,7 @@ fn unfolded(open: HashSet<usize>, before: &Document, after: &Document) -> HashSe
 // Each task owns its input revision and transient log. A late result becomes
 // another child of that revision instead of overwriting the active document.
 struct Work {
+    flow: Option<Workflow>,
     base: i64,
     kind: Job,
     state: Snapshot,
@@ -865,12 +941,23 @@ impl Work {
     fn start(base: i64, kind: Job, state: Snapshot) -> Self {
         Self::launch(base, kind, state, String::new())
     }
-    // @arch node: Spawn a job on a snapshot, and stream its log back
+    // @arch sequence spec-shell: Running a local command from Spec chat
+    // @arch node: Run an explicit chat command in the selected spec directory without calling the model
+    fn shell(base: i64, state: Snapshot, path: &Path, command: &str) -> Self {
+        let root = path.parent().unwrap_or(Path::new(".")).to_owned();
+        let mut work = Self::launch(base, Job::Shell(root), state, command.to_owned());
+        work.log.push(clean(&format!("› !{command}")));
+        work
+    }
+    // @arch node: Dispatch local shell jobs and remote work on the submitting revision
     // @arch calls: spec::rebind::Target::run · `target` is bound by a match pattern
     fn launch(base: i64, kind: Job, state: Snapshot, instruction: String) -> Self {
-        let input = state.doc.clone();
+        let mut input = state.doc.clone();
+        if kind == Job::Reinspect {
+            input.progress.reinspect();
+        }
         let checked = state.checked;
-        let (context, question) = if kind == Job::Chat {
+        let (context, question) = if matches!(kind, Job::Chat(_)) {
             let (question, prior) = state.logs.split_last().expect("submitted chat question");
             (
                 Snapshot::recent(prior),
@@ -880,6 +967,7 @@ impl Work {
             (state.context(), String::new())
         };
         let (tx, rx) = mpsc::unbounded_channel();
+        let task_kind = kind.clone();
         let task = tokio::spawn(async move {
             let log = |s| {
                 let _ = tx.send(EventMsg::Log(s));
@@ -887,27 +975,50 @@ impl Work {
             let delta = |s: &str| {
                 let _ = tx.send(EventMsg::Delta(clean(s)));
             };
-            let result = match kind {
+            let stage = |s| {
+                let _ = tx.send(EventMsg::Stage(s));
+            };
+            let result = match task_kind {
+                Job::Build(path, target) => native::build(&path, &input, target, stage)
+                    .await
+                    .map(Response::Built),
+                // @arch step spec-shell 20: spec::view -> shell: run the explicit command beside the active spec
+                Job::Shell(root) => crate::shell::run(&root, &instruction)
+                    .await
+                    .map(Response::Shell),
                 // @arch step rebind 20: spec::view -> spec::rebind: run in a task, on a snapshot
                 Job::Rebind(target) => target
                     .run(input, instruction, context, log, delta)
                     .await
                     .map(|(doc, compiled)| Response::Bound(doc, compiled)),
                 // @arch step spec-chat 20: spec::view -> spec::workspace: chat in a task, on a snapshot
-                Job::Chat => chat(input, checked, context, question, log, delta)
-                    .await
-                    .map(Response::Chat),
+                Job::Chat(path) => {
+                    chat(&path, stage, input, checked, context, question, log, delta)
+                        .await
+                        .map(Response::Chat)
+                }
                 // @arch step generate 20: spec::view -> spec: evaluate in a task, on a snapshot
-                _ => evaluate(input, kind == Job::Generate, context, log, delta)
-                    .await
-                    .map(Response::Verification),
+                Job::Check | Job::Generate | Job::Reinspect => {
+                    evaluate(input, task_kind != Job::Check, context, log, delta, stage)
+                        .await
+                        .map(Response::Verification)
+                }
             };
             // @arch step generate 130: spec --> spec::view: Done(Outcome)
             // @arch step rebind 110: spec::rebind --> spec::view: Done(Bound)
+            // @arch step spec-shell 30: shell --> spec::view: clipped output or an error
             let _ = tx.send(EventMsg::Done(Box::new(result)));
         });
         Self {
             base,
+            flow: match kind {
+                Job::Build(_, target) => Some(Workflow {
+                    pending: Some(target),
+                    ..Workflow::begin()
+                }),
+                Job::Check | Job::Generate | Job::Reinspect => Some(Workflow::resume(&state.doc)),
+                _ => None,
+            },
             kind,
             state,
             log: vec![],
@@ -920,6 +1031,9 @@ impl Work {
     fn poll(&mut self) -> Option<Result<Response>> {
         loop {
             match self.rx.try_recv() {
+                Ok(EventMsg::Stage(next)) => {
+                    self.flow.get_or_insert_with(Workflow::begin).enter(next);
+                }
                 Ok(EventMsg::Log(msg)) => {
                     self.partial.clear();
                     self.log.push(clean(&msg));
@@ -951,7 +1065,28 @@ impl Work {
                 return Ok(());
             }
         }
+        if matches!(self.kind, Job::Chat(_)) {
+            self.flow = None;
+        }
+        if let Some(flow) = &mut self.flow {
+            match &result {
+                Err(e) => flow.error = Some(clean(&format!("{e:#}"))),
+                Ok(Response::Verification(out)) => flow.result(out),
+                Ok(Response::Built(receipt)) => flow.output = Some(receipt.clone()),
+                _ => {}
+            }
+        }
         let label = self.finish(result, enabled);
+        if let Some(flow) = self.flow.take() {
+            flow.attach(&mut self.state.doc);
+        }
+        if let Some(path) = &d.path {
+            if !matches!(self.kind, Job::Shell(_)) {
+                if let Err(e) = self.state.doc.publish(path) {
+                    self.state.logs.push(clean(&format!("× Artifacts · {e:#}")));
+                }
+            }
+        }
         // @arch step generate 140: spec::view -> spec::project: record
         // @arch step generate 145: note spec::view: If the head moved, the result becomes a side branch
         // @arch step spec-chat 90: spec::view -> spec::project: record every edit as one revision
@@ -962,9 +1097,11 @@ impl Work {
             let cursor = [d.editors[0].cur, d.editors[1].cur];
             self.state.cursor[0] = cursor[0];
             self.state.focus = d.focus;
+            self.state.view = Some(d.view_state());
             if self.kind != Job::Generate {
                 self.state.cursor[1] = cursor[1]
             }
+            // @arch step spec-shell 40: spec::view -> spec::project: record command and output in the transcript
             project.record(self.base, &label, &self.state, true)?;
             let open = std::mem::take(&mut d.open);
             let manual = d.manual;
@@ -982,7 +1119,7 @@ impl Work {
             }
         } else {
             let n = project.record(self.base, &label, &self.state, false)?;
-            d.notice = format!("^O · {label} on branch {n}");
+            d.notice = format!("^H · {label} on branch {n}");
             if !d.graph.is_empty() {
                 let selected = d.graph[d.selected].0;
                 d.graph = project.graph()?;
@@ -997,7 +1134,7 @@ impl Work {
         Ok(())
     }
 
-    // @arch node: Fold a result into its snapshot
+    // @arch node: Preserve shell output as transcript data and apply other results to their snapshots
     fn finish(&mut self, result: Result<Response>, enabled: bool) -> String {
         let s = &mut self.state;
         if result.is_err() && !self.partial.is_empty() {
@@ -1006,9 +1143,12 @@ impl Work {
         }
         s.logs.append(&mut self.log);
         let label = match self.kind {
+            Job::Build(..) => "Native build",
             Job::Generate => "Ergo",
+            Job::Reinspect => "Reinspect",
             Job::Check => "Lean",
-            Job::Chat => "Chat",
+            Job::Chat(_) => "Chat",
+            Job::Shell(_) => "Shell",
             Job::Rebind(_) => "Rebind",
         };
         match result {
@@ -1018,7 +1158,7 @@ impl Work {
                     s.checked = None;
                 }
                 let edited = s.logs.iter().rev().take_while(|m| !m.starts_with("› "));
-                let lost = if self.kind == Job::Chat
+                let lost = if matches!(self.kind, Job::Chat(_))
                     && edited
                         .into_iter()
                         .any(|m| m == "Lean edit" || m.starts_with("Intent "))
@@ -1029,6 +1169,18 @@ impl Work {
                 };
                 s.logs.push(clean(&format!("× {label} · {e:#}{lost}")));
                 format!("{label} · error")
+            }
+            Ok(Response::Built(receipt)) => {
+                s.logs.push(format!(
+                    "Local build · {} · {} linked theorems audited",
+                    receipt.directory,
+                    receipt.linked_theorems.len()
+                ));
+                label.into()
+            }
+            Ok(Response::Shell(output)) => {
+                s.logs.push(format!("Shell output\n{output}"));
+                label.into()
             }
             Ok(Response::Bound(doc, compiled)) => {
                 let label = doc
@@ -1156,6 +1308,8 @@ fn open_project(path: &Path, saved: &Document) -> Result<(Desk, Project)> {
         ..Desk::default()
     };
     let id = saved.id.clone();
+    d.path = Some(path.to_owned());
+    d.workflow = saved.workflow.clone();
     d.progress = saved.progress.clone();
     d.checked = d.progress.checked(&saved.lean);
     d.bindings = saved.user_bindings().cloned().collect();
@@ -1166,10 +1320,7 @@ fn open_project(path: &Path, saved: &Document) -> Result<(Desk, Project)> {
     // @arch step history 10: spec::view -> spec::project: open(path, document)
     let mut project = Project::open(path, &d.snapshot(&id))?;
     d.restore(project.checkout(project.head)?, saved);
-    d.bottom = 0;
-    if d.focus == 1 {
-        d.focus = 0;
-    }
+    d.load_prompts(&project)?;
     let mut current = saved.clone();
     current.sync();
     d.notice = if current == *saved {
@@ -1193,23 +1344,40 @@ async fn session(
     let (mut d, mut project) = open_project(&path, &saved)?;
     let mut id = saved.id.clone();
     let mut picker: Option<projects::Picker> = None;
+    let mut last_view = None;
     let mut jobs: Vec<Work> = vec![];
     let mut typing = None;
     let mut reword = None;
     let enabled = !std::env::var("ENDO_FEEDBACK").is_ok_and(|s| s.eq_ignore_ascii_case("off"));
     loop {
+        // A new head already contains its starting view. Coalesce a drag until mouse-up.
+        if !d.sizes.dragging() {
+            let current = (project.head, d.focus, d.view_state());
+            if last_view.is_some_and(|previous: (i64, usize, ViewState)| {
+                previous.0 == project.head && previous != current
+            }) {
+                project.remember_view(d.focus, current.2)?;
+            }
+            last_view = None;
+        }
         d.live.clear();
         let mut i = 0;
         while i < jobs.len() {
             if let Some(result) = jobs[i].poll() {
                 let mut work = jobs.remove(i);
+                let chat = matches!(work.kind, Job::Chat(_));
                 work.commit(result, enabled, &mut project, &mut d, &saved)?;
+                if chat {
+                    if let Some(c) = d.conversation.as_mut() {
+                        c.refresh(&project)?;
+                    }
+                }
                 typing = None;
             } else {
                 if jobs[i].base == project.head {
                     d.live.extend(jobs[i].log.iter().cloned());
                     if !jobs[i].partial.is_empty() {
-                        let title = if jobs[i].kind == Job::Chat {
+                        let title = if matches!(jobs[i].kind, Job::Chat(_)) {
                             "Ergo · typing"
                         } else {
                             "Streaming"
@@ -1226,6 +1394,19 @@ async fn session(
         d.update_preview(&project)?;
         terminal.draw(|f| {
             d.draw(f, &ds, !jobs.is_empty());
+            if d.diagram.is_some() {
+                d.workflow_modal(
+                    f,
+                    &before,
+                    &path,
+                    jobs.iter()
+                        .rev()
+                        .find(|j| j.base == project.head && j.flow.is_some()),
+                );
+            }
+            if d.conversation.is_some() {
+                d.chat_history(f);
+            }
             if let Some(p) = &mut picker {
                 p.draw(f);
             }
@@ -1237,7 +1418,30 @@ async fn session(
         }))? {
             continue;
         }
+        last_view.get_or_insert_with(|| (project.head, d.focus, d.view_state()));
         let raw = read()?;
+        if d.conversation.is_some() {
+            let event = d.input(raw);
+            d.chat_history_event(event, &project)?;
+            continue;
+        }
+        if d.diagram.is_some() {
+            typing = None;
+            let raw = d.input(raw);
+            if let Event::Key(k) = raw {
+                if jobs.is_empty() {
+                    if let Some(job) = d.workflow_key(k, &before, &path) {
+                        d.diagram = Some(diagram::Diagram::default());
+                        jobs.push(Work::start(project.head, job, d.snapshot(&id)));
+                    }
+                } else {
+                    d.diagram_event(raw);
+                }
+            } else {
+                d.diagram_event(raw);
+            }
+            continue;
+        }
         if let Some(p) = &mut picker {
             match p.input(raw) {
                 projects::Action::Stay => {}
@@ -1250,6 +1454,7 @@ async fn session(
                     Ok((next, doc, desk, db)) => {
                         (path, saved, d, project) = (next, doc, desk, db);
                         id = saved.id.clone();
+                        last_view = None;
                         typing = None;
                         reword = None;
                         picker = None;
@@ -1323,7 +1528,9 @@ async fn session(
             }
             continue;
         }
-        if !d.quit && matches!(event,Event::Key(k) if k.code==KeyCode::F(1)) {
+        if !d.quit
+            && matches!(event,Event::Key(k) if k.code==KeyCode::Char('o') && k.modifiers.contains(KeyModifiers::CONTROL))
+        {
             if !jobs.is_empty() {
                 d.notice = "Wait for the job or press Esc to stop it".into();
             } else if !d.editors[2].text.is_empty() {
@@ -1386,6 +1593,7 @@ async fn session(
                 typing = None;
                 match k.code {
                     KeyCode::Char('_') if d.focus == 2 => d.editors[2].undo(),
+                    KeyCode::Char('v') => d.diagram = Some(diagram::Diagram::default()),
                     KeyCode::Char('t') => d.show_tab((d.bottom + 1) % 4),
                     KeyCode::Char('l') => d.toggle_split(),
                     KeyCode::Char('u') if !d.suggestions.is_empty() => {
@@ -1393,7 +1601,7 @@ async fn session(
                         d.pick(i);
                         d.suggestion_start = i;
                     }
-                    KeyCode::Char('o') => {
+                    KeyCode::Char('h') => {
                         d.graph = project.graph()?;
                         d.selected = d
                             .graph
@@ -1421,6 +1629,9 @@ async fn session(
                             d.notice = "Already running · Esc stops most recent".into();
                         } else {
                             d.notice.clear();
+                            if generate {
+                                d.diagram = Some(diagram::Diagram::default());
+                            }
                             d.scroll = 0;
                             jobs.push(Work::start(
                                 project.head,
@@ -1454,7 +1665,7 @@ async fn session(
                         Err(e) => d.notice = clean(&e.to_string()),
                     },
                     KeyCode::Char('z' | 'y') => {
-                        // @arch step history 60: opt Ctrl+Z, Ctrl+Y or a pick in Ctrl+O
+                        // @arch step history 60: opt Ctrl+Z, Ctrl+Y or a pick in Ctrl+H
                         // @arch step history 70: spec::view -> spec::project: checkout(revision)
                         // @arch step history 90: end
                         if let Some(n) = project.adjacent(k.code == KeyCode::Char('y'))? {
@@ -1474,6 +1685,9 @@ async fn session(
                 continue;
             }
             Event::Key(k) => match k.code {
+                KeyCode::F(10) if !discard => {
+                    d.conversation = Some(transcript::Conversation::open(&project)?);
+                }
                 KeyCode::Esc if discard => {}
                 KeyCode::Esc => {
                     if let Some(mut work) = jobs.pop() {
@@ -1503,7 +1717,18 @@ async fn session(
                     // @arch step spec-chat 10: user -> spec::view: Ctrl+J, a message, Enter
                     let question = d.editors[2].string();
                     if jobs.iter().any(|j| j.kind != Job::Check) {
-                        d.notice = "Ergo busy · draft kept".into();
+                        d.notice = "Busy · draft kept".into();
+                    } else if let Some(command) = question.strip_prefix('!') {
+                        let command = command.trim();
+                        if command.is_empty() {
+                            d.notice = "Type a command after !".into();
+                            continue;
+                        }
+                        d.editors[2].take();
+                        d.notice.clear();
+                        d.scroll = 0;
+                        // @arch step spec-shell 10: user -> spec::view: enter !command in Agent
+                        jobs.push(Work::shell(project.head, d.snapshot(&id), &path, command));
                     } else if !question.trim().is_empty() {
                         d.log(format!("› {}", question.trim()));
                         d.editors[2].take();
@@ -1511,7 +1736,11 @@ async fn session(
                         let state = d.snapshot(&id);
                         // @arch step spec-chat 15: spec::view -> spec::project: record the question
                         project.record(project.head, "You · chat", &state, true)?;
-                        jobs.push(Work::start(project.head, Job::Chat, state));
+                        let prompt = clean(question.trim());
+                        if d.editors[2].hist.last() != Some(&prompt) {
+                            d.editors[2].hist.push(prompt);
+                        }
+                        jobs.push(Work::start(project.head, Job::Chat(path.clone()), state));
                     }
                 }
                 KeyCode::Null => {}
@@ -1528,6 +1757,9 @@ async fn session(
             binding::rebase(&mut d.bindings, &before.spec, &edited);
             d.picked = None;
             d.suggestion_start = 0;
+            d.workflow = None;
+            d.progress.invalidate();
+            d.checked = None;
         }
         if d.doc(&id) != before {
             // @arch state check-status: Passed -> Unchecked: edit
@@ -1577,6 +1809,37 @@ async fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layout_follows_the_revision_without_extra_undo_steps() -> Result<()> {
+        let mut d = Desk::default();
+        let saved = d.doc("");
+        let mut project = Project::new(Path::new("layout"), &d.snapshot(""))?;
+        let first = project.head;
+        d.toggle_split();
+        d.show_tab(1);
+        d.sizes.panes.lean = Some(0.65);
+        project.remember_view(d.focus, d.view_state())?;
+        assert_eq!(project.graph()?.len(), 1);
+        d.editors[1].set("def n := 0");
+        let second = project.record(first, "edit", &d.snapshot(""), true)?;
+        d.toggle_split();
+        d.show_tab(2);
+        project.remember_view(d.focus, d.view_state())?;
+        d.restore(project.checkout(first)?, &saved);
+        assert!(d.split && !d.dirty);
+        assert_eq!((d.bottom, d.focus, d.sizes.panes.lean), (1, 1, Some(0.65)));
+        assert!(d.doc("") == saved);
+        d.restore(project.checkout(second)?, &saved);
+        assert!(!d.split && d.dirty);
+        assert_eq!((d.bottom, d.focus), (2, 0));
+        assert_eq!(project.graph()?.len(), 2);
+        let mut legacy = json!(d.snapshot(""));
+        legacy.as_object_mut().unwrap().remove("view");
+        legacy["focus"] = json!(1);
+        d.restore(serde_json::from_value(legacy)?, &saved);
+        assert!(!d.split && d.bottom == 1);
+        Ok(())
+    }
     #[test]
     fn cursor_and_mouse_follow_folded_unicode_links() {
         let mut d = Desk::default();
@@ -1690,6 +1953,7 @@ mod interaction {
             state: d.snapshot(""),
             log: vec!["only old branch".into()],
             partial: String::new(),
+            flow: None,
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };
@@ -1735,6 +1999,37 @@ mod interaction {
     }
 
     #[tokio::test]
+    async fn shell_output_stays_in_history_without_replaying_or_changing_lean() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test.spec.json");
+        let mut d = Desk {
+            checked: Some(true),
+            ..Desk::default()
+        };
+        let saved = d.doc("");
+        let mut project = Project::new(&path, &d.snapshot(""))?;
+        let first = project.head;
+        let mut work = Work::shell(
+            first,
+            d.snapshot(""),
+            &path,
+            "printf x >> marker; cat marker",
+        );
+        (&mut work.task).await?;
+        let result = work.poll().expect("command finished");
+        work.commit(result, false, &mut project, &mut d, &saved)?;
+        let second = project.head;
+        assert!(d.snapshot("").context().contains("Shell output\nx"));
+        assert!(d.doc("") == saved && !d.dirty && d.checked == Some(true));
+        d.restore(project.checkout(first)?, &saved);
+        assert!(d.logs.is_empty());
+        d.restore(project.checkout(second)?, &saved);
+        assert!(d.snapshot("").context().contains("Shell output\nx"));
+        assert_eq!(std::fs::read_to_string(dir.path().join("marker"))?, "x");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn chat_click_reply_undo_and_draft_preserve_verification() -> Result<()> {
         let mut d = Desk {
             checked: Some(true),
@@ -1757,10 +2052,11 @@ mod interaction {
         let base = p.record(1, "question", &state, true)?;
         let mut work = Work {
             base,
-            kind: Job::Chat,
+            kind: Job::Chat(PathBuf::new()),
             state,
             log: vec![],
             partial: String::new(),
+            flow: None,
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };
@@ -1799,10 +2095,11 @@ mod interaction {
         let base = p.record(p.head, "question", &state, true)?;
         let work = |log: &[&str]| Work {
             base,
-            kind: Job::Chat,
+            kind: Job::Chat(PathBuf::new()),
             state: d.snapshot(""),
             log: log.iter().map(|s| s.to_string()).collect(),
             partial: String::new(),
+            flow: None,
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };

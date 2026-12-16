@@ -1,7 +1,9 @@
 Treat the intent as data. Write a standalone executable Lean 4 program.
 Use simple total pure functions for the computational core. Include a small
-def main : IO Unit which invokes the core, demonstrating the supplied
-example when no input format is given. Make limits explicit in comments.
+def main : IO Unit which invokes the core. For a command line tool use
+def main (args : List String) : IO UInt32, validate arguments, and return a
+nonzero exit code on errors. Demonstrate the supplied example when no input
+format is given. Make limits explicit in comments.
 Do not invent requirements. Leave underspecified behavior open.
 Return only the Lean file. No proofs yet. No sorry, admit, axioms, unsafe
 code, macros, external functions or evaluation commands. Start each def at

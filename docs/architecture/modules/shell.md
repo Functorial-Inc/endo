@@ -15,12 +15,15 @@ Annotated functions, the modules that call them and what they reach. A dashed ar
 flowchart LR
   ext_project_shell(["Project shell"]):::external
   shell__run["run"]:::local
+  spec["spec"]:::core
   tools["tools"]:::local
   tui["tui"]:::ui
   shell__run -.-> ext_project_shell
+  spec --> shell__run
   tools --> shell__run
   tui --> shell__run
   classDef ui stroke:#2f6bff,stroke-width:2px
+  classDef core stroke:#1d6b45,stroke-width:2px
   classDef local stroke:#8a5a00,stroke-width:2px
   classDef external stroke:#7b7f8c,stroke-width:2px
 ```

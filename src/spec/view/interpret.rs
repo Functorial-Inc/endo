@@ -214,6 +214,7 @@ mod tests {
             state: d.snapshot(""),
             log: vec!["Rebind · returns zero\nReturn 0".into()],
             partial: String::new(),
+            flow: None,
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };

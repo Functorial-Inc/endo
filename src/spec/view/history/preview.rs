@@ -29,19 +29,8 @@ fn bindings(snapshot: &Snapshot) -> String {
         .join("\n")
 }
 
-fn tint(ink: Color) -> Color {
-    let t = theme();
-    match (t.bg.unwrap_or(t.panel), ink) {
-        (Color::Rgb(a, b, c), Color::Rgb(x, y, z)) => {
-            let blend = |base: u8, color: u8| ((u16::from(base) * 7 + u16::from(color)) / 8) as u8;
-            Color::Rgb(blend(a, x), blend(b, y), blend(c, z))
-        }
-        _ => t.panel,
-    }
-}
-
 impl Preview {
-    // @arch node: Read a revision and its parent, and compare them
+    // @arch node: Show the saved pane layout beside the verdict and compare revisions
     pub fn load(p: &Project, id: i64, full: bool) -> Result<Self> {
         let current = p.preview(id)?;
         let parent = p.neighbor(id, false)?;
@@ -69,6 +58,16 @@ impl Preview {
             " Lean ".fg(t.muted),
             status.fg(color).bold(),
         ]));
+        if let Some(layout) = current.view {
+            let tab = match layout.bottom {
+                2 => "Checks",
+                3 => "Links",
+                _ if layout.split => "Lean + Agent",
+                1 => "Lean",
+                _ => "Agent",
+            };
+            view.lines[0].push_span(format!("  ·  {tab}").fg(t.muted));
+        }
         view.section("INTENT", &old.doc.spec, &current.doc.spec, full);
         view.section("LEAN", &old.doc.lean, &current.doc.lean, full);
         view.section("BINDINGS", &bindings(&old), &bindings(&current), full);
@@ -165,11 +164,11 @@ impl Preview {
         let (mark, color, style) = match tag {
             ChangeTag::Insert => {
                 self.added += 1;
-                (" + ", t.good, t.base().bg(tint(t.good)))
+                (" + ", t.good, t.base().bg(t.tint(t.good)))
             }
             ChangeTag::Delete => {
                 self.removed += 1;
-                (" − ", t.bad, t.base().bg(tint(t.bad)))
+                (" − ", t.bad, t.base().bg(t.tint(t.bad)))
             }
             ChangeTag::Equal => ("   ", t.muted, t.base()),
         };
