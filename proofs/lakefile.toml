@@ -1,0 +1,12 @@
+name = "specproofs"
+defaultTargets = ["SpecCommit"]
+
+# The Aeneas Lean library at the commit of the binary that writes SpecCommit/Model.lean.
+[[require]]
+name = "aeneas"
+git = "https://github.com/AeneasVerif/aeneas"
+rev = "bdd300bddcc9704c6c46273d38478ed30af1c5f3"
+subDir = "backends/lean"
+
+[[lean_lib]]
+name = "SpecCommit"

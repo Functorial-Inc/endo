@@ -67,6 +67,7 @@ struct Desk {
     suggestions: Vec<decision::Suggestion>,
     picked: Option<usize>,
     suggestion_start: usize,
+    /// Only the user's own. `doc` derives the rest.
     bindings: Vec<Binding>,
     graph: Vec<(i64, String)>,
     selected: usize,
@@ -105,7 +106,7 @@ impl Desk {
     // @arch node: Put a revision on screen
     fn restore(&mut self, s: Snapshot, saved: &Document) {
         self.dirty = &s.doc != saved;
-        self.bindings = s.doc.bindings;
+        self.bindings = s.doc.user_bindings().cloned().collect();
         self.picked = None;
         self.suggestion_start = 0;
         if s.focus == 2 {
@@ -132,12 +133,30 @@ impl Desk {
         self.graph.clear();
     }
     fn doc(&self, id: &str) -> Document {
-        Document {
+        let mut doc = Document {
+            version: 0,
             id: id.into(),
             spec: self.editors[0].string(),
             lean: self.editors[1].string(),
             bindings: self.bindings.clone(),
-        }
+        };
+        doc.sync();
+        doc
+    }
+    /// Replace the Lean text, keeping the cursor on its line.
+    fn set_lean(&mut self, lean: &str) {
+        let e = &mut self.editors[1];
+        let line = e.text[..e.cur].iter().filter(|c| **c == '\n').count();
+        let start = |text: &[char]| {
+            let ends = text.iter().enumerate().filter(|(_, c)| **c == '\n');
+            ends.map(|(i, _)| i + 1).take(line).last().unwrap_or(0)
+        };
+        let column = e.cur - start(&e.text);
+        e.reset_buffer();
+        e.text = lean.chars().collect();
+        let first = start(&e.text);
+        let len = e.text[first..].iter().take_while(|c| **c != '\n').count();
+        e.cur = first + column.min(len);
     }
     fn log(&mut self, msg: impl Into<String>) {
         self.logs.push(clean(&msg.into()));
@@ -995,8 +1014,14 @@ impl Work {
                 format!("{label} · error")
             }
             Ok(Response::Bound(doc, compiled)) => {
-                let b = doc.bindings.last().expect("validated binding");
-                let label = format!("Rebind · {} → {}", b.exact, b.declaration);
+                let label = doc
+                    .user_bindings()
+                    .find(|b| {
+                        matches!(self.kind, Job::Rebind(t) if (t.start, t.end) == (b.start, b.end))
+                    })
+                    .map_or("Rebind".into(), |b| {
+                        format!("Rebind · {} → {}", b.exact, b.declaration)
+                    });
                 s.doc = doc;
                 s.checked = Some(compiled);
                 s.sample = None;
@@ -1034,6 +1059,7 @@ impl Work {
                 if self.kind == Job::Generate {
                     let old = s.doc.clone();
                     s.doc.lean = out.lean.clone();
+                    s.doc.sync();
                     s.cursor[1] = 0;
                     s.edits = 0;
                     s.folds = 0;
@@ -1100,7 +1126,7 @@ async fn session(
         ..Desk::default()
     };
     let id = saved.id.clone();
-    d.bindings = saved.bindings.clone();
+    d.bindings = saved.user_bindings().cloned().collect();
     for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
         e.text = s.chars().collect()
     }
@@ -1112,9 +1138,16 @@ async fn session(
     if d.focus == 1 {
         d.focus = 0;
     }
-    d.notice = clean(&path.file_name().unwrap_or_default().to_string_lossy());
+    let mut current = saved.clone();
+    current.sync();
+    d.notice = if current == saved {
+        clean(&path.file_name().unwrap_or_default().to_string_lossy())
+    } else {
+        "Links updated · ^S writes them to the file".into()
+    };
     let mut jobs: Vec<Work> = vec![];
     let mut typing = None;
+    let mut reword = None;
     let enabled = !std::env::var("ENDO_FEEDBACK").is_ok_and(|s| s.eq_ignore_ascii_case("off"));
     loop {
         d.live.clear();
@@ -1322,12 +1355,11 @@ async fn session(
                             d.quit = true
                         }
                     }
-                    KeyCode::Char('s') => match before.save(&path) {
+                    KeyCode::Char('s') => match project.export(&before, &path) {
                         Ok(()) => {
                             // @arch step history 100: opt Ctrl+S
-                            // @arch step history 120: spec::view -> spec::project: remember what was exported
+                            // @arch step history 105: spec::view -> spec::project: export(document, path)
                             // @arch step history 130: end
-                            project.saved(&before)?;
                             saved = before;
                             d.dirty = false;
                             d.notice = "Saved".into()
@@ -1402,6 +1434,10 @@ async fn session(
         }
         let edited = d.editors[0].string();
         if edited != before.spec {
+            // Both halves change before the one revision below records them.
+            if let Some(lean) = binding::follow(&mut reword, &before, &edited) {
+                d.set_lean(&lean);
+            }
             binding::rebase(&mut d.bindings, &before.spec, &edited);
             d.picked = None;
             d.suggestion_start = 0;
@@ -1696,6 +1732,7 @@ mod interaction {
         let mut done = work(&["Lean edit", "Change\n-a\n+b", "✓ Lean passed\n"]);
         let mut doc = saved.clone();
         doc.lean = format!("-- header\n{}", doc.lean.replace(":= 0", ":= 1"));
+        doc.sync();
         let review = impact::review(&saved, &doc, None);
         assert!(review.is_some());
         let answer = Answer {

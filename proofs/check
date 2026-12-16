@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Prove that the write order in src/spec/commit.rs is atomic.
+#
+#   proofs/check            fail if the Lean model is out of date or a proof breaks
+#   proofs/check --update   translate the Rust again first
+#
+# Charon and Aeneas come from Nix, pinned to the commit in lakefile.toml. Set
+# AENEAS_BIN to a directory that holds both to use your own. The first run downloads
+# Mathlib.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+case "${1-}" in
+  ''|--update) ;;
+  *) echo "Usage: proofs/check [--update]" >&2; exit 2 ;;
+esac
+
+rev=$(sed -n 's/^rev = "\(.*\)"$/\1/p' lakefile.toml)
+bin=${AENEAS_BIN:-$(nix build --no-link --print-out-paths "github:AeneasVerif/aeneas/$rev")/bin}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+(cd crate && CARGO_TARGET_DIR="$work/target" "$bin/charon" cargo --preset=aeneas \
+  --dest-file="$work/spec_commit.llbc") >"$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
+"$bin/aeneas" -backend lean "$work/spec_commit.llbc" -dest "$work" -no-progress-bar \
+  >"$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
+
+if [[ ${1-} == --update ]]; then
+  cp "$work/SpecCommit.lean" SpecCommit/Model.lean
+elif ! diff -u SpecCommit/Model.lean "$work/SpecCommit.lean" >&2; then
+  echo "src/spec/commit.rs changed. Run proofs/check --update" >&2
+  exit 1
+fi
+
+[[ -d .lake/packages/mathlib/.lake/build ]] || lake exe cache get
+lake build >"$work/log" 2>&1 || { grep -A12 "^error" "$work/log" >&2; exit 1; }
+audit=$(lake env lean SpecCommit/Audit.lean)
+proved=$(grep -c 'depends on axioms\|does not depend' <<<"$audit")
+stated=$(grep -c '^theorem ' SpecCommit/Atomic.lean)
+extra=$(grep -o '\[.*\]' <<<"$audit" | tr -d '[] ' | tr ',' '\n' |
+  grep -vxE 'propext|Classical\.choice|Quot\.sound' || true)
+if [[ -n $extra || $proved != "$stated" ]]; then
+  echo "$audit" >&2
+  echo "Expected $stated audited theorems that use only Lean's standard axioms" >&2
+  exit 1
+fi
+echo "$proved theorems proved about src/spec/commit.rs, with only Lean's standard axioms"

@@ -2,6 +2,10 @@
 
 README.md describes what Endo does. This file describes how to keep its architecture documentation true.
 
+## Proofs
+
+`proofs/` proves that the write order in `src/spec/commit.rs` is atomic. After changing that file, run `proofs/check --update`. After changing how `src/spec/project.rs` performs a step, compare it with `exec` in `proofs/SpecCommit/Atomic.lean`, which the proof assumes. `proofs/check` fails if the Lean model is out of date, a proof breaks, or a theorem uses an axiom beyond Lean's standard three.
+
 ## Architecture documentation
 
 It is built in one direction. Change the first stage that is wrong and let the rest follow.

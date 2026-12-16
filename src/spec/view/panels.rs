@@ -130,8 +130,8 @@ impl Desk {
         if self.bottom == 3 {
             let doc = self.doc("");
             let mut items = vec![];
-            for b in &self.bindings {
-                if b.target(&doc, ds).is_none() {
+            for b in &doc.bindings {
+                if b.line.is_none() {
                     items.push(format!(
                         "× Review · {} → {} · quote or declaration changed",
                         b.exact, b.declaration

@@ -1,0 +1,238 @@
+# The Endo spec format
+
+Version 1 · draft
+
+An Endo spec is one JSON file, by default `endo.spec.json`. It holds an intent in
+natural language, the Lean 4 code that interprets it, and the links between
+them. A link says: this phrase of the intent means this declaration. It records
+an interpretation to review. It is not evidence that the interpretation is
+right, and a file that compiles does not make it so.
+
+Endo owns the links. It rebuilds them on every edit and writes them on every
+save. Other programs should read them, and leave writing them to Endo.
+
+## Example
+
+```json
+{
+  "version": 1,
+  "id": "double",
+  "spec": "Double a natural number. Check that zero stays zero and prove the result is even.",
+  "lean": "def twice (n : Nat) : Nat :=\n  n + n\n\nexample : twice 0 = 0 := by -- @spec zero stays zero\n  rfl\n\ntheorem twice_even (n : Nat) : ∃ k, twice n = k + k := by -- @spec even\n  exact ⟨n, rfl⟩",
+  "bindings": [
+    {
+      "origin": "user",
+      "start": 0,
+      "end": 6,
+      "exact": "Double",
+      "interpretation": "Add the number to itself",
+      "language": "lean",
+      "declaration": "twice",
+      "kind": "def",
+      "line": 1,
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 36,
+      "end": 51,
+      "exact": "zero stays zero",
+      "language": "lean",
+      "declaration": "example",
+      "kind": "example",
+      "line": 4,
+      "header": "example : twice 0 = 0 := by -- @spec zero stays zero",
+      "review": false
+    },
+    {
+      "origin": "comment",
+      "start": 76,
+      "end": 80,
+      "exact": "even",
+      "language": "lean",
+      "declaration": "twice_even",
+      "kind": "theorem",
+      "line": 7,
+      "review": false
+    }
+  ]
+}
+```
+
+## Document
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | integer | The format version, now 1. Absent before Endo 0.16.9 |
+| `id` | string | A name chosen by the author. May be empty |
+| `spec` | string | The intent. Required |
+| `lean` | string | One standalone Lean 4 file. May be empty |
+| `bindings` | array | The links, ordered by `start`. Absent when there are none |
+
+Endo refuses a file with a higher `version` than it knows. It drops fields it
+does not know when it saves.
+
+## Link
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `origin` | string | Who made the link: `user`, `comment` or `name`. Absent means `user` |
+| `start`, `end` | integer | The phrase's range in `spec`, with `end` excluded |
+| `exact` | string | The phrase itself |
+| `interpretation` | string | What the user said the phrase means. Optional |
+| `language` | string | Always `lean` for now |
+| `declaration` | string | The declaration's name as written, or its kind if it has none |
+| `kind` | string | `def`, `theorem`, `lemma`, `example`, `structure`, `class`, `inductive`, `instance`, `abbrev`, `opaque` or `axiom` |
+| `line` | integer | The 1-based line in `lean` where the declaration starts. Present only while the link holds |
+| `header` | string | The declaration's first line, if it has no name. Optional |
+| `review` | boolean | The phrase changed or is missing, so a person should look again |
+
+Offsets count Unicode scalar values, not bytes or UTF-16 units. `∀` counts as
+one. In Python, `spec[start:end] == exact`. In JavaScript, index
+`Array.from(spec)`.
+
+A phrase may link to several declarations, and a declaration to several phrases.
+Each pair is a separate link.
+
+**A link holds if and only if `line` is present.** Then these are all true:
+
+- `review` is false.
+- The text of `spec` from `start` to `end` equals `exact`.
+- A declaration with that `kind` and `declaration` starts at `line`.
+
+## Origins
+
+**`comment`** links come from the Lean file. A declaration's first line may end
+with `-- @spec` and a phrase. Every literal, case-sensitive occurrence of that
+phrase in the intent gets a link. If the intent does not contain the phrase,
+Endo writes one link with `start` and `end` 0, `review` true and no `line`.
+
+**`name`** links cover declarations without such a comment. Every mention of the
+declaration's name as a whole word in the intent gets a link.
+
+**`user`** links are made by a person in the editor, or by Ergo through its
+linking tool. They are the only links that the text does not determine, so
+they cannot be recovered if they are deleted from the file.
+
+A `user` link takes the place of a derived link with the same phrase range and
+declaration. One with an `interpretation` also takes the place of every other
+link on that range.
+
+## Keeping links current
+
+`comment` and `name` links are a function of `spec`, `lean` and the `user` links.
+Endo discards and recomputes them after every change. Editing one by hand has no
+effect.
+
+`comment` links follow a rewording. When the intent is edited inside a phrase,
+and that phrase no longer occurs anywhere, Endo writes the new words into every
+`-- @spec` comment that named it. Intent, comment and links change in the same
+revision. Some edits leave the comment alone:
+
+- Text typed against either edge of a phrase is not part of it.
+- If the phrase still occurs elsewhere, the comment keeps naming that occurrence.
+- If the phrase is deleted, the comment stays and its link is flagged.
+- While someone retypes a phrase from nothing, it stops growing at its old number
+  of words, because Endo cannot tell a longer phrase from the rest of the sentence.
+
+Editing a comment changes its link. It never changes the intent.
+
+`user` links follow edits:
+
+| Change | Result |
+| --- | --- |
+| Intent edited before the phrase | `start` and `end` move |
+| Intent edited inside the phrase | `review` becomes true and `line` is removed |
+| Lean edited elsewhere | `line` moves |
+| Declaration renamed or removed, or its name is now ambiguous | `line` is removed |
+
+Endo never moves a `user` link to another phrase or declaration by itself. Links
+that no longer hold stay in the file, and appear in the **Links** tab, until
+someone repairs or removes them.
+
+A program that edits `spec` or `lean` itself leaves the links out of date. Run
+this afterwards:
+
+```sh
+endo spec endo.spec.json --sync
+```
+
+It recomputes the links without changing `spec` or `lean`, needs no network, and
+does nothing if they are current. It cannot move `user` links across an edit it
+did not see: one whose phrase is no longer at its offsets loses its `line`.
+
+## History
+
+The JSON file holds the current version only. The project database, one SQLite
+file per spec path in `~/.endo/projects/`, holds every revision. Each revision
+stores the whole document, so undo and checkout restore the links with the text
+they belong to. The history preview in **Ctrl+O** shows how links changed.
+
+Revisions recorded before version 1 contain only `user` links. Endo derives the
+others from that revision's own text when it reads it, and leaves the stored row
+as it was.
+
+When Endo opens a file, it compares it with its last export, ignoring
+differences in derived links. If `spec`, `lean`, `id` or a `user` link differs,
+the file becomes a new revision named **External edit**.
+
+### Atomic changes
+
+A change to the intent, the Lean, the links and the history happens whole or not
+at all, whenever Endo stops:
+
+- **An edit** is one database transaction. It stores the whole document in one
+  revision and moves the head.
+- **A save** touches the database and the JSON file. Endo first records in the
+  database what it is about to write, then renames a complete file over the old
+  one, then records that it was saved. If it stops in between, the next open
+  finishes the save or forgets it, depending on whether the file was replaced.
+
+`src/spec/commit.rs` decides the order of these writes and the repair.
+[`proofs/`](../proofs/SpecCommit/Atomic.lean) translates that file to Lean with
+[Aeneas](https://github.com/AeneasVerif/aeneas) and proves, for a stop after any
+step:
+
+| Theorem | Says |
+| --- | --- |
+| `history_atomic` | A change to the history leaves the old state or the new one |
+| `export_atomic` | So does a save, once the project is opened again |
+| `recovery_restarts` | The repair can itself be interrupted |
+| `never_torn` | No revision mixes the intent, Lean or links of two versions |
+| `revisions_kept` | Earlier revisions survive every operation. Only amending replaces one, the revision being typed |
+| `outside_edit_kept` | A file that another program changed becomes a revision |
+
+The proof assumes what it cannot see:
+
+- SQLite commits a transaction whole, and the file system renames a file whole.
+- `src/spec/project.rs` does what each step says. A test stops it before every
+  step, with a real database and file, and compares the result.
+- Writes reach the disk in order. This holds when the process dies. When the power
+  fails, it depends on the drive: SQLite does not force macOS drives to flush.
+- Charon, Aeneas, `rustc` and the Lean kernel are correct.
+
+It says nothing about whether the links in a document are the right ones. Tests
+cover how they are computed. Run `proofs/check` to check the proof.
+
+## Older files
+
+A file without `version` is valid. Its links are all `user` links. Endo adds the
+others when it opens the file, marks the document unsaved, and writes them on the
+next **Ctrl+S**. `--sync` does the same without opening the editor.
+
+Endo 0.16.8 and earlier ignore `version`, `origin` and `line`. If one of them
+saves a version 1 file, it drops those fields, and the derived links then read as
+`user` links.
+
+## Limits and open questions
+
+- The declaration index reads lines, not Lean syntax. It sees declarations that
+  start at column zero, and misses those behind an attribute on the same line.
+- An `-- @spec` comment on any other line, such as `namespace X`, makes no link and
+  is not reported.
+- Names are compared as written. Two namespaces that each declare `x` make a
+  `user` link to `x` ambiguous.
+- Links point at whole declarations, not at a hypothesis or a subterm.
+- Should a link record whether its declaration compiled, and with which Lean
+  environment? Today only the project database knows that.
+- Should `user` links also follow a rewording? Today they are flagged for review.

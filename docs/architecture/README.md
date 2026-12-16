@@ -220,6 +220,7 @@ Decides what happens: turns, specs, revisions, limits.
 | [`agent`](../../src/agent.rs) | Run a turn: a request, its tool rounds and the final answer |
 | [`kernel`](../../src/kernel.rs) | Conversation protocol and context planning, with no I/O |
 | [`spec::binding`](../../src/spec/binding.rs) | Links a person confirmed between a phrase and a declaration |
+| [`spec::commit`](../../src/spec/commit.rs) | The order of every write to the history and the spec file, proved atomic |
 | [`spec::decision`](../../src/spec/decision.rs) | Rank the phrases worth clarifying, offline |
 | [`spec::impact`](../../src/spec/impact.rs) | Find the intent phrases an edit to Lean may have left behind |
 | [`spec`](../../src/spec/mod.rs) | The spec document, and the model and Lean calls that work on it |

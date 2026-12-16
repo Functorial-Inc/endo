@@ -1,1 +1,5 @@
 /target/
+
+/proofs/.lake/
+/proofs/crate/target/
+/proofs/crate/Cargo.lock

@@ -127,6 +127,31 @@ set failed [catch {
         error "missing saved binding"
     }
     set f [open $path w]
+    puts $f {{"spec":"Always double","lean":"def twice := 2 -- @spec double"}}
+    close $f
+    exec target/debug/endo spec $path --sync
+    set f [open $path]
+    set saved [read $f]
+    close $f
+    if {![regexp {"origin":\s*"comment"} $saved] || ![regexp {"start":\s*7} $saved]} {
+        error "sync did not write the comment link"
+    }
+    set f [open $path w]
+    puts $f {{"spec":"exit with 0 status","lean":"def a := 0 -- @spec 0 status"}}
+    close $f
+    spawn target/debug/endo spec $path
+    expect "INTENT"
+    # Type over the 0 in the intent. The comment in Lean follows.
+    send -- "\001[string repeat \006 10]\033\[3~1\023\021"
+    expect eof
+    if {[lrange [wait] 2 3] ne "0 0"} {error "rewording failed"}
+    set f [open $path]
+    set saved [read $f]
+    close $f
+    if {![regexp {"spec":\s*"exit with 1 status"} $saved] || ![regexp {@spec 1 status} $saved] || ![regexp {"exact":\s*"1 status"} $saved]} {
+        error "the comment did not follow the intent"
+    }
+    set f [open $path w]
     puts $f {{"spec":"one two three","lean":""}}
     close $f
     spawn target/debug/endo spec $path

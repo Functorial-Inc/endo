@@ -35,7 +35,7 @@ fn definitions() -> Value {
     json!([
         tool("lean_edit", "Edit the Lean file, then check all of it. Each old text must occur exactly once. An empty old appends new to the file. Either every edit applies or none does. Returns diagnostics and the affected intent phrases.",
             json!({"edits":edits}), &["edits"]),
-        tool("intent_edit", "Edit the natural-language intent so that it matches a change of meaning the user asked for. Each old text must occur exactly once. Returns links that need repair.",
+        tool("intent_edit", "Edit the natural-language intent so that it matches a change of meaning the user asked for. Each old text must occur exactly once. The -- @spec comments of a reworded phrase follow it. Returns links that still need repair.",
             json!({"edits":edits,"reason":s}), &["edits","reason"]),
         tool("intent_link", "Bind an exact intent phrase to the declaration starting at a 1-based line of the current Lean file. Replaces broken bindings of that phrase or declaration. Give occurrence when the phrase repeats.",
             json!({"phrase":s,"line":n,"occurrence":n}), &["phrase","line"]),
@@ -126,20 +126,25 @@ impl Workspace {
             self.checked = None;
         }
         self.doc.lean = lean;
+        self.doc.sync();
         Ok(recheck)
     }
 
     fn edit_intent(&mut self, list: &[(String, String)]) -> Result<()> {
-        let (mut spec, mut links) = (self.doc.spec.clone(), self.doc.bindings.clone());
+        let mut doc = self.doc.clone();
         for (old, new) in list {
-            let before = spec.clone();
+            let mut spec = doc.spec.clone();
             replace(&mut spec, old, new)?;
-            binding::rebase(&mut links, &before, &spec);
+            if let Some(lean) = binding::follow(&mut None, &doc, &spec) {
+                doc.lean = lean;
+            }
+            binding::rebase(&mut doc.bindings, &doc.spec, &spec);
+            doc.spec = spec;
         }
-        ensure!(spec != self.doc.spec, "The edits change nothing");
-        ensure!(!spec.trim().is_empty(), "The intent cannot be empty");
-        self.doc.spec = spec;
-        self.doc.bindings = links;
+        ensure!(doc.spec != self.doc.spec, "The edits change nothing");
+        ensure!(!doc.spec.trim().is_empty(), "The intent cannot be empty");
+        self.doc = doc;
+        self.doc.sync();
         Ok(())
     }
 
@@ -170,7 +175,8 @@ impl Workspace {
             link.target(&self.doc, &ds).is_some(),
             "Ambiguous declaration. Give it a unique name"
         );
-        let mut bindings = self.doc.bindings.clone();
+        let mut bindings: Vec<_> = self.doc.user_bindings().cloned().collect();
+        let count = bindings.len();
         bindings.retain(|b| {
             let replaced = b.target(&self.doc, &ds).is_none()
                 && (b.exact == link.exact
@@ -181,12 +187,13 @@ impl Workspace {
             }
             !replaced
         });
-        if bindings.len() == self.doc.bindings.len() && d.links.contains(&(link.start..link.end)) {
+        if bindings.len() == count && d.links.contains(&(link.start..link.end)) {
             return Ok("Already linked".into());
         }
         let done = format!("{phrase} → {}", d.name);
         bindings.push(link);
         self.doc.bindings = bindings;
+        self.doc.sync();
         Ok(done)
     }
 
@@ -258,18 +265,24 @@ impl Workspace {
                     diff(&before, &self.doc.spec)
                 ));
                 log("✓ Intent updated".into());
-                let ds = self.doc.declarations();
                 let broken: Vec<_> = self
                     .doc
                     .bindings
                     .iter()
-                    .filter(|b| b.target(&self.doc, &ds).is_none())
-                    .map(|b| format!("`{}` → {}", b.exact, b.declaration))
+                    .filter(|b| b.line.is_none())
+                    .map(|b| {
+                        let comment = if b.origin == Origin::Comment {
+                            " (its -- @spec comment)"
+                        } else {
+                            ""
+                        };
+                        format!("`{}` → {}{comment}", b.exact, b.declaration)
+                    })
                     .collect();
                 let broken = if broken.is_empty() {
                     String::new()
                 } else {
-                    format!("\nBroken bindings: {}", broken.join(", "))
+                    format!("\nBroken links: {}", broken.join(", "))
                 };
                 Ok(format!("Intent updated.{broken}\n\n{}", self.report()))
             }
@@ -337,13 +350,14 @@ pub(super) async fn chat(
 async fn converse(
     g: &Gateway,
     m: &Model,
-    doc: Document,
+    mut doc: Document,
     checked: Option<bool>,
     context: String,
     question: String,
     log: impl Fn(String),
     delta: impl Fn(&str),
 ) -> Result<Answer> {
+    doc.sync();
     let mut active = doc.clone();
     active.retain_active_bindings();
     let status = match checked {
@@ -477,6 +491,11 @@ mod tests {
         Ok(())
     }
 
+    fn mine(w: &mut Workspace) -> &mut Binding {
+        let mut all = w.doc.bindings.iter_mut();
+        all.find(|b| b.origin == Origin::User).unwrap()
+    }
+
     #[test]
     fn reworded_intent_flags_bindings_until_they_are_relinked() -> Result<()> {
         let mut w = workspace();
@@ -487,26 +506,23 @@ mod tests {
         w.doc.bindings.push(b);
         w.original = w.doc.clone();
         w.edit_intent(&pairs(&[("∀ runs", "∀ valid runs")]))?;
-        assert_eq!(
-            (w.doc.bindings[0].start, w.doc.bindings[0].review),
-            (14, false)
-        );
+        assert_eq!((mine(&mut w).start, mine(&mut w).review), (14, false));
         w.edit_intent(&pairs(&[("exit", "halt")]))?;
-        assert!(w.doc.bindings[0].review);
+        assert!(mine(&mut w).review);
         assert!(w.report().contains("`exit` is no longer linked"));
         assert!(w.link(&json!({"phrase":"halt","line":9})).is_err());
         w.link(&json!({"phrase":"halt","line":1}))?;
-        assert_eq!(w.doc.bindings.len(), 1);
-        assert_eq!(w.doc.bindings[0].exact, "halt");
-        assert_eq!(w.doc.bindings[0].interpretation, None);
+        assert_eq!(w.doc.user_bindings().count(), 1);
+        assert_eq!(mine(&mut w).exact, "halt");
+        assert_eq!(mine(&mut w).interpretation, None);
         assert!(w.report().contains("`exit` is now `halt`"));
         // A rename keeps the phrase and the user's interpretation of it.
-        w.doc.bindings[0].interpretation = Some("stop".into());
+        mine(&mut w).interpretation = Some("stop".into());
         w.doc.lean = w.doc.lean.replace("code", "status");
         w.link(&json!({"phrase":"halt","line":1}))?;
-        assert_eq!(w.doc.bindings.len(), 1);
-        assert_eq!(w.doc.bindings[0].declaration, "status");
-        assert_eq!(w.doc.bindings[0].interpretation.as_deref(), Some("stop"));
+        assert_eq!(w.doc.user_bindings().count(), 1);
+        assert_eq!(mine(&mut w).declaration, "status");
+        assert_eq!(mine(&mut w).interpretation.as_deref(), Some("stop"));
         Ok(())
     }
 
@@ -631,10 +647,6 @@ mod tests {
                 "intent_edit",
                 json!({"edits":[{"old":"0 status","new":"1 status"}],"reason":"asked"}),
             ),
-            call(
-                "lean_edit",
-                json!({"edits":[{"old":"@spec 0 status","new":"@spec 1 status"}]}),
-            ),
             say("Done."),
         ])
         .await?;
@@ -642,7 +654,8 @@ mod tests {
         assert_eq!(a.checked, Some(true));
         assert!(a.review.unwrap().contains("`0 status` is now `1 status`"));
         let told = seen[2]["messages"][5]["content"].as_str().unwrap();
-        assert!(told.contains("no longer linked"), "{told}");
+        assert!(told.contains("`0 status` is now `1 status`"), "{told}");
+        assert!(a.doc.lean.contains("-- @spec 1 status"));
         Ok(())
     }
 }

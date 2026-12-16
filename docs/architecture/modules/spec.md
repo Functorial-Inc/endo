@@ -4,6 +4,7 @@
 | File | Layer | Role |
 | --- | --- | --- |
 | [`spec::binding`](../../../src/spec/binding.rs) | core | Links a person confirmed between a phrase and a declaration |
+| [`spec::commit`](../../../src/spec/commit.rs) | core | The order of every write to the history and the spec file, proved atomic |
 | [`spec::decision`](../../../src/spec/decision.rs) | core | Rank the phrases worth clarifying, offline |
 | [`spec::impact`](../../../src/spec/impact.rs) | core | Find the intent phrases an edit to Lean may have left behind |
 | [`spec`](../../../src/spec/mod.rs) | core | The spec document, and the model and Lean calls that work on it |
@@ -47,21 +48,30 @@ flowchart LR
   spec__Document__save["Document::save"]:::core
   spec__ask["ask"]:::core
   spec__binding__Binding__target["binding::Binding::target"]:::core
+  spec__binding__Document__sync["binding::Document::sync"]:::core
+  spec__binding__follow["binding::follow"]:::core
   spec__binding__rebase["binding::rebase"]:::core
+  spec__commit__recover["commit::recover"]:::core
+  spec__commit__step["commit::step"]:::core
   spec__decision__suggest["decision::suggest"]:::core
   spec__evaluate["evaluate"]:::core
   spec__impact__outline["impact::outline"]:::core
   spec__impact__review["impact::review"]:::core
+  spec__project__Project__agree["project::Project::agree"]:::local
   spec__project__Project__amend_typing["project::Project::amend_typing"]:::local
   spec__project__Project__checkout["project::Project::checkout"]:::local
+  spec__project__Project__export["project::Project::export"]:::local
   spec__project__Project__graph["project::Project::graph"]:::local
   spec__project__Project__init["project::Project::init"]:::local
   spec__project__Project__open["project::Project::open"]:::local
   spec__project__Project__open_in["project::Project::open_in"]:::local
+  spec__project__Project__perform["project::Project::perform"]:::local
   spec__project__Project__record["project::Project::record"]:::local
+  spec__project__Project__steps["project::Project::steps"]:::local
   spec__rebind__Target__apply["rebind::Target::apply"]:::core
   spec__rebind__Target__run["rebind::Target::run"]:::core
   spec__run["run"]:::core
+  spec__sync_file["sync_file"]:::core
   spec__view__Desk__draw["view::Desk::draw"]:::ui
   spec__view__Desk__restore["view::Desk::restore"]:::ui
   spec__view__Desk__snapshot["view::Desk::snapshot"]:::ui
@@ -93,6 +103,8 @@ flowchart LR
   spec__ask --> inference__Model__complete
   spec__ask --> nix__check
   spec__ask --> nix__definition
+  spec__binding__Document__sync --> spec__Document__declarations
+  spec__binding__follow -.-> spec__Document__declarations
   spec__evaluate --> auth__Gateway__open
   spec__evaluate -.-> auth__creds__Store__load
   spec__evaluate --> inference__models
@@ -102,16 +114,29 @@ flowchart LR
   spec__evaluate --> spec__ask
   spec__impact__outline --> spec__Document__declarations
   spec__impact__review --> spec__Document__declarations
-  spec__project__Project__amend_typing -.-> ext_projects
+  spec__project__Project__agree -.-> spec__binding__Document__sync
+  spec__project__Project__agree --> spec__commit__recover
+  spec__project__Project__agree --> spec__project__Project__perform
+  spec__project__Project__amend_typing --> spec__project__Project__perform
   spec__project__Project__checkout -.-> ext_projects
+  spec__project__Project__checkout -.-> spec__binding__Document__sync
+  spec__project__Project__checkout --> spec__project__Project__perform
+  spec__project__Project__export -.-> ext_worktree
+  spec__project__Project__export -.-> spec__binding__Document__sync
+  spec__project__Project__export --> spec__project__Project__perform
   spec__project__Project__graph -.-> ext_projects
   spec__project__Project__init -.-> ext_projects
+  spec__project__Project__init --> spec__project__Project__agree
   spec__project__Project__open --> spec__project__Project__open_in
   spec__project__Project__open_in -.-> ext_projects
   spec__project__Project__open_in --> spec__project__Project__init
-  spec__project__Project__record -.-> ext_projects
+  spec__project__Project__perform --> spec__project__Project__steps
+  spec__project__Project__record --> spec__project__Project__perform
+  spec__project__Project__steps -.-> ext_projects
+  spec__project__Project__steps --> spec__commit__step
   spec__rebind__Target__apply --> spec__Document__declarations
   spec__rebind__Target__apply --> spec__binding__Binding__target
+  spec__rebind__Target__apply --> spec__binding__Document__sync
   spec__rebind__Target__run --> auth__Gateway__open
   spec__rebind__Target__run -.-> auth__creds__Store__load
   spec__rebind__Target__run --> inference__models
@@ -124,20 +149,30 @@ flowchart LR
   spec__run -.-> ext_user
   spec__run -.-> ext_worktree
   spec__run --> spec__Document__declarations
+  spec__run --> spec__binding__Document__sync
   spec__run --> spec__evaluate
+  spec__run --> spec__sync_file
   spec__run --> spec__view__run
+  spec__sync_file -.-> ext_worktree
+  spec__sync_file --> spec__Document__save
+  spec__sync_file --> spec__binding__Document__sync
   spec__view__Desk__draw --> spec__decision__suggest
   spec__view__Desk__draw --> spec__view__transcript__Desk__transcript
   spec__view__Desk__draw -.-> tui__theme__system_is_light
+  spec__view__Desk__snapshot -.-> spec__binding__Document__sync
   spec__view__Work__commit -.-> spec__Document__declarations
+  spec__view__Work__commit -.-> spec__binding__Document__sync
   spec__view__Work__commit --> spec__project__Project__graph
   spec__view__Work__commit --> spec__project__Project__record
   spec__view__Work__commit --> spec__view__Desk__restore
   spec__view__Work__commit --> spec__view__Work__finish
+  spec__view__Work__finish --> spec__binding__Document__sync
   spec__view__Work__launch --> spec__evaluate
   spec__view__Work__launch --> spec__rebind__Target__run
   spec__view__Work__launch --> spec__workspace__chat
   spec__view__feedback -.-> ext_dot_endo
+  spec__view__feedback -.-> spec__binding__Document__sync
+  spec__view__history__preview__Preview__load -.-> spec__binding__Document__sync
   spec__view__history__preview__Preview__load -.-> tui__theme__system_is_light
   spec__view__interpret__Desk__dialog_event --> tui__editor__keymap__Editor__map_key
   spec__view__panels__Desk__bind --> spec__binding__Binding__target
@@ -145,10 +180,12 @@ flowchart LR
   spec__view__run --> tui__theme__follow_system
   spec__view__session -.-> ext_user
   spec__view__session --> spec__Document__declarations
-  spec__view__session --> spec__Document__save
+  spec__view__session --> spec__binding__Document__sync
+  spec__view__session --> spec__binding__follow
   spec__view__session --> spec__binding__rebase
   spec__view__session --> spec__project__Project__amend_typing
   spec__view__session --> spec__project__Project__checkout
+  spec__view__session --> spec__project__Project__export
   spec__view__session --> spec__project__Project__graph
   spec__view__session --> spec__project__Project__open
   spec__view__session --> spec__project__Project__record
@@ -167,12 +204,14 @@ flowchart LR
   spec__view__session -.-> tui__editor__keymap__Editor__map_key
   spec__view__session -.-> tui__editor__keymap__Keys__configured
   spec__view__session -.-> tui__theme__system_is_light
-  spec__view__transcript__Desk__transcript -.-> spec__binding__Binding__target
+  spec__view__transcript__Desk__transcript -.-> spec__binding__Document__sync
   spec__view__transcript__Desk__transcript -.-> tui__theme__system_is_light
   spec__workspace__Workspace__call --> lean__check
   spec__workspace__Workspace__call --> nix__check
-  spec__workspace__Workspace__call --> spec__Document__declarations
+  spec__workspace__Workspace__call -.-> spec__Document__declarations
   spec__workspace__Workspace__call -.-> spec__binding__Binding__target
+  spec__workspace__Workspace__call -.-> spec__binding__Document__sync
+  spec__workspace__Workspace__call -.-> spec__binding__follow
   spec__workspace__Workspace__call -.-> spec__binding__rebase
   spec__workspace__Workspace__call -.-> spec__impact__review
   spec__workspace__Workspace__call --> spec__workspace__Workspace__check
@@ -184,6 +223,7 @@ flowchart LR
   spec__workspace__converse --> inference__Model__complete
   spec__workspace__converse -.-> nix__definition
   spec__workspace__converse -.-> spec__Document__declarations
+  spec__workspace__converse --> spec__binding__Document__sync
   spec__workspace__converse --> spec__impact__outline
   spec__workspace__converse -.-> spec__impact__review
   spec__workspace__converse --> spec__workspace__Workspace__call
@@ -201,25 +241,34 @@ flowchart LR
 <!-- arch:begin items -->
 | Item | Purpose |
 | --- | --- |
-| [`spec::binding::Binding`](../../../src/spec/binding.rs) | An exact quote, its position and its declaration |
+| [`spec::binding::Origin`](../../../src/spec/binding.rs) | An exact quote, its position and its declaration |
 | [`spec::binding::Binding::target`](../../../src/spec/binding.rs) | The declaration it points at, unless that is ambiguous or stale |
+| [`spec::binding::Document::sync`](../../../src/spec/binding.rs) | Rebuild the stored links from the intent, the Lean and the user's bindings |
+| [`spec::binding::follow`](../../../src/spec/binding.rs) | Carry a reworded phrase into its -- @spec comments |
 | [`spec::binding::rebase`](../../../src/spec/binding.rs) | Move bindings with an edit, and flag the ones it touched |
+| [`spec::commit::step`](../../../src/spec/commit.rs) | The nth write of an operation |
+| [`spec::commit::recover`](../../../src/spec/commit.rs) | Finish or forget an interrupted save, or take in an outside edit |
 | [`spec::decision::suggest`](../../../src/spec/decision.rs) | Up to twelve open terms, most important first |
 | [`spec::impact::outline`](../../../src/spec/impact.rs) | Index declarations with their phrases and dependencies, for the model |
 | [`spec::impact::review`](../../../src/spec/impact.rs) | Compare two documents, and list linked phrases to review |
-| [`spec::Document`](../../../src/spec/mod.rs) | Intent, Lean and the bindings between them |
+| [`spec::Document`](../../../src/spec/mod.rs) | Intent, Lean and the links between them |
 | [`spec::Decl`](../../../src/spec/mod.rs) | A top-level Lean declaration and the phrases it is linked to |
 | [`spec::Document::declarations`](../../../src/spec/mod.rs) | Index the Lean source and resolve links into the intent |
 | [`spec::Document::save`](../../../src/spec/mod.rs) | Replace the spec JSON atomically |
 | [`spec::ask`](../../../src/spec/mod.rs) | One model request, with auxiliary verifier calls |
 | [`spec::Outcome`](../../../src/spec/mod.rs) | A checked candidate and what each claim came to |
 | [`spec::evaluate`](../../../src/spec/mod.rs) | Generate Lean if asked, check it, and isolate failing claims |
-| [`spec::run`](../../../src/spec/mod.rs) | Open the editor, or evaluate one document from stdin with --batch |
+| [`spec::sync_file`](../../../src/spec/mod.rs) | Write current links into a spec file without opening the editor |
+| [`spec::run`](../../../src/spec/mod.rs) | Open the editor, evaluate one document with --batch, or refresh links with --sync |
 | [`spec::project::Snapshot`](../../../src/spec/project.rs) | The whole editor state at one revision |
 | [`spec::project::Project`](../../../src/spec/project.rs) | A revision tree and its head |
 | [`spec::project::Project::open`](../../../src/spec/project.rs) | Find the database for a path |
 | [`spec::project::Project::open_in`](../../../src/spec/project.rs) | Create the private folder and file, and open them |
 | [`spec::project::Project::init`](../../../src/spec/project.rs) | Resume the head, or record an edit made outside Endo |
+| [`spec::project::Project::agree`](../../../src/spec/project.rs) | Bring the history and the spec file back into agreement |
+| [`spec::project::Project::perform`](../../../src/spec/project.rs) | Run one operation, and roll it back if a step fails |
+| [`spec::project::Project::steps`](../../../src/spec/project.rs) | Carry out the steps of an operation, in the order that is proved atomic |
+| [`spec::project::Project::export`](../../../src/spec/project.rs) | Save the document to the spec file and note that it was saved |
 | [`spec::project::Project::record`](../../../src/spec/project.rs) | Add a child revision, and perhaps move the head to it |
 | [`spec::project::Project::amend_typing`](../../../src/spec/project.rs) | Fold a burst of typing into one revision |
 | [`spec::project::Project::checkout`](../../../src/spec/project.rs) | Move the head. No branch is ever deleted |

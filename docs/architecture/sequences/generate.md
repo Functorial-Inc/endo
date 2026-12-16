@@ -56,7 +56,7 @@ sequenceDiagram
   %% spec::view::Work::commit
   spec__view->>spec__project: record
   Note over spec__view: If the head moved, the result becomes a side branch
-  %% spec::project::Project::record
+  %% spec::project::Project::steps
   spec__project->>ext_projects: INSERT the revision
 ```
 <!-- arch:end diagram -->
@@ -75,5 +75,5 @@ sequenceDiagram
 | 9 | `spec` → `lean`: check the definitions, accepted claims and this one | [`spec::evaluate`](../../../src/spec/mod.rs) |
 | 10 | `spec` → `spec::view`: Done(Outcome) | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
 | 11 | `spec::view` → `spec::project`: record | [`spec::view::Work::commit`](../../../src/spec/view.rs) |
-| 12 | `spec::project` → Project database: INSERT the revision | [`spec::project::Project::record`](../../../src/spec/project.rs) |
+| 12 | `spec::project` → Project database: INSERT the revision | [`spec::project::Project::steps`](../../../src/spec/project.rs) |
 <!-- arch:end steps -->

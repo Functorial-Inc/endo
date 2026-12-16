@@ -89,7 +89,8 @@ endo auth logout
 From chat, enter `/spec` for the editor or `/lean repl` for the Lean REPL.
 Exit either to return to chat. Run `endo spec examples/double.spec.json` for an offline walkthrough or
 `endo spec` to start in `endo.spec.json`. Use a dedicated JSON file. Saving
-replaces it with the document fields `id`, `spec`, `lean` and optional `bindings`.
+replaces it with the document fields `version`, `id`, `spec`, `lean` and `bindings`.
+[The spec format](docs/spec-format.md) describes each field.
 
 - Type a task in **Intent**. **Ctrl+R** sends the task to Ergo for property
   elicitation, then sends the task, properties and current Lean for synthesis.
@@ -152,10 +153,17 @@ no new errors. A rejected change leaves its errors in **Agent**. One
 **Ctrl+Z** undoes the binding, code and log together.
 If you edit while it runs, the result appears on a separate history branch.
 
-**Ctrl+S** exports manual bindings in the spec JSON. Each binding stores
+**Ctrl+S** writes every link to the spec JSON: the ones you made, the ones from
+`-- @spec` comments and the ones from matching names. Endo rebuilds them after
+each edit, and each revision in the project history keeps its own. Run
+`endo spec FILE --sync` to update the links in a file without opening it, for
+example after editing it elsewhere or to migrate an older file. Each link stores
+its origin, the declaration's current line,
 the exact quote, start and end positions in Unicode scalars (end excluded),
 language, declaration name and kind. Anonymous examples also use the header.
-Edits before a phrase move its offsets. Edits inside it flag it for review.
+Edits before a phrase move its offsets. Rewording a phrase updates the
+`-- @spec` comments that name it, in the same revision. A link you made by hand
+is flagged for review instead.
 Ambiguous or missing targets stay out of the bindings sent to Ergo.
 The declaration index is line based and only supports Lean for now.
 Compiler success does not establish that a link captures your intent.
@@ -164,7 +172,8 @@ Compiler success does not establish that a link captures your intent.
 
 Endo keeps a private SQLite database per spec path in `~/.endo/projects/` (override with `ENDO_PROJECTS_DIR`). **Ctrl+Z**
 and **Ctrl+Y** restore the intent, Lean, logs, feedback candidate and check
-state together. **Ctrl+O** opens a history modal. Click or use **Ctrl+P/N**
+state together. Every change and every save is [atomic](docs/spec-format.md#atomic-changes),
+with a machine-checked proof of the write order. **Ctrl+O** opens a history modal. Click or use **Ctrl+P/N**
 to preview a revision. Green **+** and red **−** lines show changes from
 its parent across intent, Lean, bindings and agent logs. Lean keeps its syntax
 colors. Press **D** to switch between the diff and the full revision.
@@ -224,29 +233,3 @@ current revision and check state, edit and fold counts, versions and ratings.
 These can contain sensitive code. Nothing uploads these records. Delete the
 files to discard them or set `ENDO_FEEDBACK=off` to disable collection.
 Review revisions before using them as training targets.
-
-## Viverra benchmark
-
-The extractor uses Rust and Poppler's pdftotext. It checks the PDF
-digest and all 17 task boundaries in Appendix A of [Wu et al., Viverra
-v2](https://arxiv.org/pdf/2605.14972v2). It preserves PDF text and line
-breaks apart from page footers and task labels. Appendix A spells the
-timestamp sorting ID `sort_time_stamp`. Table 1 uses `sort_timestamp`.
-
-```sh
-cargo build
-cargo run --quiet --example viverra -- > target/viverra.jsonl
-cargo run --quiet --example viverra -- --task maze > target/maze.spec.json
-target/debug/endo spec target/maze.spec.json
-# Paid evaluation. Omit --task for the full suite.
-cargo run --quiet --example viverra -- --task maze --run target/debug/endo > target/results.jsonl
-```
-
-Supply `--pdf PATH` for a cached PDF. Each line is a standalone document.
-`endo spec --batch` reads one document on stdin and emits a report on stdout.
-The runner adds the task to each report and exits nonzero for failures.
-Declaration lines and character offsets are zero-based, with exclusive ends.
-Track compilation, linked coverage and individual claim outcomes separately.
-Check semantic fidelity manually, including missing I/O and edge cases.
-This Lean adaptation does not reproduce Viverra's C call graph, bounded
-model checker portfolio, or Table 1 assertion counts.

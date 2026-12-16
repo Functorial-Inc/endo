@@ -1,0 +1,11 @@
+# Only for Charon. The one source file is Endo's own, not a copy.
+[package]
+name = "spec_commit"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../../src/spec/commit.rs"
+
+[workspace]

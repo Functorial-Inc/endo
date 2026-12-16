@@ -44,6 +44,9 @@ enum Command {
         file: Option<std::path::PathBuf>,
         #[arg(long, conflicts_with = "file")]
         batch: bool,
+        /// Write the current intent-to-Lean links into the file and exit
+        #[arg(long, conflicts_with = "batch")]
+        sync: bool,
     },
     /// Ask once. Reads stdin if no prompt is given
     Run { prompt: Vec<String> },
@@ -196,7 +199,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
 // @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
-        Some(Command::Spec { file, batch }) => spec::run(file, batch).await,
+        Some(Command::Spec { file, batch, sync }) => spec::run(file, batch, sync).await,
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {
                 staging,
@@ -225,7 +228,7 @@ async fn run_once(cli: Cli) -> Result<()> {
             Ok(())
         }
         None if cli.resume.is_none() && io::stdin().is_terminal() && io::stdout().is_terminal() => {
-            spec::run(None, false).await
+            spec::run(None, false, false).await
         }
         None | Some(Command::Agent) if io::stdin().is_terminal() && io::stdout().is_terminal() => {
             tui::run(Agent::new()?, cli.resume).await

@@ -1,6 +1,7 @@
 // @arch module core: The spec document, and the model and Lean calls that work on it
 //! Portable co-specification document and harness. No terminal coordinates or events.
 mod binding;
+mod commit;
 mod decision;
 mod impact;
 mod project;
@@ -15,7 +16,7 @@ use crate::{
     lean,
 };
 use anyhow::{ensure, Context, Result};
-use binding::Binding;
+use binding::{Binding, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -23,9 +24,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-// @arch node: Intent, Lean and the bindings between them
+/// The stored format. Raise it when an older Endo would misread a file.
+const VERSION: u32 = 1;
+
+// @arch node: Intent, Lean and the links between them
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Document {
+    /// Zero in files from before 0.16.9, which hold only the user's own links.
+    #[serde(default)]
+    version: u32,
     #[serde(default)]
     id: String,
     spec: String,
@@ -124,7 +131,7 @@ impl Document {
                 links,
             });
         }
-        for link in &self.bindings {
+        for link in self.user_bindings() {
             if let Some(i) = link.target(self, &ds) {
                 if link.interpretation.is_some() {
                     for d in &mut ds {
@@ -144,14 +151,25 @@ impl Document {
         ds
     }
 
+    /// What a prompt should treat as the user's own choices.
     fn retain_active_bindings(&mut self) {
         let ds = self.declarations();
         self.bindings = self
-            .bindings
-            .iter()
+            .user_bindings()
             .filter(|b| b.target(self, &ds).is_some())
             .cloned()
             .collect();
+    }
+
+    /// Read a file as written. Call `sync` before relying on its links.
+    fn parse(data: &[u8]) -> Result<Self> {
+        let doc: Self = serde_json::from_slice(data)?;
+        ensure!(
+            doc.version <= VERSION,
+            "This file uses spec format {}. This Endo reads up to {VERSION}. Run endo update",
+            doc.version
+        );
+        Ok(doc)
     }
 
     // @arch node: Replace the spec JSON atomically
@@ -160,8 +178,18 @@ impl Document {
         let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("invalid path")?)?;
         serde_json::to_writer_pretty(&mut tmp, self)?;
         tmp.flush()?;
+        if let Ok(old) = path.metadata() {
+            tmp.as_file().set_permissions(old.permissions())?;
+        }
+        // The content has to be on disk before the name points at it.
+        tmp.as_file().sync_all()?;
         // @arch step history 110: spec -> worktree: replace the JSON file
         tmp.persist(path)?;
+        #[cfg(unix)]
+        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            // The rename has happened. Failing to flush it is not a failed save.
+            let _ = std::fs::File::open(dir).and_then(|d| d.sync_all());
+        }
         Ok(())
     }
 }
@@ -381,16 +409,45 @@ async fn evaluate(
     })
 }
 
-// @arch node: Open the editor, or evaluate one document from stdin with --batch
+// @arch node: Write current links into a spec file without opening the editor
+// @arch io worktree: Reads and replaces the spec JSON
+fn sync_file(path: &Path) -> Result<String> {
+    let old = Document::parse(&std::fs::read(path)?)?;
+    let mut doc = old.clone();
+    doc.sync();
+    if doc != old {
+        doc.save(path)?;
+    }
+    let count = |o| doc.bindings.iter().filter(|b| b.origin == o).count();
+    Ok(format!(
+        "{} {}: {} links ({} from comments, {} from names, {} by hand), {} to review",
+        if doc == old { "Current" } else { "Updated" },
+        path.display(),
+        doc.bindings.len(),
+        count(Origin::Comment),
+        count(Origin::Name),
+        count(Origin::User),
+        doc.bindings.iter().filter(|b| b.line.is_none()).count()
+    ))
+}
+
+// @arch node: Open the editor, evaluate one document with --batch, or refresh links with --sync
 // @arch io worktree: Reads the spec JSON
 // @arch io user: With --batch, a document on stdin and a report on stdout
-pub async fn run(file: Option<PathBuf>, batch: bool) -> Result<()> {
+pub async fn run(file: Option<PathBuf>, batch: bool, sync: bool) -> Result<()> {
+    if sync {
+        let path = file.unwrap_or_else(|| "endo.spec.json".into());
+        println!("{}", clean(&sync_file(&path)?));
+        return Ok(());
+    }
     if batch {
-        let mut d: Document = serde_json::from_reader(io::stdin())?;
+        let mut d = Document::parse(io::read_to_string(io::stdin())?.as_bytes())?;
         let result = evaluate(d.clone(), true, String::new(), |s| eprintln!("{s}"), |_| {}).await?;
         d.lean = result.lean.clone();
+        d.sync();
         let mut report = serde_json::to_value(result)?;
         report["declarations"] = json!(d.declarations());
+        report["bindings"] = json!(d.bindings);
         report["model"] = json!(MODEL);
         println!("{report}");
         return Ok(());
@@ -401,9 +458,11 @@ pub async fn run(file: Option<PathBuf>, batch: bool) -> Result<()> {
     );
     let path = file.unwrap_or_else(|| "endo.spec.json".into());
     let d = if path.try_exists()? {
-        serde_json::from_slice(&std::fs::read(&path)?)?
+        Document::parse(&std::fs::read(&path)?)?
     } else {
-        Document::default()
+        let mut d = Document::default();
+        d.sync();
+        d
     };
     view::run(path, d).await
 }

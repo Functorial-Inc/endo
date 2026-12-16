@@ -83,8 +83,9 @@ impl Target {
         ensure!(link.target(&doc, &next).is_some(), "Ambiguous declaration");
         link.interpretation = Some(instruction.to_owned());
         doc.bindings
-            .retain(|b| b.start != self.start || b.end != self.end);
+            .retain(|b| b.origin != Origin::User || b.start != self.start || b.end != self.end);
         doc.bindings.push(link);
+        doc.sync();
         Ok(doc)
     }
 

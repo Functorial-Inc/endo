@@ -142,12 +142,11 @@ One SQLite file per spec path in ~/.endo/projects.
 
 | Where | What crosses the boundary |
 | --- | --- |
-| [`spec::project::Project::amend_typing`](../../src/spec/project.rs) | UPDATE a leaf revision |
-| [`spec::project::Project::checkout`](../../src/spec/project.rs) | Reads a revision and moves the head |
+| [`spec::project::Project::checkout`](../../src/spec/project.rs) | Reads a revision |
 | [`spec::project::Project::graph`](../../src/spec/project.rs) | Reads every revision label |
 | [`spec::project::Project::init`](../../src/spec/project.rs) | Creates the schema and compares the last exported document |
 | [`spec::project::Project::open_in`](../../src/spec/project.rs) | Opens the database, mode 0600 |
-| [`spec::project::Project::record`](../../src/spec/project.rs) | INSERT a revision |
+| [`spec::project::Project::steps`](../../src/spec/project.rs) | Every write to the history |
 
 ## Release site
 
@@ -181,7 +180,9 @@ The project Endo was started in.
 | [`mention::walk`](../../src/mention.rs) | Walks directories, with limits |
 | [`repl::Repl::command`](../../src/repl.rs) | :load reads a file |
 | [`spec::Document::save`](../../src/spec/mod.rs) | Writes endo.spec.json |
+| [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
+| [`spec::sync_file`](../../src/spec/mod.rs) | Reads and replaces the spec JSON |
 | [`tools::call`](../../src/tools.rs) | Lists a directory |
 | [`tools::read`](../../src/tools.rs) | Reads a file |
 | [`tools::save`](../../src/tools.rs) | Writes through a temporary file |
