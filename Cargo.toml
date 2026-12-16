@@ -1,6 +1,6 @@
 [package]
 name = "endo"
-version = "0.17.0"
+version = "0.17.1"
 edition = "2021"
 description = "A terminal agent for Lean 4"
 publish = false
