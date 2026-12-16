@@ -3,6 +3,15 @@
 Each section is something Endo does not control, with every function that reaches it.
 
 <!-- arch:begin externals -->
+## Local tools
+
+Isolated C compiler and CBMC.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`spec::viverra::verify::Worker::run`](../../src/spec/viverra/verify.rs) | Executes fixed commands with a private scratch directory |
+| [`toolchain::Tools::command`](../../src/toolchain.rs) | Configures bubblewrap or the macOS sandbox |
+
 ## Browser
 
 Opened for sign-in, sign-up and checkout.
@@ -51,6 +60,7 @@ Input history, the keymap and local reviews.
 | [`toolchain::Binary::get`](../../src/toolchain.rs) | Reads and populates the local tool cache |
 | [`toolchain::package`](../../src/toolchain.rs) | Nix maps the private store for this command on Linux |
 | [`toolchain::prepare`](../../src/toolchain.rs) | Creates local tools and store directories |
+| [`toolchain::zig`](../../src/toolchain.rs) | Publishes a complete Zig directory in one rename |
 | [`tui::editor::Editor::load_history`](../../src/tui/editor.rs) | Reads history or lean_history |
 | [`tui::editor::Editor::save_history`](../../src/tui/editor.rs) | Appends to history or lean_history |
 | [`tui::editor::keymap::Keys::configured`](../../src/tui/editor/keymap.rs) | Reads keymap |
@@ -131,13 +141,13 @@ Reached through /usr/bin/security.
 | [`accounting::append`](../../src/accounting.rs) | Appends one line |
 | [`accounting::report`](../../src/accounting.rs) | Reads every line |
 
-## Binary cache
+## Binary caches
 
-cache.nixos.org.
+cache.nixos.org and ziglang.org.
 
 | Where | What crosses the boundary |
 | --- | --- |
-| [`toolchain::download`](../../src/toolchain.rs) | Downloads the pinned Nix archive without gateway credentials |
+| [`toolchain::download`](../../src/toolchain.rs) | Downloads pinned archives without gateway credentials |
 | [`toolchain::package`](../../src/toolchain.rs) | Static Nix fetches signed closures for pinned nixpkgs |
 | [`toolchain::shell`](../../src/toolchain.rs) | Starts the embedded Linux Nix client |
 
@@ -196,6 +206,18 @@ The project Endo was started in.
 | [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::sync_file`](../../src/spec/mod.rs) | Reads and replaces the spec JSON |
+| [`spec::viverra::generation::Generator::request`](../../src/spec/viverra/generation.rs) | Stores per-stage requests, responses and metrics |
+| [`spec::viverra::replay_at`](../../src/spec/viverra/mod.rs) | Reads frozen artifacts from a local directory |
+| [`spec::viverra::replay`](../../src/spec/viverra/mod.rs) | Reads a single immutable run including the recorded Clang tree |
+| [`spec::viverra::run`](../../src/spec/viverra/mod.rs) | Reports the run ids for each local benchmark row |
+| [`spec::viverra::start`](../../src/spec/viverra/mod.rs) | Writes immutable run artifacts in .endo/viverra |
+| [`spec::viverra::verify::Worker::check`](../../src/spec/viverra/verify.rs) | Stores each model query and its preprocessed input |
+| [`spec::viverra::verify::Worker::compile`](../../src/spec/viverra/verify.rs) | Writes a scratch translation unit |
+| [`spec::viverra::verify::Worker::run`](../../src/spec/viverra/verify.rs) | Saves exact commands and worker streams under the run id |
+| [`spec::viverra::verify::read_verdict`](../../src/spec/viverra/verify.rs) | Reads solver streams without executing archived code |
+| [`spec::viverra::verify::replay`](../../src/spec/viverra/verify.rs) | Rechecks saved queries and decodes worker outputs |
+| [`spec::viverra::write`](../../src/spec/viverra/mod.rs) | Writes one file in a fresh run |
+| [`toolchain::zig`](../../src/toolchain.rs) | Runs the system tar in a private directory |
 | [`tools::call`](../../src/tools.rs) | Lists a directory |
 | [`tools::read`](../../src/tools.rs) | Reads a file |
 | [`tools::save`](../../src/tools.rs) | Writes through a temporary file |

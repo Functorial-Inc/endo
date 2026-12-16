@@ -1,5 +1,7 @@
 # `spec`
 
+Generate with bounded facts uses the same snapshot and background job as the Lean editor. A run stores the original C source, links and evidence together. Only a reachable success on the reduced model receives an overlay. The Lean status is independent. Intent edits leave a stale review available in history.
+
 <!-- arch:begin files -->
 | File | Layer | Role |
 | --- | --- | --- |
@@ -19,6 +21,10 @@
 | [`spec::view::panels`](../../../src/spec/view/panels.rs) | ui | Suggestions, manual links, and the Checks and Links tabs |
 | [`spec::view::resize`](../../../src/spec/view/resize.rs) | ui | Draggable borders between panes |
 | [`spec::view::transcript`](../../../src/spec/view/transcript.rs) | ui | The agent log, folded into stages |
+| [`spec::viverra::generation`](../../../src/spec/viverra/generation.rs) | remote | Request independent C and property candidates from the configured Endo model |
+| [`spec::viverra`](../../../src/spec/viverra/mod.rs) | core | Keep candidate claims, reduced C evidence and reviewer decisions separate from Lean |
+| [`spec::viverra::model`](../../../src/spec/viverra/model.rs) | core | Bind assertion insertions to Clang statements and build whole-program queries |
+| [`spec::viverra::verify`](../../../src/spec/viverra/verify.rs) | local | Decode CBMC properties and verify ordered predicates under their exact prefixes |
 | [`spec::workspace`](../../../src/spec/workspace.rs) | core | Let Ergo edit Lean, intent and links in one chat turn |
 <!-- arch:end files -->
 
@@ -32,6 +38,7 @@ flowchart LR
   accounting__append["accounting::append"]:::local
   auth__Gateway__open["auth::Gateway::open"]:::remote
   auth__creds__Store__load["auth::creds::Store::load"]:::local
+  ext_bounded(["Local tools"]):::external
   ext_dot_endo(["~/.endo"]):::external
   ext_projects(["Project database"]):::external
   ext_user(["Person"]):::external
@@ -88,15 +95,30 @@ flowchart LR
   spec__view__run["view::run"]:::ui
   spec__view__session["view::session"]:::ui
   spec__view__transcript__Desk__transcript["view::transcript::Desk::transcript"]:::ui
+  spec__viverra__generation__Generator__request["viverra::generation::Generator::request"]:::remote
+  spec__viverra__model__Program__order["viverra::model::Program::order"]:::core
+  spec__viverra__replay["viverra::replay"]:::core
+  spec__viverra__replay_at["viverra::replay_at"]:::core
+  spec__viverra__run["viverra::run"]:::core
+  spec__viverra__start["viverra::start"]:::core
+  spec__viverra__verify__Worker__check["viverra::verify::Worker::check"]:::local
+  spec__viverra__verify__Worker__compile["viverra::verify::Worker::compile"]:::local
+  spec__viverra__verify__Worker__run["viverra::verify::Worker::run"]:::local
+  spec__viverra__verify__read_verdict["viverra::verify::read_verdict"]:::local
+  spec__viverra__verify__replay["viverra::verify::replay"]:::local
+  spec__viverra__write["viverra::write"]:::core
   spec__workspace__Workspace__call["workspace::Workspace::call"]:::core
   spec__workspace__Workspace__check["workspace::Workspace::check"]:::core
   spec__workspace__chat["workspace::chat"]:::core
   spec__workspace__converse["workspace::converse"]:::core
+  toolchain__Tools__command["toolchain::Tools::command"]:::local
+  toolchain__prepare["toolchain::prepare"]:::local
   tui__editor__keymap__Editor__map_key["tui::editor::keymap::Editor::map_key"]:::ui
   tui__editor__keymap__Keys__configured["tui::editor::keymap::Keys::configured"]:::ui
   tui__theme__follow_system["tui::theme::follow_system"]:::ui
   tui__theme__system_is_light["tui::theme::system_is_light"]:::ui
   main --> spec__run
+  main --> spec__viverra__run
   spec__Document__declarations --> spec__binding__Binding__target
   spec__Document__save -.-> ext_worktree
   spec__ask --> accounting__append
@@ -156,6 +178,7 @@ flowchart LR
   spec__sync_file -.-> ext_worktree
   spec__sync_file --> spec__Document__save
   spec__sync_file --> spec__binding__Document__sync
+  spec__view__Desk__draw -.-> spec__binding__Document__sync
   spec__view__Desk__draw --> spec__decision__suggest
   spec__view__Desk__draw --> spec__view__transcript__Desk__transcript
   spec__view__Desk__draw -.-> tui__theme__system_is_light
@@ -169,6 +192,7 @@ flowchart LR
   spec__view__Work__finish --> spec__binding__Document__sync
   spec__view__Work__launch --> spec__evaluate
   spec__view__Work__launch --> spec__rebind__Target__run
+  spec__view__Work__launch --> spec__viverra__start
   spec__view__Work__launch --> spec__workspace__chat
   spec__view__feedback -.-> ext_dot_endo
   spec__view__feedback -.-> spec__binding__Document__sync
@@ -206,6 +230,41 @@ flowchart LR
   spec__view__session -.-> tui__theme__system_is_light
   spec__view__transcript__Desk__transcript -.-> spec__binding__Document__sync
   spec__view__transcript__Desk__transcript -.-> tui__theme__system_is_light
+  spec__viverra__generation__Generator__request --> accounting__append
+  spec__viverra__generation__Generator__request -.-> ext_worktree
+  spec__viverra__generation__Generator__request --> inference__Model__complete
+  spec__viverra__generation__Generator__request --> spec__viverra__write
+  spec__viverra__replay -.-> ext_worktree
+  spec__viverra__replay --> spec__viverra__replay_at
+  spec__viverra__replay_at -.-> ext_worktree
+  spec__viverra__replay_at --> spec__viverra__model__Program__order
+  spec__viverra__replay_at --> spec__viverra__verify__replay
+  spec__viverra__run -.-> ext_worktree
+  spec__viverra__run --> spec__viverra__replay
+  spec__viverra__run --> spec__viverra__start
+  spec__viverra__start -.-> auth__Gateway__open
+  spec__viverra__start -.-> auth__creds__Store__load
+  spec__viverra__start -.-> ext_worktree
+  spec__viverra__start -.-> inference__models
+  spec__viverra__start --> spec__Document__save
+  spec__viverra__start --> spec__binding__Document__sync
+  spec__viverra__start -.-> spec__viverra__generation__Generator__request
+  spec__viverra__start --> spec__viverra__model__Program__order
+  spec__viverra__start -.-> spec__viverra__verify__Worker__check
+  spec__viverra__start --> spec__viverra__verify__Worker__compile
+  spec__viverra__start --> spec__viverra__write
+  spec__viverra__start --> toolchain__prepare
+  spec__viverra__verify__Worker__check -.-> ext_worktree
+  spec__viverra__verify__Worker__check --> spec__viverra__verify__Worker__run
+  spec__viverra__verify__Worker__compile -.-> ext_worktree
+  spec__viverra__verify__Worker__compile --> spec__viverra__verify__Worker__run
+  spec__viverra__verify__Worker__run -.-> ext_bounded
+  spec__viverra__verify__Worker__run -.-> ext_worktree
+  spec__viverra__verify__Worker__run --> toolchain__Tools__command
+  spec__viverra__verify__read_verdict -.-> ext_worktree
+  spec__viverra__verify__replay -.-> ext_worktree
+  spec__viverra__verify__replay --> spec__viverra__verify__read_verdict
+  spec__viverra__write -.-> ext_worktree
   spec__workspace__Workspace__call --> lean__check
   spec__workspace__Workspace__call --> nix__check
   spec__workspace__Workspace__call -.-> spec__Document__declarations
@@ -243,7 +302,7 @@ flowchart LR
 | --- | --- |
 | [`spec::binding::Origin`](../../../src/spec/binding.rs) | An exact quote, its position and its declaration |
 | [`spec::binding::Binding::target`](../../../src/spec/binding.rs) | The declaration it points at, unless that is ambiguous or stale |
-| [`spec::binding::Document::sync`](../../../src/spec/binding.rs) | Rebuild the stored links from the intent, the Lean and the user's bindings |
+| [`spec::binding::Document::sync`](../../../src/spec/binding.rs) | Select the portable format and rebuild links from the intent, Lean and user bindings |
 | [`spec::binding::follow`](../../../src/spec/binding.rs) | Carry a reworded phrase into its -- @spec comments |
 | [`spec::binding::rebase`](../../../src/spec/binding.rs) | Move bindings with an edit, and flag the ones it touched |
 | [`spec::commit::step`](../../../src/spec/commit.rs) | The nth write of an operation |
@@ -251,7 +310,7 @@ flowchart LR
 | [`spec::decision::suggest`](../../../src/spec/decision.rs) | Up to twelve open terms, most important first |
 | [`spec::impact::outline`](../../../src/spec/impact.rs) | Index declarations with their phrases and dependencies, for the model |
 | [`spec::impact::review`](../../../src/spec/impact.rs) | Compare two documents, and list linked phrases to review |
-| [`spec::Document`](../../../src/spec/mod.rs) | Intent, Lean and the links between them |
+| [`spec::Document`](../../../src/spec/mod.rs) | Intent, Lean, links and the optional bounded C review |
 | [`spec::Decl`](../../../src/spec/mod.rs) | A top-level Lean declaration and the phrases it is linked to |
 | [`spec::Document::declarations`](../../../src/spec/mod.rs) | Index the Lean source and resolve links into the intent |
 | [`spec::Document::save`](../../../src/spec/mod.rs) | Replace the spec JSON atomically |
@@ -276,7 +335,7 @@ flowchart LR
 | [`spec::rebind::Target`](../../../src/spec/rebind.rs) | One linked occurrence of a phrase |
 | [`spec::rebind::Target::apply`](../../../src/spec/rebind.rs) | Accept `LINK n` or one safe declaration with the same name |
 | [`spec::rebind::Target::run`](../../../src/spec/rebind.rs) | Ask for the change, and keep it only if Lean gets no worse |
-| [`spec::view::Desk`](../../../src/spec/view.rs) | Everything on screen: three editors, panels, links and the log |
+| [`spec::view::Desk`](../../../src/spec/view.rs) | Three editors, panels, links, the log and the bounded C review |
 | [`spec::view::Desk::snapshot`](../../../src/spec/view.rs) | Capture the screen as a revision |
 | [`spec::view::Desk::restore`](../../../src/spec/view.rs) | Put a revision on screen |
 | [`spec::view::Desk::draw`](../../../src/spec/view.rs) | Lay out and paint one frame |
@@ -288,12 +347,24 @@ flowchart LR
 | [`spec::view::Work::commit`](../../../src/spec/view.rs) | Record a result, on a side branch if the person moved on |
 | [`spec::view::Work::finish`](../../../src/spec/view.rs) | Fold a result into its snapshot |
 | [`spec::view::session`](../../../src/spec/view.rs) | The event loop: draw, poll jobs, apply one event, record the edit |
-| [`spec::view::controls::Desk::input`](../../../src/spec/view/controls.rs) | Turn clicks on buttons into the keys they stand for |
+| [`spec::view::controls::Desk::input`](../../../src/spec/view/controls.rs) | Share keyboard actions with clickable editor controls |
 | [`spec::view::history::Desk::graph_event`](../../../src/spec/view/history.rs) | Move through the tree, and return a revision to restore |
 | [`spec::view::history::preview::Preview::load`](../../../src/spec/view/history/preview.rs) | Read a revision and its parent, and compare them |
 | [`spec::view::interpret::Desk::dialog_event`](../../../src/spec/view/interpret.rs) | Edit the new interpretation, and return it on Enter |
 | [`spec::view::panels::Desk::bind`](../../../src/spec/view/panels.rs) | Link the selected phrase to the declaration under the cursor |
 | [`spec::view::transcript::Desk::transcript`](../../../src/spec/view/transcript.rs) | Draw the log, with clickable diagnostics |
+| [`spec::viverra::generation::Generator::request`](../../../src/spec/viverra/generation.rs) | Cache the complete request and retry invalid candidates with diagnostics |
+| [`spec::viverra::start`](../../../src/spec/viverra/mod.rs) | Preserve frozen source, run all checks and publish an inspectable bounded review |
+| [`spec::viverra::write`](../../../src/spec/viverra/mod.rs) | Save a JSON evidence artifact |
+| [`spec::viverra::replay`](../../../src/spec/viverra/mod.rs) | Rebuild evidence from saved artifacts after checking snapshot hashes |
+| [`spec::viverra::replay_at`](../../../src/spec/viverra/mod.rs) | Recompute the order and check both the model and stored review |
+| [`spec::viverra::run`](../../../src/spec/viverra/mod.rs) | Drive the same bounded job headlessly and report every selected row |
+| [`spec::viverra::model::Program::order`](../../../src/spec/viverra/model.rs) | Visit direct callees once before subsequent assertions |
+| [`spec::viverra::verify::Worker::run`](../../../src/spec/viverra/verify.rs) | Bound compiler and checker processes and retain diagnostics |
+| [`spec::viverra::verify::Worker::compile`](../../../src/spec/viverra/verify.rs) | Compile the snapshot or extract its Clang syntax tree |
+| [`spec::viverra::verify::Worker::check`](../../../src/spec/viverra/verify.rs) | Preprocess the symbolic input model and isolate one property |
+| [`spec::viverra::verify::replay`](../../../src/spec/viverra/verify.rs) | Reconstruct both attempts and root closure without a model or solver |
+| [`spec::viverra::verify::read_verdict`](../../../src/spec/viverra/verify.rs) | Recover the captured process exit and JSON property table |
 | [`spec::workspace::Workspace`](../../../src/spec/workspace.rs) | The working copy, and the document the turn began with |
 | [`spec::workspace::Workspace::check`](../../../src/spec/workspace.rs) | Check the working copy and remember the verdict |
 | [`spec::workspace::Workspace::call`](../../../src/spec/workspace.rs) | Run one tool call on the working copy |

@@ -8,6 +8,7 @@ mod project;
 mod rebind;
 mod terms;
 mod view;
+pub mod viverra;
 mod workspace;
 use crate::{
     accounting,
@@ -25,9 +26,9 @@ use std::{
 };
 
 /// The stored format. Raise it when an older Endo would misread a file.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
-// @arch node: Intent, Lean and the links between them
+// @arch node: Intent, Lean, links and the optional bounded C review
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Document {
     /// Zero in files from before 0.16.9, which hold only the user's own links.
@@ -36,6 +37,8 @@ struct Document {
     #[serde(default)]
     id: String,
     spec: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    viverra: Option<Value>,
     #[serde(default)]
     lean: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

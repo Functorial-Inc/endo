@@ -252,3 +252,26 @@ Ubuntu 23.10 and later can block them with the
 `kernel.apparmor_restrict_unprivileged_userns` setting.
 The command runs with your permissions: the store does not sandbox it. This is
 separate from the agent's `nix_check` tool, which runs on the gateway.
+
+## Viverra bounded C reviews
+
+Press **Ctrl+V** with `ENDO_VIVERRA=1` to review a partial C specification.
+**G** generates with Ergo, **F** runs the frozen Bubble Sort example and
+**Ctrl+S** after closing the review saves the result in the open spec.
+The labels apply to individual predicates in a reduced model. Check the
+changed constants and any unresolved assumptions before relying on them.
+
+```sh
+export ENDO_VIVERRA=1
+endo spec benchmarks/viverra/endo.spec.json
+endo viverra bubblesort --spec endo.spec.json
+endo viverra bubblesort --live
+endo viverra --replay c6f8159ebf3e2c5bab099ab422a50546
+```
+
+See the [benchmark guide](benchmarks/viverra/README.md) for offline tests,
+platform requirements, automatic tool downloads and coverage limits.
+
+Based on Haoze Wu, Rocky Klopfenstein, Keith Farkas and Nina Narodytska,
+[VIVERRA: Text-to-Code with Guarantees](https://arxiv.org/abs/2605.14972v2),
+arXiv:2605.14972v2 (2026).

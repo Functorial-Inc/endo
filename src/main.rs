@@ -38,6 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Generate with bounded facts (ENDO_VIVERRA=1)
+    Viverra(spec::viverra::Options),
     /// Run a nixpkgs tool in Endo’s private Linux chroot store
     Package {
         package: String,
@@ -201,11 +203,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-// @arch node: Route every other command, and print a one-shot answer
+// @arch node: Route one-shot commands, local packages and bounded benchmark runs
 // @arch external user: Person · Types in the terminal, or pipes text into Endo
 // @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
+        Some(Command::Viverra(opts)) => spec::viverra::run(opts).await,
         Some(Command::Package { package, args }) => toolchain::package(package, args).await,
         Some(Command::Spec { file, batch, sync }) => spec::run(file, batch, sync).await,
         Some(Command::Auth(cmd)) => match cmd {

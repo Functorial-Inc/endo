@@ -1,0 +1,211 @@
+{
+  "paper": "https://arxiv.org/abs/2605.14972v2",
+  "profile": "degraded CBMC 6.11.0 default, Zig 0.15.2 Clang, macOS arm64, sequential, k=5",
+  "measurements": [
+    {
+      "run": "c6f8159ebf3e2c5bab099ab422a50546",
+      "task": "bubblesort",
+      "profile": "fixture",
+      "entry": "cli",
+      "counts": {
+        "C": 0,
+        "F": 0,
+        "V": 10,
+        "incomplete": 0,
+        "sites": 10,
+        "unknown": 0,
+        "unreachable_functions": [],
+        "withheld": 0
+      },
+      "elapsed_ms": 19512,
+      "verify_ms": 9923,
+      "stages": {},
+      "unmapped": [
+        5
+      ]
+    },
+    {
+      "run": "751856bb55c0b3981463c849c1af1d5c",
+      "task": "test only",
+      "profile": "conditional",
+      "entry": "cli",
+      "counts": {
+        "C": 1,
+        "F": 1,
+        "V": 0,
+        "incomplete": 0,
+        "sites": 2,
+        "unknown": 0,
+        "unreachable_functions": [],
+        "withheld": 0
+      },
+      "elapsed_ms": 9884,
+      "verify_ms": 354,
+      "stages": {},
+      "unmapped": []
+    },
+    {
+      "run": "5084ac03cf36742ba2a20bf0309f85b3",
+      "task": "test only",
+      "profile": "control",
+      "entry": "cli",
+      "counts": {
+        "C": 0,
+        "F": 0,
+        "V": 1,
+        "incomplete": 0,
+        "sites": 1,
+        "unknown": 0,
+        "unreachable_functions": [],
+        "withheld": 0
+      },
+      "elapsed_ms": 9714,
+      "verify_ms": 138,
+      "stages": {},
+      "unmapped": []
+    },
+    {
+      "run": "1ddaa423af4fddb99c6d297f3e7498a8",
+      "task": "test only",
+      "profile": "original",
+      "entry": "cli",
+      "counts": {
+        "C": 0,
+        "F": 1,
+        "V": 0,
+        "incomplete": 0,
+        "sites": 1,
+        "unknown": 0,
+        "unreachable_functions": [],
+        "withheld": 0
+      },
+      "elapsed_ms": 9730,
+      "verify_ms": 142,
+      "stages": {},
+      "unmapped": []
+    },
+    {
+      "run": "237b48cb9bef014464a79742030ba67c",
+      "task": "bubblesort",
+      "profile": "live",
+      "entry": "cli",
+      "counts": {
+        "C": 0,
+        "F": 0,
+        "V": 12,
+        "incomplete": 0,
+        "sites": 12,
+        "unknown": 0,
+        "unreachable_functions": [],
+        "withheld": 0
+      },
+      "elapsed_ms": 122930,
+      "verify_ms": 5608,
+      "stages": {
+        "annotate-0": {
+          "ms": 39955,
+          "cached": false
+        },
+        "elicit-0": {
+          "ms": 0,
+          "cached": true
+        },
+        "map-0": {
+          "ms": 39339,
+          "cached": false
+        },
+        "reduce-0": {
+          "ms": 15685,
+          "cached": false
+        },
+        "reduce-1": {
+          "ms": 11845,
+          "cached": false
+        },
+        "synthesize-0-0": {
+          "ms": 0,
+          "cached": true
+        }
+      },
+      "unmapped": [
+        8,
+        9,
+        10,
+        12
+      ]
+    },
+    {
+      "run": "0801fe9e60fabc208d73c7a48806c198",
+      "task": "bubblesort",
+      "profile": "live",
+      "entry": "editor",
+      "counts": {
+        "C": 0,
+        "F": 0,
+        "V": 12,
+        "incomplete": 0,
+        "sites": 12,
+        "unknown": 0,
+        "unreachable_functions": [],
+        "withheld": 0
+      },
+      "elapsed_ms": 16282,
+      "verify_ms": 5597,
+      "stages": {
+        "annotate-0": {
+          "ms": 0,
+          "cached": true
+        },
+        "elicit-0": {
+          "ms": 1,
+          "cached": true
+        },
+        "map-0": {
+          "ms": 0,
+          "cached": true
+        },
+        "reduce-0": {
+          "ms": 0,
+          "cached": true
+        },
+        "reduce-1": {
+          "ms": 0,
+          "cached": true
+        },
+        "synthesize-0-0": {
+          "ms": 0,
+          "cached": true
+        }
+      },
+      "unmapped": [
+        8,
+        9,
+        10,
+        12
+      ]
+    }
+  ],
+  "not_run": [
+    "connected_component",
+    "shortest_path",
+    "knapsack",
+    "sudoku",
+    "tictactoe",
+    "connect4",
+    "numberle",
+    "condorcet",
+    "gaussian_elimination",
+    "simplex",
+    "log_timestamp_filter",
+    "sort_timestamp",
+    "shift_letter",
+    "base_addition",
+    "cellular_automata",
+    "maze"
+  ],
+  "incomplete_attempts": [
+    "Gateway capacity at reduction",
+    "Invalid property links",
+    "Generation exceeded model output limit"
+  ]
+}

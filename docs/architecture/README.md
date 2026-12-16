@@ -18,6 +18,7 @@ flowchart LR
   accounting["accounting"]:::local
   auth["auth"]:::remote
   build["build"]:::remote
+  ext_bounded(["Local tools"]):::external
   ext_browser(["Browser"]):::external
   ext_credentials(["Credentials file"]):::external
   ext_desktop(["Desktop"]):::external
@@ -29,7 +30,7 @@ flowchart LR
   ext_handoff(["Restart file"]):::external
   ext_keychain(["macOS Keychain"]):::external
   ext_ledger(["Spend ledger"]):::external
-  ext_packages(["Binary cache"]):::external
+  ext_packages(["Binary caches"]):::external
   ext_project_shell(["Project shell"]):::external
   ext_projects(["Project database"]):::external
   ext_releases(["Release site"]):::external
@@ -68,12 +69,15 @@ flowchart LR
   repl --> ext_worktree
   session --> ext_gateway
   shell --> ext_project_shell
+  spec --> ext_bounded
   spec --> ext_dot_endo
   spec --> ext_projects
   spec --> ext_user
   spec --> ext_worktree
+  toolchain --> ext_bounded
   toolchain --> ext_dot_endo
   toolchain --> ext_packages
+  toolchain --> ext_worktree
   tools --> ext_worktree
   tui --> ext_desktop
   tui --> ext_dot_endo
@@ -156,6 +160,7 @@ flowchart LR
   spec --> inference
   spec --> lean
   spec --> nix
+  spec --> toolchain
   spec --> tools
   spec --> tui
   toolchain --> auth
@@ -233,6 +238,8 @@ Decides what happens: turns, specs, revisions, limits.
 | [`spec`](../../src/spec/mod.rs) | The spec document, and the model and Lean calls that work on it |
 | [`spec::rebind`](../../src/spec/rebind.rs) | Change what one phrase means, without replacing the file |
 | [`spec::terms`](../../src/spec/terms.rs) | A tiny classifier for terms the rules do not know |
+| [`spec::viverra`](../../src/spec/viverra/mod.rs) | Keep candidate claims, reduced C evidence and reviewer decisions separate from Lean |
+| [`spec::viverra::model`](../../src/spec/viverra/model.rs) | Bind assertion insertions to Clang statements and build whole-program queries |
 | [`spec::workspace`](../../src/spec/workspace.rs) | Let Ergo edit Lean, intent and links in one chat turn |
 
 ### remote
@@ -248,6 +255,7 @@ Talks to a network service.
 | [`lean`](../../src/lean.rs) | Check one Lean file on the cluster and read its diagnostics |
 | [`nix`](../../src/nix.rs) | Ask the gateway for a Z3, Rocq or Dafny check |
 | [`session`](../../src/session.rs) | A Lean session that survives being lost |
+| [`spec::viverra::generation`](../../src/spec/viverra/generation.rs) | Request independent C and property candidates from the configured Endo model |
 | [`update`](../../src/update.rs) | Replace this executable with a published release |
 
 ### local
@@ -261,7 +269,8 @@ Touches this machine: files, processes, the ledger.
 | [`mention`](../../src/mention.rs) | Complete @paths and attach their contents |
 | [`shell`](../../src/shell.rs) | Run a command in the project, and stop all of it on cancel |
 | [`spec::project`](../../src/spec/project.rs) | Every revision of a spec, in a private SQLite database |
-| [`toolchain`](../../src/toolchain.rs) | Bootstrap a private Nix store without installing a system profile |
+| [`spec::viverra::verify`](../../src/spec/viverra/verify.rs) | Decode CBMC properties and verify ordered predicates under their exact prefixes |
+| [`toolchain`](../../src/toolchain.rs) | Bootstrap private checker tools without installing a system profile |
 | [`tools`](../../src/tools.rs) | The tools the model may call, confined to the working directory |
 | [`tui::restart`](../../src/tui/restart.rs) | Hand the conversation to a new executable |
 
@@ -294,6 +303,7 @@ Every environment variable the code reads, found by scanning for `std::env::var`
 | `ENDO_PROJECTS_DIR` | [`spec::project::Project::open`](../../src/spec/project.rs) |
 | `ENDO_STAGING` | [`auth::Gateway::open`](../../src/auth.rs) |
 | `ENDO_THEME` | [`tui::theme::theme`](../../src/tui/theme.rs), [`tui::theme::follow_system`](../../src/tui/theme.rs) |
+| `ENDO_VIVERRA` | [`spec::viverra::enabled`](../../src/spec/viverra/mod.rs) |
 | `FUNCTORIAL_ID_URL` | [`auth::Gateway::open`](../../src/auth.rs) |
 | `GATEWAY_NIX_TOKEN` | [`nix_service::main`](../../services/nix/main.rs) |
 | `HOME` | [`accounting::data_dir`](../../src/accounting.rs), [`auth::creds::config_dir`](../../src/auth/creds.rs), [`repl::history_path`](../../src/repl.rs), [`spec::view::feedback`](../../src/spec/view.rs), [`tui::Chat::start`](../../src/tui.rs) |

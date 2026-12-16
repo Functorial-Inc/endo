@@ -63,11 +63,12 @@ save. Other programs should read them, and leave writing them to Endo.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `version` | integer | The format version, now 1. Absent before Endo 0.16.9 |
+| `version` | integer | 1 for Lean documents, 2 when a bounded C review is present. Absent before Endo 0.16.9 |
 | `id` | string | A name chosen by the author. May be empty |
 | `spec` | string | The intent. Required |
 | `lean` | string | One standalone Lean 4 file. May be empty |
 | `bindings` | array | The links, ordered by `start`. Absent when there are none |
+| `viverra` | object | Optional bounded C review with immutable run ID, original source, changes, ordered predicates, candidate property links, results and mapping review |
 
 Endo refuses a file with a higher `version` than it knows. It drops fields it
 does not know when it saves.
@@ -236,3 +237,18 @@ saves a version 1 file, it drops those fields, and the derived links then read a
 - Should a link record whether its declaration compiled, and with which Lean
   environment? Today only the project database knows that.
 - Should `user` links also follow a rewording? Today they are flagged for review.
+
+## Bounded C reviews
+
+A Viverra review refers to the exact UTF-8 intent and a particular reduced
+model. The portable file holds the source and a read-only overlay. Its
+`results` object records the attempts, direct assumptions (`ig`), expanded
+roots, refutations and the separate reachability check. A falsified
+deliberate-false check in `cover` witnesses reachability. Site IDs and
+property numbers start at 1. Source offsets are bytes in the original
+translation unit. `mapping_review` is a human decision about links.
+
+Changing the intent or hashed review fields makes the review stale. These
+hashes detect changes and do not authenticate a document received from
+someone else. Replay uses the original local artifacts or a bundled fixture.
+The editor preserves this object even when the feature is disabled.

@@ -1,0 +1,1 @@
+Do not solve the task or write any code. Elicit a checklist only, one short plain English proposition per requirement. Include safety and functional claims, mark ambiguous requirements. Return a JSON array of 2 to 20 single-line strings, each under 200 characters.

@@ -1,0 +1,1 @@
+Return one triple per assertion site in order. Format [[1,[2],"partial"],[2,[],"unrelated"]] and so on. The first number is the assertion id. The nested numbers are property ids only. Use exact, partial or unrelated. Do not decide verification.

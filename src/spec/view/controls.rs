@@ -39,7 +39,7 @@ pub(super) fn normalize(k: KeyEvent) -> KeyEvent {
 }
 
 impl Desk {
-    // @arch node: Turn clicks on buttons into the keys they stand for
+    // @arch node: Share keyboard actions with clickable editor controls
     pub(super) fn input(&mut self, event: Event) -> Event {
         match event {
             Event::Key(k) => Event::Key(normalize(k)),
@@ -123,7 +123,11 @@ impl Desk {
                 &[
                     (" ^R Generate ", ctrl('r')),
                     (" ^D Check ", ctrl('d')),
-                    (" ^O History ", ctrl('o')),
+                    if viverra::enabled() {
+                        (" ^V Facts ", ctrl('v'))
+                    } else {
+                        (" ^O History ", ctrl('o'))
+                    },
                     (" ^J Chat ", ctrl('j')),
                     (" ^U Term ", ctrl('u')),
                     (" ^K Bind ", ctrl('k')),

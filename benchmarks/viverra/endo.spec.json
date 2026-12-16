@@ -1,0 +1,348 @@
+{
+  "version": 2,
+  "id": "",
+  "spec": "Write a program that implements the Bubble Sort algorithm to sort an array of integers\nin ascending order.\nProgram Specifications:\n\n       • Input Handling:\n           – The program should first read an integer n (the number of elements), where 1 ≤ n ≤\n             100.\n           – The program should then read n integers from standard input to fill the array.\n       • Algorithm Logic:\n           – Implement the standard Bubble Sort: repeatedly step through the list, compare adjacent\n             elements, and swap them if they are in the wrong order (left > right).\n       • Output:\n           – Once sorting is complete, print a final message \"Sorted Array:\" followed by the sorted\n             elements.\n           – Print the total number of swaps performed during the entire execution.\n\nExample Input: 5 5 1 4 2 8\nExample Output: Pass 1: 1 4 2 5 8 Pass 2: 1 2 4 5 8 Pass 3: 1 2 4 5 8 Sorted Array: 1 2 4 5 8 Total\nSwaps: 4\n",
+  "viverra": {
+    "annotation": "@@ -1,8 +1,10 @@\n+#include <assert.h>\n #include <stdio.h>\n #define CAP 100\n \n /* Inputs are decimal tokens representable as int. */\n static void display(const int a[], int n) {\n+    assert(n >= 1 && n <= CAP);\n     for (int i = 0; i < n; ++i) {\n         printf(\" %d\", a[i]);\n     }\n@@ -10,15 +12,18 @@\n }\n \n static int sort(int a[], int n) {\n+    assert(n >= 1 && n <= CAP);\n     int swaps = 0;\n     for (int pass = 1; pass < n; ++pass) {\n         int changed = 0;\n         for (int j = 0; j < n - pass; ++j) {\n+    assert(j >= 0 && j + 1 < n);\n             if (a[j] > a[j + 1]) {\n                 int tmp = a[j];\n                 a[j] = a[j + 1];\n                 a[j + 1] = tmp;\n                 ++swaps;\n+    assert(a[j] <= a[j + 1]);\n                 changed = 1;\n             }\n         }\n@@ -26,28 +31,34 @@\n         display(a, n);\n         if (!changed) break;\n     }\n+    assert(swaps >= 0 && swaps * 2 <= n * (n - 1));\n     return swaps;\n }\n \n int main(void) {\n     int n, a[CAP], original[CAP];\n     if (scanf(\"%d\", &n) != 1 || n < 1 || n > CAP) return 1;\n+    assert(n >= 1 && n <= CAP);\n     for (int i = 0; i < n; ++i) {\n         if (scanf(\"%d\", &a[i]) != 1) return 1;\n         original[i] = a[i];\n     }\n     int total = sort(a, n);\n+    assert(total >= 0);\n     for (int i = 0; i < n; ++i) {\n+    assert(i == 0 || a[i - 1] <= a[i]);\n         int before = 0, after = 0;\n         for (int j = 0; j < n; ++j) {\n             before += original[j] == original[i];\n             after += a[j] == original[i];\n         }\n+    assert(before == after);\n         (void)before;\n         (void)after;\n     }\n     printf(\"Sorted Array:\");\n     display(a, n);\n+    assert(total * 2 <= n * (n - 1));\n     printf(\"Total Swaps: %d\\n\", total);\n     return 0;\n }\n",
+    "arch": "aarch64",
+    "budget": "60s shared per site + 60s cover",
+    "changes": "@@ -1,6 +1,6 @@\n #include <assert.h>\n #include <stdio.h>\n-#define CAP 100\n+#define CAP 5\n \n /* Inputs are decimal tokens representable as int. */\n static void display(const int a[], int n) {\n",
+    "compiler": "zig cc (Clang) 0.15.2",
+    "counts": {
+      "C": 0,
+      "F": 0,
+      "V": 10,
+      "incomplete": 0,
+      "sites": 10,
+      "unknown": 0,
+      "unreachable_functions": [],
+      "withheld": 0
+    },
+    "elapsed_ms": 19512,
+    "evidence_hash": "27fe6d3943ca92b835b6b84e546957c5d422ecb7d3525ca027bca6cd37869c5c",
+    "k": 5,
+    "limits": {
+      "CAP": 5
+    },
+    "links": [
+      [
+        1,
+        [
+          1
+        ],
+        "partial"
+      ],
+      [
+        2,
+        [
+          1
+        ],
+        "exact"
+      ],
+      [
+        3,
+        [],
+        "unrelated"
+      ],
+      [
+        4,
+        [
+          2
+        ],
+        "partial"
+      ],
+      [
+        5,
+        [
+          4
+        ],
+        "partial"
+      ],
+      [
+        6,
+        [
+          1,
+          6
+        ],
+        "partial"
+      ],
+      [
+        7,
+        [
+          4
+        ],
+        "partial"
+      ],
+      [
+        8,
+        [
+          2
+        ],
+        "exact"
+      ],
+      [
+        9,
+        [
+          3
+        ],
+        "exact"
+      ],
+      [
+        10,
+        [
+          4
+        ],
+        "partial"
+      ]
+    ],
+    "mapping_review": "pending",
+    "model_hash": "a84d27e74299988e5d446d737f46707cd7d0f0d6ef098049b144c7aec9563b9e",
+    "order": [
+      6,
+      2,
+      3,
+      4,
+      1,
+      5,
+      7,
+      8,
+      9,
+      10
+    ],
+    "os": "macos",
+    "overlay": "// Reduced C model only · main · symbolic int tokens or failed reads · output ignored · no transfer to P0 · k=5 · lowered to {\"CAP\": 5}\n#include <stdio.h>\n#define CAP 100\n\n/* Inputs are decimal tokens representable as int. */\nstatic void display(const int a[], int n) {\n//FACT[k=5] a1: n >= 1 && n <= CAP\n    for (int i = 0; i < n; ++i) {\n        printf(\" %d\", a[i]);\n    }\n    printf(\"\\n\");\n}\n\nstatic int sort(int a[], int n) {\n//FACT[k=5] a2: n >= 1 && n <= CAP\n    int swaps = 0;\n    for (int pass = 1; pass < n; ++pass) {\n        int changed = 0;\n        for (int j = 0; j < n - pass; ++j) {\n//FACT[k=5] a3: j >= 0 && j + 1 < n\n            if (a[j] > a[j + 1]) {\n                int tmp = a[j];\n                a[j] = a[j + 1];\n                a[j + 1] = tmp;\n                ++swaps;\n//FACT[k=5] a4: a[j] <= a[j + 1]\n                changed = 1;\n            }\n        }\n        printf(\"Pass %d:\", pass);\n        display(a, n);\n        if (!changed) break;\n    }\n//FACT[k=5] a5: swaps >= 0 && swaps * 2 <= n * (n - 1)\n    return swaps;\n}\n\nint main(void) {\n    int n, a[CAP], original[CAP];\n    if (scanf(\"%d\", &n) != 1 || n < 1 || n > CAP) return 1;\n//FACT[k=5] a6: n >= 1 && n <= CAP\n    for (int i = 0; i < n; ++i) {\n        if (scanf(\"%d\", &a[i]) != 1) return 1;\n        original[i] = a[i];\n    }\n    int total = sort(a, n);\n//FACT[k=5] a7: total >= 0\n    for (int i = 0; i < n; ++i) {\n//FACT[k=5] a8: i == 0 || a[i - 1] <= a[i]\n        int before = 0, after = 0;\n        for (int j = 0; j < n; ++j) {\n            before += original[j] == original[i];\n            after += a[j] == original[i];\n        }\n//FACT[k=5] a9: before == after\n        (void)before;\n        (void)after;\n    }\n    printf(\"Sorted Array:\");\n    display(a, n);\n//FACT[k=5] a10: total * 2 <= n * (n - 1)\n    printf(\"Total Swaps: %d\\n\", total);\n    return 0;\n}\n",
+    "profile": "fixture",
+    "properties": [
+      "Only valid lengths reach sort",
+      "Adjacent output is ordered",
+      "Each input value retains its multiplicity",
+      "The printed total counts all swaps",
+      "Print each pass and the final sequence",
+      "Reject invalid input"
+    ],
+    "results": {
+      "attempts": {
+        "1": [
+          {
+            "assume": [],
+            "digest": "e535fd381fdf9f5504c760bc6431872ce1997679d0fa42f8b34d945a47f833fd",
+            "name": "a1-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "10": [
+          {
+            "assume": [],
+            "digest": "07f784cce108619aaf9e47f495b57ca098dbc768838b33c7c2a1790c9d1dcbc3",
+            "name": "a10-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "2": [
+          {
+            "assume": [],
+            "digest": "caf826c33da4622edade14ee4c8d29476b49c85c3519dec2a94c499270449165",
+            "name": "a2-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "3": [
+          {
+            "assume": [],
+            "digest": "8c3582003954f7bbe995c6e0fc69eb80e34bbbe52ed52f58f256dc71d5af6425",
+            "name": "a3-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "4": [
+          {
+            "assume": [],
+            "digest": "f1e1adcb9aa9ce4c455d40a47ea52a7ec8dd6f25d7d81d9875dedad3e3d9d12f",
+            "name": "a4-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "5": [
+          {
+            "assume": [],
+            "digest": "b7230f87409d7a75200043a6d7a7969e6dc03cc04d966d22ac006871a0723c07",
+            "name": "a5-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "6": [
+          {
+            "assume": [],
+            "digest": "d72ce19d5e7f2dc362223d76bbee03b8481b7406c2a7177753cf5436e86870d2",
+            "name": "a6-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "7": [
+          {
+            "assume": [],
+            "digest": "18453d99071b012e77da95a11cdee0b00e8a687e2f4480f411b020238f1e4f71",
+            "name": "a7-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "8": [
+          {
+            "assume": [],
+            "digest": "e9477a40a088619b350f43edd3a19052c0b6b8ef721fe07884c5493808d91a85",
+            "name": "a8-alone",
+            "verdict": "Verified"
+          }
+        ],
+        "9": [
+          {
+            "assume": [],
+            "digest": "8244ba8d8baac600be1bd437feeecb40ffe394c72c145e3b8f37143a9b062935",
+            "name": "a9-alone",
+            "verdict": "Verified"
+          }
+        ]
+      },
+      "cover": {
+        "1": "Falsified",
+        "10": "Falsified",
+        "2": "Falsified",
+        "3": "Falsified",
+        "4": "Falsified",
+        "5": "Falsified",
+        "6": "Falsified",
+        "7": "Falsified",
+        "8": "Falsified",
+        "9": "Falsified"
+      },
+      "falsified": [],
+      "ig": {
+        "1": [],
+        "10": [],
+        "2": [],
+        "3": [],
+        "4": [],
+        "5": [],
+        "6": [],
+        "7": [],
+        "8": [],
+        "9": []
+      },
+      "roots": {
+        "1": [],
+        "10": [],
+        "2": [],
+        "3": [],
+        "4": [],
+        "5": [],
+        "6": [],
+        "7": [],
+        "8": [],
+        "9": []
+      }
+    },
+    "review": "Run c6f8159ebf3e2c5bab099ab422a50546 · Reduced C model only · main · symbolic int tokens or failed reads · output ignored · no transfer to P0 · k=5\np1 Only valid lengths reach sort · a1 partial, a2 exact, a6 partial\np2 Adjacent output is ordered · a4 partial, a8 exact\np3 Each input value retains its multiplicity · a9 exact\np4 The printed total counts all swaps · a5 partial, a7 partial, a10 partial\np5 Print each pass and the final sequence · UNCOVERED\np6 Reject invalid input · a6 partial\na6 main L35 · FACT[k=5] · n >= 1 && n <= CAP\na2 sort L13 · FACT[k=5] · n >= 1 && n <= CAP\na3 sort L17 · FACT[k=5] · j >= 0 && j + 1 < n\na4 sort L22 · FACT[k=5] · a[j] <= a[j + 1]\na1 display L6 · FACT[k=5] · n >= 1 && n <= CAP\na5 sort L29 · FACT[k=5] · swaps >= 0 && swaps * 2 <= n * (n - 1)\na7 main L40 · FACT[k=5] · total >= 0\na8 main L41 · FACT[k=5] · i == 0 || a[i - 1] <= a[i]\na9 main L46 · FACT[k=5] · before == after\na10 main L51 · FACT[k=5] · total * 2 <= n * (n - 1)\n",
+    "run": "c6f8159ebf3e2c5bab099ab422a50546",
+    "scope": "Reduced C model only · main · symbolic int tokens or failed reads · output ignored · no transfer to P0",
+    "sites": [
+      {
+        "digest": "9d22fdc9b4efdb51ee23ca9d78a334022c3ee6de2849698713a4b9949801ff60",
+        "function": "display",
+        "id": 1,
+        "line": 6,
+        "offset": 134,
+        "ordinal": 0,
+        "predicate": "n >= 1 && n <= CAP"
+      },
+      {
+        "digest": "9d22fdc9b4efdb51ee23ca9d78a334022c3ee6de2849698713a4b9949801ff60",
+        "function": "sort",
+        "id": 2,
+        "line": 13,
+        "offset": 258,
+        "ordinal": 0,
+        "predicate": "n >= 1 && n <= CAP"
+      },
+      {
+        "digest": "4695e0f7faa851a91f186a81d928a347ede5784592fdaaa7fe3589c5073c8937",
+        "function": "sort",
+        "id": 3,
+        "line": 17,
+        "offset": 390,
+        "ordinal": 0,
+        "predicate": "j >= 0 && j + 1 < n"
+      },
+      {
+        "digest": "c9d211854b337f0ad6294d05ef3641678e2f22c57a3fe462e2b056301a6508f3",
+        "function": "sort",
+        "id": 4,
+        "line": 22,
+        "offset": 547,
+        "ordinal": 0,
+        "predicate": "a[j] <= a[j + 1]"
+      },
+      {
+        "digest": "196fbd7cb23c4bd300e64fb01cd3a44b3d48e9e303a2db712f9402d99e9fa5b8",
+        "function": "sort",
+        "id": 5,
+        "line": 29,
+        "offset": 692,
+        "ordinal": 0,
+        "predicate": "swaps >= 0 && swaps * 2 <= n * (n - 1)"
+      },
+      {
+        "digest": "9d22fdc9b4efdb51ee23ca9d78a334022c3ee6de2849698713a4b9949801ff60",
+        "function": "main",
+        "id": 6,
+        "line": 35,
+        "offset": 824,
+        "ordinal": 0,
+        "predicate": "n >= 1 && n <= CAP"
+      },
+      {
+        "digest": "681f4e1abfeb420d0b3f711cef855acd2414c01b733beba9cd8f3c8b441267b1",
+        "function": "main",
+        "id": 7,
+        "line": 40,
+        "offset": 967,
+        "ordinal": 0,
+        "predicate": "total >= 0"
+      },
+      {
+        "digest": "4af06e939ed10f2a4a52af1079fbc70bfbbc34322420c7a88bccb2568c474bb4",
+        "function": "main",
+        "id": 8,
+        "line": 41,
+        "offset": 1001,
+        "ordinal": 0,
+        "predicate": "i == 0 || a[i - 1] <= a[i]"
+      },
+      {
+        "digest": "b5b00dba4b0494d8924c6970d6f8571b37ca9bc3a8d3a86e016fea422549c083",
+        "function": "main",
+        "id": 9,
+        "line": 46,
+        "offset": 1176,
+        "ordinal": 0,
+        "predicate": "before == after"
+      },
+      {
+        "digest": "b5a1d2f52c4e0c7b10d2a58d33057e034e4e43869640135fc18c011c9438c121",
+        "function": "main",
+        "id": 10,
+        "line": 51,
+        "offset": 1273,
+        "ordinal": 0,
+        "predicate": "total * 2 <= n * (n - 1)"
+      }
+    ],
+    "solver": "CBMC default only",
+    "source": "#include <stdio.h>\n#define CAP 100\n\n/* Inputs are decimal tokens representable as int. */\nstatic void display(const int a[], int n) {\n    for (int i = 0; i < n; ++i) {\n        printf(\" %d\", a[i]);\n    }\n    printf(\"\\n\");\n}\n\nstatic int sort(int a[], int n) {\n    int swaps = 0;\n    for (int pass = 1; pass < n; ++pass) {\n        int changed = 0;\n        for (int j = 0; j < n - pass; ++j) {\n            if (a[j] > a[j + 1]) {\n                int tmp = a[j];\n                a[j] = a[j + 1];\n                a[j + 1] = tmp;\n                ++swaps;\n                changed = 1;\n            }\n        }\n        printf(\"Pass %d:\", pass);\n        display(a, n);\n        if (!changed) break;\n    }\n    return swaps;\n}\n\nint main(void) {\n    int n, a[CAP], original[CAP];\n    if (scanf(\"%d\", &n) != 1 || n < 1 || n > CAP) return 1;\n    for (int i = 0; i < n; ++i) {\n        if (scanf(\"%d\", &a[i]) != 1) return 1;\n        original[i] = a[i];\n    }\n    int total = sort(a, n);\n    for (int i = 0; i < n; ++i) {\n        int before = 0, after = 0;\n        for (int j = 0; j < n; ++j) {\n            before += original[j] == original[i];\n            after += a[j] == original[i];\n        }\n        (void)before;\n        (void)after;\n    }\n    printf(\"Sorted Array:\");\n    display(a, n);\n    printf(\"Total Swaps: %d\\n\", total);\n    return 0;\n}\n",
+    "source_hash": "c15d9dfc058027d00622da219f9c8626ce99c5a16287eb10c48e7b266b693244",
+    "state": "complete",
+    "task_hash": "9227803e8bdf73992b8a2463ea8c497bd58f5502d7d4c25478fa2f499edb0b8e",
+    "verify_ms": 9923,
+    "version": "0.16.9"
+  },
+  "lean": ""
+}

@@ -1,0 +1,1 @@
+Return an object mapping only necessary numeric loop cap names to lower positive integer values at most k. Include nested, input and helper loops. Return {} for no changes. Never alter validation separately.

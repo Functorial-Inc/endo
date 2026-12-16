@@ -1,0 +1,189 @@
+{
+  "bubblesort": {
+    "sha256": "9227803e8bdf73992b8a2463ea8c497bd58f5502d7d4c25478fa2f499edb0b8e",
+    "reference": [
+      10,
+      10,
+      0,
+      0,
+      36.6,
+      2.9
+    ]
+  },
+  "connected_component": {
+    "sha256": "eaa00c270d859eae76c16c9cdbc8d324dab90b13772b63150c1566d52d2a5ba6",
+    "reference": [
+      21,
+      21,
+      0,
+      0,
+      95.7,
+      127.5
+    ]
+  },
+  "shortest_path": {
+    "sha256": "ff05c187447a026a4c5125ea0080dbbf9dce15e6246cb5ba7da0e27067c53e2c",
+    "reference": [
+      25,
+      24,
+      0,
+      1,
+      143,
+      32.8
+    ]
+  },
+  "knapsack": {
+    "sha256": "0c650dcaf6169e1bedacf738b1f72bc5c94b0adb6af2aa6c42f317e73de0d79d",
+    "reference": [
+      23,
+      15,
+      4,
+      4,
+      125.3,
+      879.3
+    ]
+  },
+  "sudoku": {
+    "sha256": "2d34c1a23d8bdde1894c09241f3f65b7e3ec8c2a785f1b4d4ea175f2d6e5efb4",
+    "reference": [
+      49,
+      43,
+      0,
+      6,
+      164.9,
+      2077.6
+    ]
+  },
+  "tictactoe": {
+    "sha256": "29d4f0b0ccddcb11f6aa366eca7ac3b09e41b169b52df07a8a30406d5ff4acad",
+    "reference": [
+      85,
+      85,
+      0,
+      0,
+      182,
+      21.6
+    ]
+  },
+  "connect4": {
+    "sha256": "52c7d3d28bc9d97f7eaf7feec77fcffd7de0c0d0f9e36a986e20fe6f81007c7f",
+    "reference": [
+      59,
+      56,
+      0,
+      3,
+      459.3,
+      981
+    ]
+  },
+  "numberle": {
+    "sha256": "103cf97f71481f922983e9c3366c23e0930937eff6f58f3e89132609c7d8df16",
+    "reference": [
+      34,
+      32,
+      0,
+      2,
+      345.3,
+      8.6
+    ]
+  },
+  "condorcet": {
+    "sha256": "c2ab2cc4a73db38af3439a0046dbfa1245659aa9cab5694ac1fcc5165c22d32a",
+    "reference": [
+      25,
+      22,
+      0,
+      3,
+      172.5,
+      253
+    ]
+  },
+  "gaussian_elimination": {
+    "sha256": "3fe029a42ee292b0ec6d67d051db2766ec3be4d2d12e9969f62b7cf2037f0348",
+    "reference": [
+      17,
+      17,
+      0,
+      0,
+      89.8,
+      139.7
+    ]
+  },
+  "simplex": {
+    "sha256": "72cf39df55a5724064ec37905f3f142b3e8afa54fdf9de4c5e093d577c3b6373",
+    "reference": [
+      21,
+      21,
+      0,
+      0,
+      234,
+      163.2
+    ]
+  },
+  "log_timestamp_filter": {
+    "sha256": "461df761446d51bbd556d05364e9ccc82ce3a6b2afa318817dd9304e95551b9a",
+    "reference": [
+      20,
+      18,
+      1,
+      1,
+      223,
+      9.3
+    ]
+  },
+  "sort_timestamp": {
+    "sha256": "806e45bd7d659e2491b83cc2bb78049ada6df2da153d3f3901e7765daa3b179b",
+    "reference": [
+      34,
+      34,
+      0,
+      0,
+      121.3,
+      24
+    ]
+  },
+  "shift_letter": {
+    "sha256": "b80ac2553cb1b597f91b07e8973efc0078c3a8c0d4f377ed29f96f3600e9b044",
+    "reference": [
+      19,
+      19,
+      0,
+      0,
+      104.9,
+      2.4
+    ]
+  },
+  "base_addition": {
+    "sha256": "d921e07373ea56411639c1fbc849db24e9c6623657d7ba60989fbcb3da984e71",
+    "reference": [
+      23,
+      9,
+      0,
+      14,
+      44.5,
+      12.6
+    ]
+  },
+  "cellular_automata": {
+    "sha256": "f96ff081bb9f597a8452d5f7d0c0d9287792a2cc5054980869a69cbbc1d50a1d",
+    "reference": [
+      17,
+      17,
+      0,
+      0,
+      159.3,
+      206.9
+    ]
+  },
+  "maze": {
+    "sha256": "ebcb14056635eabf05c1b859b20d999af365753495fc725b3910611cf5a6cb3d",
+    "reference": [
+      32,
+      31,
+      0,
+      1,
+      65.4,
+      436.2
+    ]
+  }
+}
