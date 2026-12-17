@@ -1,4 +1,4 @@
-// Developer benchmark. The only product entry point is endo spec --batch.
+// Developer benchmark. The only product entry point is endo --batch.
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -30,7 +30,7 @@ for (const id of task === "all" ? tasks : [task]) {
   for (let round = 1; round <= Number(limit); round++) {
     const start = Date.now();
     try {
-      const run = spawnSync(process.env.ENDO || "endo", ["spec", "--batch"], {
+      const run = spawnSync(process.env.ENDO || "endo", ["--batch"], {
         input: JSON.stringify(document), encoding: "utf8", stdio: ["pipe", "pipe", "inherit"],
         maxBuffer: 16 * 1024 * 1024,
       });

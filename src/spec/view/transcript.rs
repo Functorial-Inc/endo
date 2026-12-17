@@ -37,8 +37,7 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
             let mut claims = 0;
             while let Some(s) = messages.get(i) {
                 if s.starts_with("› ")
-                    || s.starts_with("Ergo\n")
-                    || s.starts_with("Ergo ·")
+                    || reply(s).is_some()
                     || s.starts_with("Next · ")
                     || s.starts_with("Open · ")
                     || s.starts_with('⚠')
@@ -71,7 +70,7 @@ fn groups(messages: &[String]) -> Vec<(usize, usize, Option<String>)> {
                 if last.starts_with("× Lean gave no verdict")
                     && last.contains("Lean ended early (memory)")
                 {
-                    title.push_str(" · remote memory limit");
+                    title.push_str(" · memory limit");
                 } else if last.starts_with("×") {
                     title.push_str(" · failed");
                 } else if last.starts_with("✓") {
@@ -191,8 +190,8 @@ impl Desk {
             lines.push(" No saved reply yet".fg(t.muted).into());
         }
         for msg in &c.reply {
-            if let Some(text) = msg.strip_prefix("Ergo\n") {
-                lines.push(" ◆ Agent".fg(t.neural).bold().into());
+            if let Some((agent, text)) = reply(msg) {
+                lines.push(format!(" ◆ {agent}").fg(t.neural).bold().into());
                 screen::answer(&mut lines, text, t, body.width.into(), false);
             } else {
                 lines.extend(
@@ -288,13 +287,8 @@ impl Desk {
         } else {
             block
         };
-        let mut inner = block.inner(area);
+        let inner = block.inner(area);
         f.render_widget(block, area);
-        if self.bottom < 2 && inner.height >= 3 {
-            f.render_widget(screen::brand(), Rect::new(inner.x, inner.y, inner.width, 1));
-            inner.y += 1;
-            inner.height -= 1;
-        }
         if inner.is_empty() {
             return;
         }
@@ -343,16 +337,14 @@ impl Desk {
                 }
                 let entry = if let Some(user) = msg.strip_prefix("› ") {
                     screen::user_message(user)
-                } else if let Some(text) = msg
-                    .strip_prefix("Ergo\n")
-                    .or_else(|| msg.strip_prefix("Ergo · typing\n"))
-                {
-                    let (entry, folded) =
+                } else if let Some((agent, text)) = reply(msg) {
+                    let (mut entry, folded) =
                         screen::reply(text, inner.width.into(), self.expanded.contains(&index));
                     if folded {
                         self.last_group = Some(index);
-                        buttons.push((rows, Hit::Rollup(index)));
+                        buttons.push((rows + 1, Hit::Rollup(index)));
                     }
+                    entry.insert(0, format!(" ◆ {agent}").fg(t.neural).bold().into());
                     entry
                 } else {
                     let mut entry = vec![Line::from(vec![
@@ -452,8 +444,8 @@ mod tests {
             let mut turn = base.clone();
             turn.logs.push(format!("› {question}"));
             let q = p.record(1, "You · chat", &turn, false)?;
-            turn.logs.push(format!("Ergo\n**{question}** reply"));
-            p.record(q, "Ergo · reply", &turn, false)?;
+            turn.logs.push(format!("◆ Codex\n**{question}** reply"));
+            p.record(q, "◆ Codex · reply", &turn, false)?;
         }
         d.load_prompts(&p)?;
         d.editors[2].set("my draft");
@@ -464,7 +456,7 @@ mod tests {
         d.conversation = Some(Conversation::open(&p)?);
         let mut term = Terminal::new(TestBackend::new(100, 25))?;
         term.draw(|f| d.chat_history(f))?;
-        assert!(screen(&term).contains("Second reply"));
+        assert!(screen(&term).contains("Second reply") && screen(&term).contains("◆ Codex"));
         let key = |k| Event::Key(KeyEvent::new(k, KeyModifiers::NONE));
         d.chat_history_event(key(KeyCode::Up), &p)?;
         term.draw(|f| d.chat_history(f))?;
@@ -656,6 +648,7 @@ mod tests {
         let mut d = Desk::default();
         let (tx, rx) = mpsc::unbounded_channel();
         let mut job = Work {
+            agent: "Endo",
             base: 1,
             kind: Job::Chat(PathBuf::new()),
             state: d.snapshot(""),

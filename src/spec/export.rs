@@ -88,7 +88,7 @@ pub(super) async fn run(input: &Path, path: &Path) -> Result<()> {
         .with_context(|| format!("Cannot create {}", path.display()))?;
     eprintln!(
         "Lean checked {} · {} · {} proposals still open",
-        lean::env_key(None),
+        lean::environment(),
         names.join(", "),
         doc.progress.goals.len() - names.len()
     );

@@ -20,7 +20,9 @@ flowchart LR
   agent__request["request"]:::core
   auth__Gateway__login["auth::Gateway::login"]:::remote
   auth__creds__Store__load["auth::creds::Store::load"]:::local
+  backend__current["backend::current"]:::core
   inference__Model__complete["inference::Model::complete"]:::remote
+  inference__label["inference::label"]:::remote
   inference__models["inference::models"]:::remote
   kernel__admissible["kernel::admissible"]:::core
   kernel__plan["kernel::plan"]:::core
@@ -29,12 +31,15 @@ flowchart LR
   tools__call["tools::call"]:::local
   tools__definitions["tools::definitions"]:::local
   tui["tui"]:::ui
+  agent__Agent__models --> inference__label
   agent__Agent__models --> inference__models
   agent__Agent__sign_in --> auth__Gateway__login
   agent__Agent__sign_in -.-> auth__creds__Store__load
+  agent__Agent__sign_in --> backend__current
   agent__Agent__turn --> accounting__append
   agent__Agent__turn --> agent__Agent__models
   agent__Agent__turn --> agent__request
+  agent__Agent__turn --> backend__current
   agent__Agent__turn --> inference__Model__complete
   agent__Agent__turn --> mention__expand
   agent__Agent__turn --> tools__call

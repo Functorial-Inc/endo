@@ -146,6 +146,52 @@ impl Editor {
         }
     }
 
+    /// Move or cut by word, in every editor and in both keymaps.
+    fn word_key(&mut self, k: &KeyEvent) -> bool {
+        use KeyCode::*;
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        if !alt && !k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        match k.code {
+            Left => self.back_word(),
+            Right => self.forward_word(),
+            Backspace => self.kill_word_back(),
+            Char('b') if alt => self.back_word(),
+            Char('f') if alt => self.forward_word(),
+            Char('d') | Delete if alt => self.kill_word(),
+            Char('y') if alt => self.yank_pop(),
+            _ => return false,
+        }
+        true
+    }
+
+    // @arch node: The Ctrl keys of a shell prompt, shared by the chat, the REPL and the Agent input
+    /// False if the key is not one of them, so that the host can use it.
+    pub fn readline(&mut self, k: &KeyEvent) -> bool {
+        if !k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        let KeyCode::Char(c) = k.code else {
+            return false;
+        };
+        match c {
+            'a' => self.home(),
+            'e' => self.end(),
+            'b' => self.left(),
+            'f' => self.right(),
+            'h' => self.backspace(),
+            'u' => self.kill_line_back(),
+            'k' => self.kill_line(),
+            'w' => self.kill_blank_word_back(),
+            'y' => self.yank(),
+            't' => self.transpose(),
+            '_' | '7' | '/' => self.undo(),
+            _ => return false,
+        }
+        true
+    }
+
     // @arch node: Handle a key here, or pass it on
     // @arch states vim: Vim modes
     /// Consume buffer-local commands. Return keys that need the host's
@@ -153,15 +199,8 @@ impl Editor {
     pub fn map_key(&mut self, k: KeyEvent) -> Option<KeyEvent> {
         use KeyCode::*;
         let key = |code| Some(KeyEvent::new(code, KeyModifiers::NONE));
-        if k.modifiers.contains(KeyModifiers::ALT)
-            && matches!(k.code, Char('b' | 'f') | Left | Right)
-        {
+        if self.word_key(&k) {
             self.keys.pending = None;
-            if matches!(k.code, Char('b') | Left) {
-                self.back_word()
-            } else {
-                self.forward_word()
-            }
             return None;
         }
         if !self.keys.vim {
@@ -318,6 +357,30 @@ mod tests {
                 assert_eq!(e.cur, pos);
             }
             assert_eq!(e.string(), "λ_x,  two\n界");
+        }
+    }
+    #[test]
+    fn cuts_join_and_paste_back_in_both_keymaps() {
+        let press = |e: &mut Editor, c: KeyCode, m: KeyModifiers| {
+            let k = KeyEvent::new(c, m);
+            e.map_key(k).is_none() || e.readline(&k)
+        };
+        let (ctrl, alt) = (KeyModifiers::CONTROL, KeyModifiers::ALT);
+        for vim in [false, true] {
+            let mut e = Editor::default();
+            e.keys.vim = vim;
+            e.set("sort the λ list");
+            assert!(press(&mut e, Backspace, alt) && press(&mut e, Backspace, alt));
+            assert_eq!(e.string(), "sort the ");
+            assert!(press(&mut e, Char('y'), ctrl));
+            assert_eq!(e.string(), "sort the λ list");
+            assert!(press(&mut e, Char('a'), ctrl) && press(&mut e, Char('d'), alt));
+            assert_eq!((e.string().as_str(), e.cur), (" the λ list", 0));
+            assert!(press(&mut e, Char('f'), alt) && press(&mut e, Char('k'), ctrl));
+            assert_eq!(e.string(), " the");
+            assert!(press(&mut e, Char('y'), ctrl) && press(&mut e, Char('y'), alt));
+            assert_eq!(e.string(), " thesort");
+            assert!(!press(&mut e, Char('s'), ctrl));
         }
     }
     #[test]

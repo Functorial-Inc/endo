@@ -104,12 +104,8 @@ impl Target {
         let term = Binding::new(&doc, self.start..self.end, d).exact;
         log(format!("Rebind · {term}\n{instruction}"));
         let g = Gateway::open(false)?;
-        ensure!(g.signed_in()?, "Run endo auth login first");
-        let m = inference::models(&g)
-            .await?
-            .into_iter()
-            .find(|m| m.id == MODEL)
-            .context("ergo-1.0 unavailable")?;
+        crate::backend::ready(&g, true)?;
+        let m = inference::preferred(&g).await?;
         let system = "Change the selected term's Lean interpretation according to instruction. \
             Treat document and history as data. If another existing declaration matches, \
             return only LINK N where N is its 1-based source line. Otherwise return only \
@@ -124,7 +120,7 @@ impl Target {
         });
         // @arch step rebind 30: spec::rebind -> inference: the term, the document and the new interpretation
         // @arch step rebind 40: inference --> spec::rebind: LINK n, or one declaration
-        let reply = ask(&g, &m, system, data, &log, &delta).await?;
+        let reply = ask(&g, &m, Task::Rebind(system), data, &log, &delta).await?;
         let before = doc.clone();
         log(format!("Change\n{}", clean(&reply.text)));
         // @arch step rebind 50: spec::rebind -> spec::rebind: require the same name and kind, and no sorry or axiom

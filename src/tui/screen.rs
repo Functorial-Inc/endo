@@ -183,8 +183,19 @@ pub(crate) fn title(model: &str) -> Line<'_> {
     .style(th.base().bg(th.panel))
 }
 
-pub(crate) fn brand() -> Line<'static> {
-    Line::from(vec![" ⥤ ".fg(theme().neural).bold(), "Functorial".bold()])
+// @arch node: Draw the top bar, with the maker's name at its right end when there is room
+pub(crate) fn top_bar(f: &mut Frame, area: Rect, header: Line) {
+    let brand = Line::from(vec!["⥤ ".fg(theme().neural).bold(), "Functorial ".bold()]);
+    let [_, right] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(brand.width() as u16),
+    ])
+    .areas(area);
+    let room = header.width() + 2 + brand.width() <= usize::from(area.width);
+    f.render_widget(header, area);
+    if room {
+        f.render_widget(brand, right);
+    }
 }
 
 pub(crate) struct Composer<'a> {
@@ -248,7 +259,7 @@ impl Composer<'_> {
                         if busy {
                             "working · Esc interrupts"
                         } else {
-                            "ask about your spec · ! for the shell"
+                            "ask about your spec · / for commands · ! for the shell"
                         }
                     } else if busy {
                         "working · Esc interrupts · ! for the shell"
@@ -400,6 +411,66 @@ pub(crate) fn activity_status(busy: bool, tick: usize) -> Line<'static> {
     }
 }
 
+// @arch node: Draw a completion menu that ends at the bottom of an area
+/// Returns where its rows are, and the first one shown.
+pub(crate) fn menu(
+    frame: &mut Frame,
+    area: Rect,
+    title: &'static str,
+    choices: &[(String, String)],
+    selected: usize,
+) -> Option<(Rect, usize)> {
+    if choices.is_empty() || area.height < 3 {
+        return None;
+    }
+    let th = theme();
+    let height = area.height.min(choices.len() as u16 + 2);
+    let rect = Rect::new(
+        area.x + 1,
+        area.bottom() - height,
+        area.width.saturating_sub(2).min(74),
+        height,
+    );
+    let selected = selected.min(choices.len() - 1);
+    let first = (selected + 1).saturating_sub(usize::from(height - 2));
+    let rows: Vec<_> = choices
+        .iter()
+        .enumerate()
+        .skip(first)
+        .map(|(i, (name, detail))| {
+            let picked = i == selected;
+            let style = if picked {
+                th.card()
+            } else {
+                th.base().bg(th.panel)
+            };
+            let label = if detail.is_empty() {
+                format!(" {name}")
+            } else {
+                format!(" {name:<11}")
+            };
+            let info = if picked { style } else { th.dim() };
+            Line::from(vec![
+                Span::styled(label, style.bold()),
+                Span::styled(detail.as_str(), info),
+            ])
+            .style(style)
+        })
+        .collect();
+    let panel = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(th.rule)
+        .title(Line::styled(title, th.dim()))
+        .style(th.base().bg(th.panel));
+    frame.render_widget(Clear, rect);
+    frame.render_widget(Paragraph::new(rows).block(panel), rect);
+    let inner = rect.inner(ratatui::layout::Margin {
+        horizontal: 1,
+        vertical: 1,
+    });
+    Some((inner, first))
+}
+
 fn activity(name: &str) -> &'static str {
     match name.split_whitespace().next().unwrap_or_default() {
         "list_dir" | "read_file" => "Inspect project",
@@ -535,17 +606,15 @@ impl Chat {
             return;
         }
         self.width = usize::from(area.width - 6);
-        let height = Composer::height(&self.editor, area.width, area.height.saturating_sub(4));
-        let [header, byline, log, prompt, footer] = Layout::vertical([
-            Constraint::Length(1),
+        let height = Composer::height(&self.editor, area.width, area.height.saturating_sub(3));
+        let [header, log, prompt, footer] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(height),
             Constraint::Length(1),
         ])
         .areas(area);
-        frame.render_widget(title(&self.model), header);
-        frame.render_widget(brand(), byline);
+        top_bar(frame, header, title(&self.model));
         self.page = usize::from(log.height.saturating_sub(1)).max(1);
         let tool_anchor = self.tool_anchor.take();
         let mut groups = vec![];
@@ -603,66 +672,22 @@ impl Chat {
         self.pointer.action = pointer.action;
         self.pointer.top = pointer.top;
         self.pointer.prompt = pointer.prompt;
-        self.menu(frame, log, th);
+        self.menu(frame, log);
         self.status(frame, footer, busy, th);
     }
 
-    fn menu(&mut self, frame: &mut Frame, log: Rect, th: &Theme) {
+    fn menu(&mut self, frame: &mut Frame, log: Rect) {
         let choices = self.choices();
-        if choices.rows.is_empty() || log.height < 3 {
-            return;
-        }
         let title = match choices.kind {
             MenuType::Commands => " commands · Tab completes ",
             MenuType::Files => " files · Tab attaches ",
             MenuType::Effort => " reasoning effort ",
+            MenuType::Agents => " agents · Enter switches ",
         };
-        let height = log.height.min(choices.rows.len() as u16 + 2);
-        let rect = Rect::new(
-            log.x + 1,
-            log.bottom() - height,
-            log.width.saturating_sub(2).min(74),
-            height,
-        );
-        let selected = self.selected.min(choices.rows.len() - 1);
-        let first = (selected + 1).saturating_sub(usize::from(height - 2));
-        let rows: Vec<_> = choices
-            .rows
-            .into_iter()
-            .enumerate()
-            .skip(first)
-            .map(|(i, (name, detail))| {
-                let picked = i == selected;
-                let style = if picked {
-                    th.card()
-                } else {
-                    th.base().bg(th.panel)
-                };
-                let label = if detail.is_empty() {
-                    format!(" {name}")
-                } else {
-                    format!(" {name:<10}")
-                };
-                let info = if picked { style } else { th.dim() };
-                Line::from(vec![
-                    Span::styled(label, style.bold()),
-                    Span::styled(detail, info),
-                ])
-                .style(style)
-            })
-            .collect();
-        let panel = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(th.rule)
-            .title(Line::styled(title, th.dim()))
-            .style(th.base().bg(th.panel));
-        self.pointer.menu = rect.inner(ratatui::layout::Margin {
-            horizontal: 1,
-            vertical: 1,
-        });
-        self.pointer.first = first;
-        frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(rows).block(panel), rect);
+        if let Some((inner, first)) = menu(frame, log, title, &choices.rows, self.selected) {
+            self.pointer.menu = inner;
+            self.pointer.first = first;
+        }
     }
 
     fn status(&self, frame: &mut Frame, area: Rect, busy: bool, th: &Theme) {

@@ -61,7 +61,6 @@ fn main() -> Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut paths = Vec::new();
     walk(&root, "src", ".rs", &mut paths)?;
-    paths.push("services/nix/main.rs".into());
     let src = source::Source::load(&root, &paths)?;
     let notes = notes::Notes::read(&src);
     fail(&notes.errors)?;

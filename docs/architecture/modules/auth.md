@@ -38,15 +38,16 @@ flowchart LR
   auth__loopback__authorize_url["loopback::authorize_url"]:::remote
   auth__loopback__handle["loopback::handle"]:::remote
   auth__loopback__wait_for_callback["loopback::wait_for_callback"]:::remote
+  backend["backend"]:::core
   build["build"]:::remote
   ext_browser(["Browser"]):::external
   ext_credentials(["Credentials file"]):::external
   ext_gateway(["Functorial gateway"]):::external
   ext_keychain(["macOS Keychain"]):::external
   inference["inference"]:::remote
-  lean["lean"]:::remote
+  lean["lean"]:::core
   main["main"]:::entry
-  nix["nix"]:::remote
+  nix["nix"]:::core
   session["session"]:::remote
   spec["spec"]:::core
   tui["tui"]:::ui
@@ -99,6 +100,7 @@ flowchart LR
   auth__loopback__authorize_url -.-> ext_gateway
   auth__loopback__handle -.-> ext_browser
   auth__loopback__wait_for_callback --> auth__loopback__handle
+  backend --> auth__creds__Store__load
   build --> auth__Gateway__send
   inference --> auth__Gateway__send
   inference --> auth__checked
@@ -108,13 +110,16 @@ flowchart LR
   main --> auth__Gateway__logout
   main --> auth__Gateway__open
   main --> auth__Gateway__status
+  main --> auth__creds__Store__load
   main --> auth__finish_refresh
   nix --> auth__Gateway__send
   nix --> auth__checked
   session --> auth__Gateway__send
   spec --> auth__Gateway__open
-  spec --> auth__creds__Store__load
+  tui --> auth__Gateway__login
+  tui --> auth__Gateway__open
   tui --> auth__Gateway__send
+  tui --> auth__creds__Store__load
   tui --> auth__finish_refresh
   classDef entry stroke:#6b4bd6,stroke-width:2px
   classDef ui stroke:#2f6bff,stroke-width:2px

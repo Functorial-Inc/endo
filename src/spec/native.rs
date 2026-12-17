@@ -72,33 +72,40 @@ pub(super) fn diagnostic(report: &str) -> Option<String> {
 }
 
 // @arch node: Bound the local compiler job and keep failures visible
-// @arch external lean-tools: Lean toolchain · Local Lean compiler and leanc
+// @arch external lean-tools: Lean toolchain · Local Lean compiler and leanc, from the PATH or from elan
 // @arch io lean-tools: Invokes Lean or leanc in a fresh directory and reads diagnostics
 async fn invoke(dir: &Path, tool: &str, args: &[&str]) -> Result<String> {
-    let output = tokio::time::timeout(
-        Duration::from_secs(180),
+    let installed = crate::backend::find(tool).is_some();
+    let mut cmd = if installed && crate::backend::current().lean != crate::backend::Lean::Local {
         tokio::process::Command::new(tool)
-            .current_dir(dir)
-            .args(args)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .context("Local Lean build timed out")?
-    .with_context(|| format!("Cannot start {tool}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() && args.contains(&"--json") {
+    } else {
+        lean::local::tool(tool).await?
+    };
+    cmd.current_dir(dir).args(args);
+    let (stdout, stderr, status) = lean::local::finish(cmd, "", Duration::from_secs(180)).await?;
+    if !status.success() && args.contains(&"--json") {
         if let Some(message) = diagnostic(&stdout) {
             anyhow::bail!("{message}")
         }
     }
     ensure!(
-        output.status.success(),
+        status.success(),
         "{tool} failed\n{}\n{}",
         clean(&stdout),
-        clean(&String::from_utf8_lossy(&output.stderr))
+        clean(&stderr)
     );
-    Ok(stdout.into_owned())
+    Ok(stdout)
+}
+
+/// On Linux the Lean that Nix helps install links programs to a loader inside its own store. They
+/// have to start outside it, so name the system's loader if it is in the usual place.
+fn loader() -> Option<&'static str> {
+    let path = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "/lib64/ld-linux-x86-64.so.2",
+        ("linux", "aarch64") => "/lib/ld-linux-aarch64.so.1",
+        _ => return None,
+    };
+    Path::new(path).exists().then_some(path)
 }
 
 fn audit_report(report: &str, names: &[String]) -> Result<()> {
@@ -147,7 +154,10 @@ pub(super) async fn build(
     let c = fs::read(dir.join("Main.c"))?;
     let binary = if target == Target::Binary {
         stage(Stage::Build);
-        invoke(dir, "leanc", &["-O2", "-o", "app", "Main.c"]).await?;
+        let mut args = vec!["-O2", "-o", "app", "Main.c"];
+        let loader = loader().map(|path| format!("-Wl,--dynamic-linker={path}"));
+        args.extend(loader.as_deref());
+        invoke(dir, "leanc", &args).await?;
         Some(artifacts::hash(fs::read(dir.join("app"))?))
     } else {
         None

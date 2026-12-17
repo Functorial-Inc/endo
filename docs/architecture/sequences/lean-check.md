@@ -1,6 +1,6 @@
 # Checking one Lean file
 
-A 503 means no worker took the file, so asking again never runs it twice. `lean::check` gives up after 130 seconds.
+This is a check on Functorial. [Checking Lean on this machine](lean-local.md) is the other way. A 503 means no worker took the file, so asking again never runs it twice. `lean::check` gives up after 130 seconds.
 
 A worker that reports `end=memory` stopped before a verdict. The editor keeps
 that result with the source hash and environment. Ctrl+R points to a repair

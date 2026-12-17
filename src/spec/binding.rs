@@ -88,6 +88,134 @@ impl Binding {
 }
 
 impl Document {
+    // @arch node: Find uncovered requirements and suggested terms even when every prior link survives
+    pub fn unbound_phrases(&self) -> Vec<String> {
+        let mut phrases = Vec::new();
+        for goal in &self.progress.goals {
+            if !phrases.contains(&goal.phrase)
+                && !self
+                    .bindings
+                    .iter()
+                    .any(|b| b.line.is_some() && b.exact == goal.phrase)
+            {
+                phrases.push(goal.phrase.clone());
+            }
+        }
+        for term in decision::suggest(&self.spec, &self.declarations()) {
+            if !phrases.iter().any(|p| p.contains(&term.term)) {
+                phrases.push(term.term);
+            }
+        }
+        phrases
+    }
+
+    // @arch node: Bind existing definitions or append new ones without editing the original program
+    pub fn apply_inspection(&mut self, phrases: &[String], reply: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Inspection {
+            review: String,
+            bindings: Vec<Addition>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Addition {
+            phrase: String,
+            line: Option<usize>,
+            lean: Option<String>,
+        }
+        let raw = reply.trim();
+        let inspection: Inspection = serde_json::from_str(
+            raw.strip_prefix("```json")
+                .and_then(|s| s.strip_suffix("```"))
+                .unwrap_or(raw),
+        )
+        .context("Expected a source review and proposed bindings")?;
+        let original = self.declarations();
+        let mut next = self.clone();
+        let mut notes = Vec::new();
+        for Addition { phrase, line, lean } in inspection.bindings {
+            ensure!(
+                phrases.contains(&phrase)
+                    && !phrase.trim().is_empty()
+                    && !phrase.contains('\n')
+                    && self.spec.contains(&phrase),
+                "Unexpected binding phrase {phrase:?}"
+            );
+            let name = match (line, lean) {
+                (Some(line), None) => {
+                    let d = original
+                        .iter()
+                        .find(|d| d.line + 1 == line)
+                        .context("Expected a declaration start line")?;
+                    ensure!(
+                        matches!(
+                            d.kind.as_str(),
+                            "def" | "abbrev" | "structure" | "inductive" | "class"
+                        ),
+                        "Only definitions can receive automatic links"
+                    );
+                    let offset = self.spec.find(&phrase).unwrap();
+                    ensure!(
+                        self.spec.rfind(&phrase) == Some(offset),
+                        "Ambiguous phrase {phrase:?}"
+                    );
+                    let start = self.spec[..offset].chars().count();
+                    let link = Binding::new(self, start..start + phrase.chars().count(), d);
+                    ensure!(
+                        link.target(self, &original).is_some(),
+                        "Ambiguous declaration {}",
+                        d.name
+                    );
+                    if !next.bindings.contains(&link) {
+                        next.bindings.push(link);
+                    }
+                    d.name.clone()
+                }
+                (None, Some(lean)) => {
+                    let code = source(&lean)?;
+                    progress::validate_source(&code)?;
+                    let first = code.lines().next().unwrap();
+                    ensure!(
+                        first.starts_with("def ")
+                            && !first.contains("--")
+                            && code
+                                .lines()
+                                .skip(1)
+                                .all(|l| l.is_empty() || l.starts_with(char::is_whitespace)),
+                        "Expected one definition with indented continuations"
+                    );
+                    let name = first
+                        .split_whitespace()
+                        .nth(1)
+                        .context("Expected a definition name")?;
+                    ensure!(
+                        progress::name_ok(name)
+                            && name != "main"
+                            && !next.declarations().iter().any(|d| d.name == name)
+                            && !self.progress.goals.iter().any(|g| g.theorem == name),
+                        "Expected a fresh definition name, got {name}"
+                    );
+                    next.lean.push_str(&format!(
+                        "\n\n{first} -- @spec {phrase}{}",
+                        &code[first.len()..]
+                    ));
+                    name.to_owned()
+                }
+                _ => anyhow::bail!("Expected a line or new definition for {phrase:?}"),
+            };
+            notes.push(format!("- “{phrase}” → `{name}`"));
+        }
+        next.sync();
+        if !notes.is_empty() {
+            notes.insert(0, "**New bindings**".into());
+            notes.push(String::new());
+        }
+        notes.push(clean(inspection.review.trim()));
+        *self = next;
+        Ok(notes.join("\n"))
+    }
+
     pub fn user_bindings(&self) -> impl Iterator<Item = &Binding> {
         self.bindings.iter().filter(|b| b.origin == Origin::User)
     }
@@ -99,6 +227,52 @@ impl Document {
             .filter(|b| b.origin == Origin::User || (b.origin == Origin::Name && b.review))
             .cloned()
             .collect()
+    }
+
+    // @arch node: Keep links and goals attached when only a declaration's name changed
+    /// Anything else that changed in the declaration leaves the link for a person to review.
+    pub fn follow_renames(&mut self, before: &Self) {
+        if self.lean == before.lean {
+            return;
+        }
+        let (old, new) = (before.declarations(), self.declarations());
+        let body = |doc: &Self, d: &Decl, from: &str, to: &str| {
+            let lines: Vec<_> = doc.lean.split('\n').collect();
+            let text = lines[d.line..d.end].join("\n");
+            let mut out = String::new();
+            let mut word = String::new();
+            for c in text.trim_end().chars().chain(['\n']) {
+                if c.is_alphanumeric() || matches!(c, '_' | '\'' | '.') {
+                    word.push(c);
+                    continue;
+                }
+                out.push_str(if word == from { to } else { &word });
+                word.clear();
+                out.push(c);
+            }
+            out
+        };
+        let has = |ds: &[Decl], d: &Decl| ds.iter().any(|o| o.name == d.name && o.kind == d.kind);
+        for d in old.iter().filter(|d| d.name != d.kind && !has(&new, d)) {
+            let mut found = new.iter().filter(|n| {
+                n.kind == d.kind
+                    && !has(&old, n)
+                    && body(before, d, &d.name, &n.name) == body(self, n, "", "")
+            });
+            let (Some(n), None) = (found.next(), found.next()) else {
+                continue;
+            };
+            for b in &mut self.bindings {
+                if b.origin == Origin::User && b.declaration == d.name && b.kind == d.kind {
+                    b.declaration.clone_from(&n.name);
+                }
+            }
+            for g in &mut self.progress.goals {
+                if g.theorem == d.name && progress::name_ok(&n.name) {
+                    g.theorem.clone_from(&n.name);
+                }
+            }
+        }
     }
 
     // @arch node: Invalidate the old verdict without relabelling the Lean as a new requirement
@@ -407,6 +581,29 @@ fn stored_links_follow_the_text_and_keep_user_bindings() {
 }
 
 #[test]
+fn a_rename_carries_links_but_a_change_of_meaning_does_not() {
+    let mut before = Document {
+        spec: "always double".into(),
+        lean: "def twice (n : Nat) := n + n\ntheorem even : True := trivial".into(),
+        ..Default::default()
+    };
+    let d = &before.declarations()[0];
+    before.bindings.push(Binding::new(&before, 7..13, d));
+    before.sync();
+    for (name, rest, line) in [("dup", "n + n", Some(1)), ("dup", "n + 2", None)] {
+        let mut after = before.clone();
+        after.lean = after.lean.replace("twice", name).replace("n + n", rest);
+        after.follow_renames(&before);
+        after.sync();
+        assert_eq!(
+            after.user_bindings().next().unwrap().line,
+            line,
+            "{name} {rest}"
+        );
+    }
+}
+
+#[test]
 fn documented_example_matches_the_format() {
     let page = include_str!("../../docs/spec-format.md");
     let json = page
@@ -472,4 +669,30 @@ fn repeated_quote_keeps_its_declaration_until_the_last_occurrence_is_gone() {
     assert_eq!(doc.stale_declarations().len(), 1);
     doc.revise_intent("zero or one".into());
     assert!(doc.stale_declarations().is_empty());
+}
+
+#[test]
+fn inspection_rejects_invalid_additions_as_a_unit() {
+    let mut doc = Document {
+        spec: "zero and one".into(),
+        lean: "def zero := 0 -- @spec zero\ntheorem t : True := by trivial".into(),
+        ..Default::default()
+    };
+    doc.sync();
+    let before = doc.clone();
+    for invalid in [
+        json!({"phrase":"one","line":2}),
+        json!({"phrase":"one","line":99}),
+        json!({"phrase":"zero","line":1}),
+        json!({"phrase":"one","lean":"def zero := 1"}),
+        json!({"phrase":"one","lean":"def foo := sorry"}),
+        json!({"phrase":"one","lean":"def foo := 1\ndef extra := 2"}),
+    ] {
+        let reply =
+            json!({"review":"test","bindings":[{"phrase":"one","lean":"def first := 1"},invalid]});
+        assert!(doc
+            .apply_inspection(&["one".into()], &reply.to_string())
+            .is_err());
+        assert!(doc == before);
+    }
 }

@@ -89,7 +89,7 @@ impl Desk {
             let title = if self.model_score.is_some() {
                 " Rate editor · save local training JSON"
             } else {
-                " Rate Ergo · save spec, code and diagnostics in ~/.endo/reviews?"
+                " Rate the model · save spec, code and diagnostics in ~/.endo/reviews?"
             };
             f.render_widget(Span::styled(title, t.base().fg(t.math)), a);
             self.buttons(
@@ -118,21 +118,28 @@ impl Desk {
                 ],
             );
         } else {
-            self.buttons(
-                f,
-                a,
-                &[
-                    (" ^R Refine ", ctrl('r')),
-                    (" ^V Workflow ", ctrl('v')),
-                    (" ^D Check ", ctrl('d')),
-                    (" ^H History ", ctrl('h')),
-                    (" ^J Chat ", ctrl('j')),
-                    (" ^U Term ", ctrl('u')),
-                    (" ^K Bind ", ctrl('k')),
-                    (" ^W Log fold ", ctrl('w')),
-                    (" ^G Rate ", ctrl('g')),
-                ],
-            );
+            // While a message is being written, these three cut text in it.
+            let cutting = self.focus == 2 && self.bottom < 2 && !self.editors[2].is_empty();
+            let mut buttons = vec![
+                (" ^R Refine ", ctrl('r')),
+                (" ^V Workflow ", ctrl('v')),
+                (" ^D Check ", ctrl('d')),
+                (" ^H History ", ctrl('h')),
+                (" ^J Chat ", ctrl('j')),
+                (" ^U Suggest ", ctrl('u')),
+                (" ^K Bind ", ctrl('k')),
+                (" ^W Log fold ", ctrl('w')),
+                (" ^G Rate ", ctrl('g')),
+            ];
+            buttons.retain(|(_, k)| !(cutting && matches!(k.code, KeyCode::Char('u' | 'k' | 'w'))));
+            self.buttons(f, a, &buttons);
+            let tab = if self.offered().is_some() {
+                " Tab Accept "
+            } else if self.focus == 0 && self.picked.is_some_and(|i| self.parent(i)) {
+                " Tab Fold "
+            } else {
+                " Tab Jump/fold "
+            };
             self.buttons(
                 f,
                 b,
@@ -142,7 +149,7 @@ impl Desk {
                     (" ^Z Undo ", ctrl('z')),
                     (" ^Y Redo ", ctrl('y')),
                     (" ^Q Quit ", ctrl('q')),
-                    (" Tab Jump/fold ", key(KeyCode::Tab)),
+                    (tab, key(KeyCode::Tab)),
                     (" ⇧Tab Pane ", key(KeyCode::BackTab)),
                     (" ^P ↑ ", ctrl('p')),
                     (" ^N ↓ ", ctrl('n')),

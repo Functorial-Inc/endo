@@ -12,7 +12,6 @@ fn lower_and_build_checked_program() {
     write(&doc);
     let run = |flag: &str| {
         Command::new(env!("CARGO_BIN_EXE_endo"))
-            .arg("spec")
             .arg(&path)
             .arg(flag)
             .output()

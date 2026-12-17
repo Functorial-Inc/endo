@@ -10,7 +10,7 @@ use tokio::{
 
 // @arch node: A process group that dies when dropped
 // Esc and Ctrl+C stop the entire pipeline, even while the shell waits on a child.
-struct Pipeline(Child);
+pub struct Pipeline(pub Child);
 
 impl Drop for Pipeline {
     fn drop(&mut self) {

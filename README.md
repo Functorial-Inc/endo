@@ -1,21 +1,62 @@
 # Endo
 
-Endo is a terminal editor for specifications, with a built-in agent. It links plain-English intent to Lean and checks the Lean remotely.
+Endo is a terminal editor for specifications, with a built-in agent. It links plain-English intent to Lean and checks the Lean.
+
+It runs on your machine with [Claude Code](https://code.claude.com) or [Codex](https://developers.openai.com/codex) and a local Lean, or on [Functorial](https://functorial.inc) with nothing to install. You choose each part separately.
 
 ```sh
 cargo install --locked --path .
-endo                        # spec editor, opens endo.spec.json
+endo                        # spec editor, starts a new draft
+endo filename.spec.json     # open that file
 endo agent                  # standalone chat
 endo run 'Prove ∀ n : Nat, n + 0 = n and check it in Lean.'
 endo lean < Proof.lean      # check one file, with Mathlib
-endo lean repl              # Lean session on the cluster
-endo lean build URL --watch # build a Lake project from git
-endo package hello          # run a pinned nixpkgs tool (Linux only)
+endo setup                  # choose models and where Lean runs
+endo package hello          # run a pinned nixpkgs tool
 endo accounting             # local usage totals
-endo update --staging
 ```
 
-**The agent can run shell commands with your permissions**, so start in a project you trust. Your first prompt opens sign-in, or use `endo auth login`. Endo defaults to staging.
+**The agent can run shell commands with your permissions**, so start in a project you trust.
+
+## Models and Lean
+
+The first start asks what to use. `endo setup` changes it later, and `endo setup --inference claude --lean local` does so without a terminal.
+
+| | On this machine | On Functorial |
+| --- | --- | --- |
+| Agent | Claude Code or Codex, with the sign-in it already has, or a command you name | Ergo |
+| Lean | Lean 4.35.0 and Mathlib in `~/.endo`, about 11 GB | The same versions, with more memory |
+| Account | None | A subscription. Sign in with `endo auth login` |
+
+- **Local models.** Endo starts `claude -p` or `codex exec` for each message, without its tools, settings or project files. Endo runs its own tools and keeps the conversation. Your subscription's limits and terms apply. `ENDO_MODEL` names a model, such as `opus`. `/models` lists the choices in the chat.
+- **Switch at any time.** `/agents` lists the agents in the chat and in the spec editor, and `/agents claude`, `/agents codex` or `/agents endo` switches. The next message goes to the new agent with the same conversation, document and tools. Endo remembers the choice, except while `ENDO_INFERENCE` is set. Each reply is signed, so you can see who wrote what.
+- **Local Lean.** Nix supplies elan, Git and curl. elan installs the official Lean release and Mathlib arrives compiled. Z3, Rocq and Dafny come from Nix when the agent first needs them. Nothing is built from source. **Lean runs a file with your permissions and without a sandbox**, so check only code you trust.
+- **Memory.** Endo watches how much private memory Lean holds and stops it before your machine runs out. It then offers to check on Functorial instead. A memory stop is never reported as a failed proof. `ENDO_LEAN_MEMORY` sets the limit in MiB.
+- **Functorial only.** `endo lean repl` and `endo lean build URL` use sessions and builds on Functorial's cluster, and need an account.
+
+### Add your own agent
+
+Name any command that reads text on stdin and writes its answer to stdout in `~/.endo/agents.json`:
+
+```json
+{
+  "gemini": {"command": ["gemini", "-p", ""], "about": "Gemini CLI"},
+  "qwen": {"command": ["ollama", "run", "qwen3-coder"], "window": 32000}
+}
+```
+
+`/agents gemini` then uses it. Endo sends the instructions, its tools and the conversation as text, and finds tool calls in the answer. If an argument contains `{system}`, Endo replaces it with the path of a file with the instructions and leaves them out of stdin. `window` is the context size in tokens. The command runs with your permissions in an empty folder. Switch off its own tools if it has any. A project cannot add an agent. The two entries above show the format and have not been tested with Endo.
+
+### Where Nix comes from
+
+| System | Nix |
+| --- | --- |
+| Nix is installed | That one |
+| Linux on x86-64 or arm64 | A pinned static Nix with its own store in `~/.endo`. Where user namespaces are blocked, as in many containers, [nix-portable](https://github.com/DavHau/nix-portable) and proot, which is slower |
+| macOS on Apple silicon | [Install Nix](https://nixos.org/download) or [elan](https://github.com/leanprover/elan) first: macOS cannot run a private Nix store |
+| macOS on Intel | Install elan. Nixpkgs no longer publishes packages for it |
+
+`ENDO_NIX` is `system`, `private` or `portable` to choose one. `ENDO_INFERENCE` and `ENDO_LEAN` replace the saved choice for one run.
 
 ## Spec editor
 
@@ -32,18 +73,46 @@ Press **Ctrl+O (Open/New Projects)** to start a draft or return to a previous on
 | F10 | Project chat history | ↑ / ↓ in Agent | Recall prompts |
 | Ctrl+R | Refine | Ctrl+J | Chat with the agent |
 | Ctrl+D | Check Lean | Ctrl+T | Cycle the lower tabs |
-| Ctrl+U | Next unclear term | Ctrl+K | Link or unlink a phrase |
+| Ctrl+U | Next suggestion | Ctrl+K | Link or unlink a phrase |
+| Tab in Intent | Accept the picked suggestion | Ctrl+X | Dismiss a proposal |
 | Ctrl+Z | Undo | Ctrl+Y | Redo |
 | Ctrl+S / Ctrl+Q | Save / quit | Esc | Stop the current job |
+
+**Suggestions** appear from the first letters you type. A small classifier inside Endo recognizes about 35 common subjects of verification, such as sorting, parsers, transfers, locks and access control, and offers requirements worth proving that your intent does not state yet. It runs in microseconds, downloads nothing and sends nothing. The same box shows unclear terms, questions from the proposed properties, properties that cannot be proved, the current Lean failure and wording that the agent proposes. Click a suggested sentence to replace the line your cursor is on with it, or click the agent's wording to replace just the words it quotes. **Ctrl+U** walks through the box without changing anything, and **Tab** accepts the picked one. **Ctrl+Z** undoes either.
+
+**When Lean passes but a claim is blocked**, the top bar says so next to the verdict, such as `● Lean passed  ⊘ 1 blocked  ? 1 question`. Click a count to go to the phrase. The phrase is red in Intent, and the line below Intent gives the reason while the cursor is on it. In Suggestions the phrase heads a tree of wordings that could be proved:
+
+```text
+▾ ⊘ always passes audit (2)  No audit checklist is defined
+├─ has equal debits and credits in every entry it accepts
+╰─ reports every entry whose debits and credits differ
+```
+
+Click a wording to replace the phrase, or the phrase to fold the tree. If there are no wordings yet, `/reword` asks the agent. When one line of the Lean shows the problem, a red note stands beside it. The note is not part of the file.
+
+**When Lean fails**, type `/fix`, or press **Ctrl+R**. The agent gets each error with its declaration, source line and the intent it serves, and learns after each edit which errors it fixed or added. During a refinement Endo lets the model repair its new proof twice before it stops. If the failure shows that the intent itself is wrong, the agent proposes new wording instead of weakening the theorem.
+
+Type `/` in the Agent input for the commands:
+
+| Command | Action |
+| --- | --- |
+| `/fix`, `/suggest`, `/reword`, `/explain` | Ask the agent to repair the Lean, propose changes to the intent, offer wordings for blocked phrases, or say what is proved and what is assumed. Add words to narrow the request |
+| `/agents NAME` | Switch the agent |
+| `/refine`, `/check`, `/undo`, `/redo`, `/history`, `/chats`, `/workflow`, `/open`, `/save`, `/quit` | The same as their keys |
+| `/dismiss`, `/clear`, `/help` | Drop the agent's proposals, start a new conversation, show commands and keys |
+
+The inputs edit like a shell prompt: Ctrl+A/E, Alt+B/F, Alt+Backspace and Alt+D work everywhere. While the Agent input holds text, Ctrl+U, Ctrl+K and Ctrl+W cut and Ctrl+Y puts the cut back. When it is empty they are the editor's shortcuts. In Intent and Lean, Ctrl+K always links.
 
 **F10** opens the current project's questions and replies across all branches, newest first. Use ↑ and ↓ to change turns, PgUp and PgDn to scroll, and Esc to close. In the Agent input, ↑ and ↓ move through lines first, then through submitted prompts. Moving past the newest prompt restores your draft. Browsing leaves the current revision and agent context unchanged.
 
 A green check means Lean accepted the file. Review the statements, assumptions and remaining gaps yourself. See [the spec format](docs/spec-format.md) for evidence and save guarantees.
 
-Try the [example](examples/partial.spec.json) with a signed-in account. Export checks the file again, audits linked theorems and creates a new Lean source file. Inspect the code before running it with a matching local Lean installation. The gateway provides Mathlib, so some programs need additional imports locally.
+If the model hits its output limit during refinement, Endo discards the cut-off response and splits the task into smaller requests. For a single proof or declaration, one fresh session proposes a strategy and another writes the result. Agent shows recovery progress. Each interrupted generation can use up to eight extra requests, counted as usual. To stop recovery, close the workflow and press **Esc** in the editor.
+
+Try the [example](examples/partial.spec.json). Export checks the file again, audits linked theorems and creates a new Lean source file. Inspect the code before running it with a matching local Lean installation. Endo imports Mathlib for every check, so some programs need additional imports locally.
 
 ```sh
-endo spec examples/partial.spec.json --export Main.lean
+endo examples/partial.spec.json --export Main.lean
 lean --run Main.lean
 ```
 
@@ -55,15 +124,17 @@ Open **Ctrl+V** to follow the highlighted stage, inspect obligations and review 
 
 In **Ctrl+V**, **Enter** follows the suggested action. A missing theorem leads back to proof work, a broken link opens the bindings, and a local Lean error opens Agent with the diagnostic. Once the prerequisite passes, Enter offers the requested output again. You can also choose **r** to refine, **d** to check, **j** for Agent, **i** for intent, **s** for source, **k** for links or **p** to reinspect.
 
-Editing intent clears the previous verdict immediately. Press **Ctrl+R** to refresh the properties and replace or remove Lean declarations that lost their last binding. Endo preserves code that still has a valid link, rebuilds the links, and checks the whole file. Review the result in **Ctrl+V** before starting the next proof. In Agent, you can ask to link an existing lemma, prove a named proposal, or repair the local error and retry lowering.
+Editing intent clears the previous verdict immediately. Press **Ctrl+R** to refresh the properties and look for new phrases to bind. Endo can link them to existing definitions or append new Lean definitions. It preserves code that still has a valid link and can replace or remove declarations that lost their last binding.
+
+Review **Source and bindings** in **Ctrl+V** after the whole-file check. A binding shows how Lean represents a phrase. The proof can still be open. Press **Ctrl+R** again to work on the next eligible proof, or **p** in the workflow to revisit the bindings.
 
 After **Build binary** succeeds, press **x** or click **Run in shell** in the workflow. Endo runs `./app` without arguments and shows its output and exit status. The shell stays open in the build directory so you can try commands like `./app --help`. Type `exit` to return to the workflow.
 
-For a saved spec, try the [retry CLI](examples/retry.spec.json) with Lean and leanc on PATH.
+For a saved spec, try the [retry CLI](examples/retry.spec.json). Endo uses the Lean on your PATH, or installs one in `~/.endo` if there is none or Lean is set to run locally.
 
 ```sh
-endo spec examples/retry.spec.json --lower
-app=$(endo spec examples/retry.spec.json --build)
+endo examples/retry.spec.json --lower
+app=$(endo examples/retry.spec.json --build)
 "$app" 2        # retry
 "$app" 3        # stop
 "$app" --table  # [true,true,true,false]
@@ -84,8 +155,11 @@ In **Ctrl+J** Agent chat, type `!pwd` or `!git status` and press Enter to run a 
 ## Settings and data
 
 - `ENDO_THEME` is `light`, `dark` or `term`. `ENDO_KEYMAP=vim` enables Vim keys; put `vim` in `~/.endo/keymap` to keep them.
-- Input history is in `~/.endo/history` and `~/.endo/lean_history`. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable it.
+- `endo` without a file starts a blank draft named `untitled.spec.json`, or the next free number, in the current directory. The file is written when you save. Unsaved drafts stay in **Ctrl+O**, and a draft you never wrote in is forgotten.
+- Prompts in `endo agent` are kept per directory in `~/.endo/histories/`. Lean REPL input is in `~/.endo/lean_history`. Set `ENDO_HISTORY=` or `ENDO_LEAN_HISTORY=` to disable it.
 - Every spec revision and chat message stays in `~/.endo/projects/` in plaintext until you delete it. Deleting a saved `.spec.json` file hides its project but keeps the history. Move the file and open it from its new place, and the history follows.
 - Chat ratings go to the gateway with no automatic expiry. Your prompt and the answer are included only if you press **Tab**, then **y**. Spec editor ratings stay in `~/.endo/reviews/`. `ENDO_FEEDBACK=off` disables both.
 
-[Architecture](docs/architecture/README.md) · [Nix service](services/nix/README.md) · [Contributing](AGENTS.md)
+- `endo update --staging` replaces the executable with the latest published release.
+
+[Architecture](docs/architecture/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache License 2.0](LICENSE)

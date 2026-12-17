@@ -1,4 +1,5 @@
 // @arch module ui: Edit a spec and browse the selected project’s workflow and conversation
+mod compose;
 mod controls;
 mod diagram;
 mod interpret;
@@ -9,9 +10,10 @@ mod projects;
 mod resize;
 mod transcript;
 use super::project::{PaneSizes, Project, Snapshot, ViewState};
-use super::workspace::{chat, Answer};
+use super::suggest::{Act, Advice, Proposal, Tree};
+use super::workspace::{chat, Answer, Question};
 use super::*;
-use crate::tui::{editor::Editor, highlight, screen, theme::theme};
+use crate::tui::{editor::Editor, highlight, screen, setup::Modal, theme::theme};
 use ratatui::{
     crossterm::{event::*, execute},
     prelude::*,
@@ -28,6 +30,9 @@ enum Hit {
     Send,
     Panel(usize),
     Suggestion(usize),
+    /// A blocker or question, by its place in `Desk::issues`.
+    Issue(usize),
+    Command(usize),
     Revision(usize),
     Move(usize, usize),
     Jump(usize),
@@ -45,6 +50,9 @@ struct Desk {
     conversation: Option<transcript::Conversation>,
     workflow: Option<Workflow>,
     project_name: String,
+    model: String,
+    /// The step of a Lean or Nix download, if one is running.
+    setup: String,
     editors: [Editor; 3],
     focus: usize,
     chat_top: usize,
@@ -71,8 +79,21 @@ struct Desk {
     full_revision: bool,
     preview_scroll: u16,
     tick: usize,
-    suggestions: Vec<decision::Suggestion>,
+    suggestions: Vec<Advice>,
+    /// Blockers and questions of the revision on screen.
+    issues: Vec<progress::Issue>,
+    /// Suggestions whose wordings are folded away, by what they say.
+    collapsed: HashSet<String>,
     picked: Option<usize>,
+    /// Wordings the agent offered and nobody has accepted or dismissed.
+    proposals: Vec<Proposal>,
+    /// The last thing that happened was typing in Intent, so ideas for that line come first.
+    drafting: bool,
+    /// The selected row of the command menu.
+    command: usize,
+    /// Ctrl+Y has something to paste, and is not needed as redo.
+    cut: bool,
+    help: bool,
     suggestion_start: usize,
     /// Only the user's own. `doc` derives the rest.
     bindings: Vec<Binding>,
@@ -116,6 +137,7 @@ impl Desk {
             folds: self.folds,
             cursor: [self.editors[0].cur, self.editors[1].cur],
             focus: self.focus,
+            proposals: self.proposals.clone(),
             view: Some(self.view_state()),
         }
     }
@@ -124,6 +146,8 @@ impl Desk {
         self.dirty = &s.doc != saved;
         self.bindings = s.doc.editable_bindings();
         self.picked = None;
+        self.drafting = false;
+        self.proposals = s.proposals;
         self.suggestion_start = 0;
         let view = s.view.unwrap_or_else(|| ViewState {
             bottom: usize::from(s.focus == 1),
@@ -201,7 +225,12 @@ impl Desk {
                     self.manual[2] = false;
                 }
             }
+            // A question, a term to link or a command cannot stand in the intent.
+            Hit::Suggestion(i) if self.writes(i) => self.accept(i),
+            Hit::Suggestion(i) if self.parent(i) => self.toggle_branch(i),
             Hit::Suggestion(i) => self.pick(i),
+            Hit::Issue(i) => self.show_issue(i),
+            Hit::Command(i) => self.complete(i),
             Hit::Revision(_) => (),
             Hit::Move(p, i) => self.select(p, i),
             Hit::Diagnostic(line, col) => {
@@ -238,6 +267,16 @@ impl Desk {
         }
     }
     fn tab(&mut self, ds: &[Decl]) {
+        if let Some(i) = self.offered() {
+            self.accept(i);
+            return;
+        }
+        if let Some(i) = self.picked.filter(|&i| self.focus == 0 && self.parent(i)) {
+            self.toggle_branch(i);
+            self.refresh_suggestions(ds);
+            self.picked = Some(i);
+            return;
+        }
         if self.focus == 2 {
             self.focus = 0;
             return;
@@ -383,12 +422,7 @@ impl Desk {
         .areas(f.area());
         let [nl, advice, bridge, tabs, lean, log, chat] = self.layout(body);
         self.areas = [nl, lean, chat, log, advice];
-        let next = decision::suggest(&self.editors[0].string(), ds);
-        self.picked = self
-            .picked
-            .and_then(|i| self.suggestions.get(i))
-            .and_then(|old| next.iter().position(|s| s == old));
-        self.suggestions = next;
+        self.refresh_suggestions(ds);
         self.tabs(f, tabs);
         self.suggestions_panel(f, advice);
         if !chat.is_empty() {
@@ -464,7 +498,7 @@ impl Desk {
             Some(false) => ("● Lean failed", t.bad),
             _ => ("○ unchecked", t.muted),
         };
-        let mut header = screen::title(MODEL);
+        let mut header = screen::title(&self.model);
         header.push_span("  ·  ".fg(t.muted));
         header.push_span(if self.project_name.is_empty() {
             "spec editor".bold()
@@ -477,8 +511,31 @@ impl Desk {
         });
         header.push_span("   ".fg(t.muted));
         let status_x = top.x + header.width() as u16;
+        header.push_span(Span::styled(status, t.base().fg(c).bold()));
+        // Lean can pass while the intent promises more than it proves.
+        for (blocked, mark, name, color) in [
+            (true, "⊘", "blocked", t.bad),
+            (false, "?", "question", t.lean),
+        ] {
+            let n = self.issues.iter().filter(|i| i.blocked == blocked).count();
+            let Some(first) = self.issues.iter().position(|i| i.blocked == blocked) else {
+                continue;
+            };
+            let s = if n > 1 && !blocked { "s" } else { "" };
+            let label = format!("  {mark} {n} {name}{s}");
+            self.hits.push((
+                Rect::new(
+                    top.x + header.width() as u16 + 1,
+                    top.y,
+                    label.width() as u16 - 1,
+                    1,
+                ),
+                Hit::Issue(first),
+            ));
+            header.push_span(Span::styled(label, t.base().fg(color).bold()));
+        }
+        let offset = top.x + header.width() as u16;
         header.spans.extend([
-            Span::styled(status, t.base().fg(c).bold()),
             Span::styled(format!("   ⑂ {} ", self.head), t.dim()),
             Span::styled(
                 if busy {
@@ -501,15 +558,22 @@ impl Desk {
                     t.good
                 }),
             ),
+            Span::styled(
+                if self.setup.is_empty() {
+                    String::new()
+                } else {
+                    format!("   ↓ {}", self.setup)
+                },
+                t.base().fg(t.lean),
+            ),
             Span::styled(if self.dirty { "   • unsaved" } else { "" }, t.dim()),
         ]);
-        f.render_widget(header, top);
+        screen::top_bar(f, top, header);
         if busy {
             self.tick = self.tick.wrapping_add(1);
         }
         let ctrl = |c| Hit::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
 
-        let offset = status_x + status.width() as u16;
         let history_width = format!("   ⑂ {} ", self.head).width() as u16;
         self.hits.push((
             Rect::new(status_x, top.y, status.width() as u16, 1),
@@ -543,11 +607,46 @@ impl Desk {
             }
         });
         if let Some(s) = self.picked.and_then(|i| self.suggestions.get(i)) {
-            let title = format!(" ◇ {} · {}  ↳ ^K bind ", s.term, s.question);
+            let title = match s.act {
+                Act::Bind => format!(" ◇ {} · {}  ↳ ^K bind ", s.term, s.question),
+                Act::Write(..) => {
+                    let why = if s.question.is_empty() {
+                        &s.term
+                    } else {
+                        &s.question
+                    };
+                    format!(" ✦ Tab accepts · ^X dismisses · {why} ")
+                }
+                Act::Blocked => format!(" ⊘ {} · {} ", s.term, s.question),
+                Act::Choose => format!(" ✦ {} · {} ", s.term, s.question),
+                Act::Line(_) => format!(" ✦ Tab replaces this line · {} ", s.term),
+                Act::Answer => format!(" ? {} · answer in Intent ", s.term),
+                Act::Command(c) => format!(" × {} · Enter runs {c} ", s.term),
+            };
             let w = title.width().min(usize::from(bridge.width)) as u16;
             f.render_widget(
                 Span::styled(title, t.base().fg(t.math).bg(t.panel).bold()),
                 Rect::new(x, bridge.y, w, bridge.height),
+            );
+            x += w;
+        } else if let Some(issue) = self
+            .issues
+            .iter()
+            .find(|i| self.focus == 0 && i.span.contains(&e.cur))
+        {
+            let (title, color) = if issue.blocked {
+                (format!(" ⊘ {} · {} ", issue.phrase, issue.reason), t.bad)
+            } else {
+                (format!(" ? {} ", issue.reason), t.lean)
+            };
+            let title = title.replace('\n', " ");
+            let w = title.width().min(usize::from(bridge.width)) as u16;
+            let area = Rect::new(x, bridge.y, w, bridge.height);
+            // The workflow has room for all of it.
+            self.hits.push((area, ctrl('v')));
+            f.render_widget(
+                Span::styled(title, t.base().fg(color).bg(t.panel).bold()),
+                area,
             );
             x += w;
         }
@@ -593,6 +692,7 @@ impl Desk {
             )
         }
         self.transcript(f, log, ds);
+        self.draw_commands(f, log);
         self.toolbar(f, help);
         if !self.graph.is_empty() {
             self.history(f);
@@ -706,6 +806,17 @@ impl Desk {
             let y = a.y + offset as u16;
             let row = Rect::new(a.x, y, a.width, 1);
             let current = active && cursor.is_some_and(|(_, r)| r == start + offset);
+            // Evidence goes after the last row of its line, or on a fold that hides it.
+            let line = rows[start + offset].1;
+            let ends = rows.get(start + offset + 1).is_none_or(|r| r.1 != line);
+            let note = self.issues.iter().enumerate().find_map(|(n, issue)| {
+                let (at, shows) = issue.note.as_ref().filter(|_| p == 1)?;
+                let here = match decl.filter(|_| folded) {
+                    Some(j) => (ds[j].line..ds[j].end).contains(at),
+                    None => ends && *at == line,
+                };
+                here.then(|| (n, shows.clone()))
+            });
             if let Some(j) = decl {
                 let mark = if folded { "▸" } else { "▾" };
                 f.render_widget(
@@ -740,17 +851,25 @@ impl Desk {
                 } else {
                     None
                 };
-                let style = if let Some(j) = link {
-                    t.base().fg(tint(j)).underlined().bold()
-                } else if p == 0 && self.suggestions.iter().any(|s| s.span.contains(&k)) {
-                    if self
-                        .picked
-                        .is_some_and(|i| self.suggestions[i].span.contains(&k))
-                    {
-                        t.base().fg(t.math).bold().underlined().reversed()
+                let picked = self
+                    .picked
+                    .and_then(|i| self.suggestions.get(i))
+                    .is_some_and(|s| p == 0 && s.span.contains(&k));
+                let blocked =
+                    p == 0 && self.issues.iter().any(|i| i.blocked && i.span.contains(&k));
+                let style = if blocked {
+                    let style = t.base().fg(t.bad).bold().underlined();
+                    if picked {
+                        style.reversed()
                     } else {
-                        t.base().fg(t.math).underlined()
+                        style
                     }
+                } else if let Some(j) = link {
+                    t.base().fg(tint(j)).underlined().bold()
+                } else if picked {
+                    t.base().fg(t.math).bold().underlined().reversed()
+                } else if p == 0 && self.marked(k) {
+                    t.base().fg(t.math).underlined()
                 } else {
                     styles.get(k).copied().unwrap_or_else(|| t.base())
                 };
@@ -782,6 +901,15 @@ impl Desk {
                     ),
                     hit,
                 ));
+            }
+            if let Some((n, shows)) = note {
+                let after = e.text.get(last).is_some_and(|&c| c != '\n');
+                let x = a.x + 4 + cells[last].0 as u16 + u16::from(after);
+                let room = (a.right() - u16::from(folded)).saturating_sub(x);
+                let label = format!("  ⊘ {shows}");
+                let area = Rect::new(x, y, room.min(label.width() as u16), 1);
+                f.render_widget(Span::styled(label, t.base().fg(t.bad).italic()), area);
+                self.hits.push((area, Hit::Issue(n)));
             }
             if folded {
                 f.render_widget(
@@ -851,7 +979,7 @@ fn feedback(d: &Desk, id: &str, model: u8, editor: u8) -> Result<PathBuf> {
     serde_json::to_writer_pretty(
         &mut f,
         &json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),
-        "model":MODEL,"input":input,"candidate":outcome,"revision":d.doc(id),
+        "model":d.model,"input":input,"candidate":outcome,"revision":d.doc(id),
         "revision_compiled":d.checked,"model_rating":model,"editor_rating":editor,
         "edits":d.edits,"fold_actions":d.folds}),
     )?;
@@ -860,8 +988,13 @@ fn feedback(d: &Desk, id: &str, model: u8, editor: u8) -> Result<PathBuf> {
 }
 
 // @arch node: Take over the terminal, and give it back on any exit
-pub(super) async fn run(path: PathBuf, doc: Document) -> Result<()> {
+/// Without a path, start a new draft in the current directory.
+pub(super) async fn run(path: Option<PathBuf>) -> Result<()> {
+    let doc = path
+        .as_deref()
+        .map_or_else(|| Ok(Document::blank()), Document::read)?;
     crate::tui::theme::follow_system();
+    crate::toolchain::attach_screen();
     let mut terminal = ratatui::try_init()?;
     struct Restore;
     impl Drop for Restore {
@@ -907,6 +1040,8 @@ fn unfolded(open: HashSet<usize>, before: &Document, after: &Document) -> HashSe
 // another child of that revision instead of overwriting the active document.
 struct Work {
     flow: Option<Workflow>,
+    /// Who answers. A switch while it runs does not change the signature.
+    agent: &'static str,
     base: i64,
     kind: Job,
     state: Snapshot,
@@ -942,7 +1077,8 @@ impl Work {
             input.progress.reinspect();
         }
         let checked = state.checked;
-        let (context, question) = if matches!(kind, Job::Chat(_)) {
+        let agent = crate::backend::current().inference.agent();
+        let (context, text) = if matches!(kind, Job::Chat(_)) {
             let (question, prior) = state.logs.split_last().expect("submitted chat question");
             (
                 Snapshot::recent(prior),
@@ -951,6 +1087,8 @@ impl Work {
         } else {
             (state.context(), String::new())
         };
+        let failure = Snapshot::last_failure(&state.logs).map(str::to_owned);
+        let proposals = state.proposals.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let task_kind = kind.clone();
         let task = tokio::spawn(async move {
@@ -978,7 +1116,15 @@ impl Work {
                     .map(|(doc, compiled)| Response::Bound(doc, compiled)),
                 // @arch step spec-chat 20: spec::view -> spec::workspace: chat in a task, on a snapshot
                 Job::Chat(path) => {
-                    chat(&path, stage, input, checked, context, question, log, delta)
+                    let question = Question {
+                        text,
+                        history: context,
+                        checked,
+                        failure,
+                        proposals,
+                        agent,
+                    };
+                    chat(&path, stage, input, question, log, delta)
                         .await
                         .map(Response::Chat)
                 }
@@ -996,6 +1142,7 @@ impl Work {
         });
         Self {
             base,
+            agent,
             flow: match kind {
                 Job::Build(_, target) => Some(Workflow {
                     pending: Some(target),
@@ -1093,6 +1240,12 @@ impl Work {
             let reading = (d.scroll, d.previous_end);
             let before = d.doc("");
             let review = self.state.logs.last().is_some_and(|s| s.starts_with('⚠'));
+            let news = self
+                .state
+                .proposals
+                .iter()
+                .filter(|p| !d.proposals.contains(p))
+                .count();
             d.restore(std::mem::take(&mut self.state), saved);
             (d.scroll, d.previous_end) = reading;
             if self.kind != Job::Generate {
@@ -1101,6 +1254,9 @@ impl Work {
             }
             if review && self.kind != Job::Check {
                 d.notice = "⚠ Review intent · see Agent".into();
+            } else if news > 0 {
+                let s = if news == 1 { "" } else { "s" };
+                d.notice = format!("✦ {} proposes {news} intent change{s} · ^U", self.agent);
             }
         } else {
             let n = project.record(self.base, &label, &self.state, false)?;
@@ -1129,7 +1285,7 @@ impl Work {
         s.logs.append(&mut self.log);
         let label = match self.kind {
             Job::Build(..) => "Native build",
-            Job::Generate => "Ergo",
+            Job::Generate => "Refine",
             Job::Reinspect => "Reinspect",
             Job::Check => "Lean",
             Job::Chat(_) => "Chat",
@@ -1185,22 +1341,24 @@ impl Work {
                 label
             }
             Ok(Response::Chat(a)) => {
-                let label = match (a.doc.spec != s.doc.spec, a.doc.lean != s.doc.lean) {
-                    (true, true) => "Ergo · edit intent and Lean",
-                    (true, false) => "Ergo · edit intent",
-                    (false, true) => "Ergo · edit Lean",
-                    _ if a.doc != s.doc => "Ergo · edit links",
-                    _ => "Ergo · reply",
+                let did = match (a.doc.spec != s.doc.spec, a.doc.lean != s.doc.lean) {
+                    (true, true) => "edit intent and Lean",
+                    (true, false) => "edit intent",
+                    (false, true) => "edit Lean",
+                    _ if a.doc != s.doc => "edit links",
+                    _ if a.proposals.iter().any(|p| !s.proposals.contains(p)) => "propose intent",
+                    _ => "reply",
                 };
                 if a.doc != s.doc {
                     s.sample = None;
                 }
                 s.doc = a.doc;
                 s.checked = a.checked;
-                s.logs.push(format!("Ergo\n{}", clean(&a.text)));
+                s.proposals = a.proposals;
+                s.logs.push(signed(self.agent, &clean(&a.text)));
                 // Last, so the newest thing on screen is what needs attention.
                 s.logs.extend(a.review.map(|r| clean(&r)));
-                label.into()
+                format!("◆ {} · {did}", self.agent)
             }
             Ok(Response::Verification(out)) => {
                 // @arch state check-status: [*] -> Unchecked: open
@@ -1209,7 +1367,9 @@ impl Work {
                 let old = s.doc.clone();
                 s.doc.apply_outcome(&out);
                 s.checked = if out.progress.empty() {
-                    Some(out.compiled)
+                    // Without a verdict, such as after a memory stop, nothing was checked.
+                    (out.compiled || out.diagnostics.starts_with("Lean failed"))
+                        .then_some(out.compiled)
                 } else {
                     out.progress.checked(&out.lean)
                 };
@@ -1233,11 +1393,19 @@ impl Work {
                     s.folds = 0;
                     s.sample = enabled.then_some((old, out));
                 }
-                let next = s.doc.next_step();
+                let next = if s.checked == Some(false) && s.doc.progress.empty() {
+                    "Lean failed · /fix repairs the first error".into()
+                } else {
+                    s.doc.next_step()
+                };
                 if !next.is_empty() {
                     s.logs.push(clean(&format!("Next · {next}")));
                 }
-                format!("{label} · {status}")
+                if matches!(self.kind, Job::Generate | Job::Reinspect) {
+                    format!("{label} · {} · {status}", self.agent)
+                } else {
+                    format!("{label} · {status}")
+                }
             }
         }
     }
@@ -1301,7 +1469,7 @@ fn open_project(path: &Path, saved: &Document) -> Result<(Desk, Project)> {
     for (e, s) in d.editors.iter_mut().zip([&saved.spec, &saved.lean]) {
         e.text = s.chars().collect()
     }
-    d.log("Write your intent · ^R refine · ^D check Lean · ^J ask about a gap");
+    d.log("Write your intent · ^R refine · ^D check Lean · ^J ask the agent · / commands");
     // @arch step history 10: spec::view -> spec::project: open(path, document)
     let mut project = Project::open(path, &d.snapshot(&id))?;
     d.restore(project.checkout(project.head)?, saved);
@@ -1318,20 +1486,44 @@ fn open_project(path: &Path, saved: &Document) -> Result<(Desk, Project)> {
     Ok((d, project))
 }
 
+// @arch node: Put a question in the history, then start the agent on that revision
+fn ask_agent(
+    d: &mut Desk,
+    project: &mut Project,
+    path: &Path,
+    id: &str,
+    question: String,
+) -> Result<Work> {
+    d.log(format!("› {}", question.trim()));
+    d.notice.clear();
+    let state = d.snapshot(id);
+    // @arch step spec-chat 15: spec::view -> spec::project: record the question
+    project.record(project.head, "You · chat", &state, true)?;
+    Ok(Work::start(project.head, Job::Chat(path.to_owned()), state))
+}
+
 // @arch node: The event loop: draw, poll jobs, apply one event, record the edit
 // @arch io user: Keys, pastes and mouse events
 async fn session(
     terminal: &mut ratatui::DefaultTerminal,
-    path: PathBuf,
+    path: Option<PathBuf>,
     mut saved: Document,
 ) -> Result<()> {
-    let mut path = std::path::absolute(path)?;
+    // Nothing else can have opened a name claimed here, so an unused draft is safe to delete.
+    let mut fresh = path.is_none();
+    let mut path = match path {
+        Some(path) => std::path::absolute(path)?,
+        None => Project::draft(Path::new("."))?,
+    };
     let (mut d, mut project) = open_project(&path, &saved)?;
     let mut id = saved.id.clone();
     let mut picker: Option<projects::Picker> = None;
     let mut last_view = None;
     let mut jobs: Vec<Work> = vec![];
     let mut typing = None;
+    let mut setup = Modal::first_run();
+    suggest::warm();
+    let mut offered = false;
     let enabled = !std::env::var("ENDO_FEEDBACK").is_ok_and(|s| s.eq_ignore_ascii_case("off"));
     loop {
         // A new head already contains its starting view. Coalesce a drag until mouse-up.
@@ -1345,6 +1537,17 @@ async fn session(
             last_view = None;
         }
         d.live.clear();
+        if d.help {
+            let rows = commands::COMMANDS
+                .iter()
+                .map(|(c, about)| format!("{c:<11}{about}"));
+            let rows: Vec<_> = rows.collect();
+            d.live.push(format!(
+                "Help\n```\n{}\n\n{}\n```",
+                rows.join("\n"),
+                commands::KEYS
+            ));
+        }
         let mut i = 0;
         while i < jobs.len() {
             if let Some(result) = jobs[i].poll() {
@@ -1361,17 +1564,22 @@ async fn session(
                 if jobs[i].base == project.head {
                     d.live.extend(jobs[i].log.iter().cloned());
                     if !jobs[i].partial.is_empty() {
-                        let title = if matches!(jobs[i].kind, Job::Chat(_)) {
-                            "Ergo · typing"
+                        let partial = &jobs[i].partial;
+                        d.live.push(if matches!(jobs[i].kind, Job::Chat(_)) {
+                            signed(&format!("{} · typing", jobs[i].agent), partial)
                         } else {
-                            "Streaming"
-                        };
-                        d.live.push(format!("{title}\n{}", jobs[i].partial));
+                            format!("Streaming\n{partial}")
+                        });
                     }
                 }
                 i += 1;
             }
         }
+        d.model = inference::label();
+        if let Some(notice) = Modal::tick(&mut setup, &mut offered) {
+            d.notice = notice;
+        }
+        d.setup = crate::toolchain::progress().unwrap_or_default();
         d.head = project.head;
         let before = d.doc(&id);
         let ds = before.declarations();
@@ -1394,6 +1602,9 @@ async fn session(
             if let Some(p) = &mut picker {
                 p.draw(f);
             }
+            if let Some(m) = &mut setup {
+                m.draw(f);
+            }
         })?;
         if !poll(Duration::from_millis(if jobs.is_empty() {
             500
@@ -1404,6 +1615,12 @@ async fn session(
         }
         last_view.get_or_insert_with(|| (project.head, d.focus, d.view_state()));
         let raw = read()?;
+        if setup.as_ref().is_some_and(Modal::visible) {
+            if let Some(notice) = Modal::input(&mut setup, &raw) {
+                d.notice = notice;
+            }
+            continue;
+        }
         if d.conversation.is_some() {
             let event = d.input(raw);
             d.chat_history_event(event, &project)?;
@@ -1444,7 +1661,11 @@ async fn session(
                     Ok((next, doc, desk, db))
                 }) {
                     Ok((next, doc, desk, db)) => {
-                        (path, saved, d, project) = (next, doc, desk, db);
+                        let left = std::mem::replace(&mut project, db);
+                        if std::mem::take(&mut fresh) {
+                            left.discard_blank(&path)?;
+                        }
+                        (path, saved, d) = (next, doc, desk);
                         id = saved.id.clone();
                         last_view = None;
                         typing = None;
@@ -1519,6 +1740,31 @@ async fn session(
             }
             continue;
         }
+        let mut event = event;
+        let mut keyboard = keyboard;
+        if matches!(event, Event::Key(_) | Event::Paste(_)) {
+            d.help = false;
+        }
+        if let Event::Key(k) = event {
+            let typed = if d.quit {
+                compose::Typed::Pass
+            } else {
+                d.compose(k, keyboard)
+            };
+            match typed {
+                compose::Typed::Pass => {}
+                compose::Typed::Done => {
+                    typing = None;
+                    continue;
+                }
+                compose::Typed::Press(k) => (event, keyboard) = (Event::Key(k), false),
+                compose::Typed::Record(label) => {
+                    typing = None;
+                    project.record(project.head, label, &d.snapshot(&id), true)?;
+                    continue;
+                }
+            }
+        }
         if !d.quit
             && matches!(event,Event::Key(k) if k.code==KeyCode::Char('o') && k.modifiers.contains(KeyModifiers::CONTROL))
         {
@@ -1563,6 +1809,13 @@ async fn session(
                 ..
             })
         );
+        // Moving away puts what is unclear first again. Moving to the end of a line asks for ideas.
+        let moved = match &event {
+            Event::Key(k) => k.code != KeyCode::Null,
+            Event::Mouse(m) => matches!(m.kind, MouseEventKind::Down(_)),
+            _ => false,
+        };
+        let to_end = matches!(&event, Event::Key(k) if k.code == KeyCode::End);
         match event {
             Event::Mouse(m) => d.mouse(m),
             Event::Paste(s) => d.edit(KeyCode::Null, Some(s)),
@@ -1579,6 +1832,14 @@ async fn session(
                 let n = d.bindings.len();
                 d.bindings.retain(|b| b.target(&before, &ds).is_some());
                 d.notice = format!("Removed {} stale links", n - d.bindings.len());
+            }
+            Event::Key(k)
+                if k.modifiers.contains(KeyModifiers::CONTROL)
+                    && k.code == KeyCode::Char('x')
+                    && d.dismiss() =>
+            {
+                project.record(project.head, "Dismiss a proposal", &d.snapshot(&id), true)?;
+                continue;
             }
             Event::Key(k) if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 typing = None;
@@ -1618,6 +1879,10 @@ async fn session(
                         }
                         if jobs.iter().any(|j| (j.kind != Job::Check) == generate) {
                             d.notice = "Already running · Esc stops most recent".into();
+                        } else if generate && d.checked == Some(false) {
+                            // Refining a file that fails starts with the failure.
+                            let question = "/fix".into();
+                            jobs.push(ask_agent(&mut d, &mut project, &path, &id, question)?);
                         } else {
                             d.notice.clear();
                             if generate {
@@ -1639,6 +1904,9 @@ async fn session(
                                     .unwrap_or_else(|| Err(anyhow::anyhow!("Stopped on quit")));
                                 work.commit(result, enabled, &mut project, &mut d, &saved)?;
                             }
+                            if fresh {
+                                project.discard_blank(&path)?;
+                            }
                             return Ok(());
                         } else {
                             d.quit = true
@@ -1659,6 +1927,7 @@ async fn session(
                         // @arch step history 60: opt Ctrl+Z, Ctrl+Y or a pick in Ctrl+H
                         // @arch step history 70: spec::view -> spec::project: checkout(revision)
                         // @arch step history 90: end
+                        d.cut = false;
                         if let Some(n) = project.adjacent(k.code == KeyCode::Char('y'))? {
                             d.expanded.clear();
                             d.restore(project.checkout(n)?, &saved);
@@ -1690,6 +1959,9 @@ async fn session(
                             &saved,
                         )?;
                         d.notice = "Cancelled".into()
+                    } else {
+                        d.picked = None;
+                        d.drafting = false;
                     }
                 }
                 KeyCode::BackTab => {
@@ -1721,17 +1993,12 @@ async fn session(
                         // @arch step spec-shell 10: user -> spec::view: enter !command in Agent
                         jobs.push(Work::shell(project.head, d.snapshot(&id), &path, command));
                     } else if !question.trim().is_empty() {
-                        d.log(format!("› {}", question.trim()));
                         d.editors[2].take();
-                        d.notice.clear();
-                        let state = d.snapshot(&id);
-                        // @arch step spec-chat 15: spec::view -> spec::project: record the question
-                        project.record(project.head, "You · chat", &state, true)?;
                         let prompt = clean(question.trim());
                         if d.editors[2].hist.last() != Some(&prompt) {
                             d.editors[2].hist.push(prompt);
                         }
-                        jobs.push(Work::start(project.head, Job::Chat(path.clone()), state));
+                        jobs.push(ask_agent(&mut d, &mut project, &path, &id, question)?);
                     }
                 }
                 KeyCode::Null => {}
@@ -1745,10 +2012,13 @@ async fn session(
             revised.revise_intent(edited);
             d.bindings = revised.editable_bindings();
             d.picked = None;
+            d.drafting = d.focus == 0;
             d.suggestion_start = 0;
             d.workflow = revised.workflow;
             d.progress = revised.progress;
             d.checked = None;
+        } else if moved {
+            d.drafting = to_end && d.focus == 0;
         }
         if d.doc(&id) != before {
             // @arch state check-status: Passed -> Unchecked: edit
@@ -1943,6 +2213,7 @@ mod interaction {
             log: vec!["only old branch".into()],
             partial: String::new(),
             flow: None,
+            agent: "Endo",
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };
@@ -2047,6 +2318,7 @@ mod interaction {
             log: vec![],
             partial: String::new(),
             flow: None,
+            agent: "Endo",
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };
@@ -2057,6 +2329,7 @@ mod interaction {
                 doc: saved.clone(),
                 checked: Some(true),
                 review: None,
+                proposals: vec![],
             })),
             true,
             &mut p,
@@ -2090,6 +2363,7 @@ mod interaction {
             log: log.iter().map(|s| s.to_string()).collect(),
             partial: String::new(),
             flow: None,
+            agent: "Endo",
             rx: mpsc::unbounded_channel().1,
             task: tokio::spawn(std::future::pending()),
         };
@@ -2115,11 +2389,12 @@ mod interaction {
             doc: doc.clone(),
             checked: Some(true),
             review,
+            proposals: vec![],
         };
         done.commit(Ok(Response::Chat(answer)), false, &mut p, &mut d, &saved)?;
         assert!(d.doc("") == doc && d.checked == Some(true) && d.dirty);
         assert_eq!(d.open, HashSet::from([1, 3]));
-        assert!(p.graph()?.last().unwrap().1.contains("Ergo · edit Lean"));
+        assert!(p.graph()?.last().unwrap().1.contains("◆ Endo · edit Lean"));
         let mut t = Terminal::new(ratatui::backend::TestBackend::new(140, 40))?;
         let ds = doc.declarations();
         t.draw(|f| d.draw(f, &ds, false))?;

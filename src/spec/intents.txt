@@ -1,0 +1,179 @@
+# sort | sort order arrange rank list array numbers; insertion sort merge sort quicksort; put items in ascending order; order records by key; sorted output
+> Sort a list of natural numbers in ascending order.
+- The output is in ascending order.
+- The output is a permutation of the input.
+- Sorting a sorted list returns it unchanged.
+- Elements with equal keys keep their original order.
+# search | search find lookup locate index of element; binary search in a sorted array; find the position of a value; contains membership
+> Find the index of a value in a sorted list, or report that it is absent.
+- If an index is returned, the element at that index equals the target.
+- If no index is returned, the target does not occur in the input.
+- The returned index is always less than the length of the input.
+# reverse | reverse flip backwards list string; mirror a sequence; read it back to front
+> Reverse a list.
+- Reversing twice returns the original list.
+- The output has the same length as the input.
+- The element at index i of the input is at index n - 1 - i of the output.
+# dedup | remove duplicates deduplicate unique distinct elements; drop repeated items; set of values without repetition
+> Remove duplicates from a list and keep the first occurrence of each element.
+- The output contains no duplicates.
+- Every element of the input occurs in the output.
+- Every element of the output occurs in the input.
+- Removing duplicates twice gives the same result as removing them once.
+# maximum | maximum minimum largest smallest greatest biggest element; max of a list; min value of numbers
+> Return the largest element of a nonempty list.
+- The result is an element of the input.
+- No element of the input is greater than the result.
+- An empty input returns none.
+# sum | sum total add up aggregate numbers; average mean of a list; accumulate values; compute the total
+> Sum a list of integers.
+- The sum of an empty list is 0.
+- The sum of two lists joined together is the sum of their sums.
+- The order of the elements does not change the sum.
+# double | double twice square triple multiply a number; arithmetic function on natural numbers; scale a value
+> Double a natural number.
+- The result is even for every input.
+- The result is never smaller than the input.
+- A larger input never gives a smaller result.
+# gcd | greatest common divisor gcd lcm euclid; divide numbers; divisibility of two integers; coprime
+> Compute the greatest common divisor of two natural numbers.
+- The result divides both inputs.
+- Every common divisor of the inputs divides the result.
+- Swapping the inputs does not change the result.
+# prime | prime numbers primality test sieve factor; is n prime; factorize a number; prime factors
+> Decide whether a natural number is prime.
+- If the result is true, the only divisors of the input are 1 and itself.
+- If the result is false and the input is at least 2, the input has a divisor strictly between 1 and itself.
+- 0 and 1 are not prime.
+# fibonacci | fibonacci factorial recurrence sequence; fast doubling tail recursive version; optimized function equals its simple definition
+> Compute the nth Fibonacci number with a linear-time loop.
+- The fast version equals the recursive definition for every input.
+- The sequence never decreases.
+# matrix | matrix multiply matmul vector dot product transpose; linear algebra; rows and columns; tensor
+> Multiply two matrices with compatible dimensions.
+- The result has the rows of the first matrix and the columns of the second.
+- Multiplying by the identity matrix returns the input unchanged.
+- Multiplication is associative.
+- Incompatible dimensions return an error.
+# parser | read a csv file; parse parser read input grammar json csv tokens; decode text into a value; command line arguments; lexer; validate syntax
+> Parse a comma-separated list of integers and report the first error.
+- Parsing a printed value returns the original value.
+- Invalid input returns an error and never a partial result.
+- The parser consumes the entire input or returns an error.
+# codec | encode decode serialize deserialize base64 compress decompress; round trip format; binary encoding bytes; run length encoding
+> Encode a list of bytes as text and decode it again.
+- Decoding an encoded value returns the original value.
+- Different inputs have different encodings.
+- Malformed input returns an error.
+# transfer | transfer money bank account balance ledger payment; withdraw deposit wallet transaction; debit and credit funds
+> Transfer an amount between two accounts.
+- A transfer preserves the total balance.
+- No balance ever becomes negative.
+- A transfer that exceeds the source balance changes nothing.
+- Accounts not named in the transfer keep their balance.
+# token | token supply mint burn smart contract erc20; allowance owner approve; total supply of coins
+> Track balances of a token that can be minted, burned and transferred.
+- The total supply equals the sum of all balances.
+- Only the owner can mint new tokens.
+- A spender never transfers more than the approved allowance.
+# queue | queue fifo buffer ring channel messages; enqueue dequeue; bounded queue producer consumer
+> Implement a bounded first-in first-out queue.
+- Elements leave the queue in the order they entered.
+- The queue never holds more than its capacity.
+- Adding to a full queue returns an error and leaves the queue unchanged.
+- Removing from an empty queue returns none.
+# stack | undo and redo; stack push pop lifo undo history; last in first out; top element
+> Implement a stack with push and pop.
+- Popping right after a push returns the pushed element and the original stack.
+- Popping an empty stack returns none.
+- Each push increases the size by exactly one.
+# map | map dictionary hash table key value store; insert lookup delete; database get and put; cache lru
+> Implement a map from keys to values with insert, lookup and delete.
+- Looking up a key right after inserting it returns the inserted value.
+- Inserting a key does not change the value of any other key.
+- Looking up a deleted key returns none.
+# tree | binary search tree balanced avl red black heap; insert into a tree; tree invariant; node depth
+> Insert a key into a binary search tree.
+- The result is a binary search tree whenever the input is one.
+- The result contains exactly the old keys and the new key.
+- An in-order traversal lists the keys in ascending order.
+# graph | graph path shortest route reachable nodes edges; dijkstra bfs dfs; topological sort dependencies; cycle detection
+> Find a shortest path between two nodes of a finite graph.
+- Every consecutive pair of nodes in the result is an edge of the graph.
+- No path between the same nodes is shorter.
+- If no path is returned, the target is unreachable from the source.
+# scheduler | schedule scheduler jobs tasks priority intervals; meeting room calendar overlap; allocate time slots; worker pool
+> Schedule jobs on one worker without overlaps.
+- No two scheduled jobs overlap.
+- Every job is scheduled exactly once.
+- No job starts before its release time.
+# retry | retry backoff attempts timeout network request; idempotent operation; exponential delay; at most n attempts
+> Retry a failing operation with exponential backoff.
+- The operation runs at most the configured number of times.
+- No attempt follows a success.
+- The delay between attempts never exceeds the configured maximum.
+- The last error is returned when every attempt fails.
+# ratelimit | rate limit limiter throttle requests per second; token bucket quota; sliding window
+> Limit each client to a fixed number of requests per window.
+- No client is granted more than the limit in any window.
+- A client below the limit is never refused.
+- One client's requests never change the quota of another client.
+# lock | lock mutex concurrent threads critical section; deadlock race condition; semaphore; mutual exclusion
+> Model a lock shared by two processes.
+- At most one process is in the critical section in every reachable state.
+- Some process can always take a step.
+- Only the process that holds the lock can release it.
+# statemachine | state machine protocol traffic light workflow status transitions; order lifecycle; door elevator vending machine controller
+> Model the states of an order from placed to delivered as a state machine.
+- Every reachable state satisfies the invariant.
+- A final state has no outgoing transitions.
+- An event that is not allowed in the current state leaves the state unchanged.
+# access | access control permission role authorization user admin; who can read a file; policy deny allow; login password session
+> Decide whether a user may perform an action on a resource.
+- Access is denied unless a rule allows it.
+- A deny rule overrides every allow rule.
+- Adding a deny rule never grants new access.
+# consensus | consensus leader election replicated log vote quorum raft paxos; distributed nodes agree; commit a value
+> Choose one value among replicas with majority votes.
+- No two replicas decide different values.
+- Every decided value was proposed by some replica.
+- Any two majorities share at least one replica.
+# crdt | merge crdt replicas conflict sync offline edits; eventually consistent counter; combine two versions
+> Merge two replicas of a grow-only counter.
+- The order in which replicas are merged does not change the result.
+- Merging a replica with itself changes nothing.
+- Merging never decreases a count.
+# allocator | allocator memory allocate free pointer block heap; buffer bounds; out of bounds access; arena region
+> Allocate and free blocks from a fixed region of memory.
+- No two live blocks overlap.
+- Every allocated block lies inside the region.
+- Freeing a block makes its space available again.
+# text | string text uppercase lowercase trim pad palindrome; count words; replace characters; format a name
+> Check whether a string is a palindrome.
+- The result is true exactly when the string equals its reverse.
+- The empty string is accepted.
+- Reversing the input does not change the result.
+# range | clamp range bounds limit saturate interval between low and high; overflow safe arithmetic; round a number
+> Clamp an integer to a range from low to high.
+- The result is never below low or above high when low is at most high.
+- A value already inside the range is returned unchanged.
+- Clamping twice gives the same result as clamping once.
+# coin | coin toss random fair dice probability flip; shuffle sample; expected value; seeded generator
+> Simulate a coin toss from a seed.
+- The same seed always gives the same result.
+- Every outcome is possible for some seed.
+- After n tosses, the numbers of heads and tails add up to n.
+# discount | price discount cart checkout tax invoice total; shopping order amount; coupon percentage; fee
+> Compute the total of a cart after a percentage discount.
+- The total is never negative.
+- The total never exceeds the price before the discount.
+- A discount of 0 percent leaves the price unchanged.
+# date | date time calendar leap year days month; add days to a date; duration between timestamps; timezone conversion
+> Decide whether a year is a leap year in the Gregorian calendar.
+- Every year divisible by 400 is a leap year.
+- Years divisible by 100 but not by 400 are not leap years.
+- Converting a date to a day number and back returns the original date.
+# exit | exit code status command line program main; process returns zero; shell tool assembly; usage error
+> Write a command line program that exits with code 0 on success.
+- Invalid arguments print a usage message and exit with code 2.
+- The program exits with code 0 for every valid input.

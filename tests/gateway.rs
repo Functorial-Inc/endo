@@ -132,6 +132,12 @@ impl State {
                         "name":"lean_check","arguments":json!({"code":CODE}).to_string()
                     }});
                     (json!({"tool_calls":[call]}), "tool_calls")
+                } else if self.requests.len() == 2 {
+                    // A parseable but truncated second call must never run.
+                    let call = json!({"index":0,"id":"discard","type":"function","function":{
+                        "name":"lean_check","arguments":json!({"code":CODE}).to_string()
+                    }});
+                    (json!({"tool_calls":[call]}), "length")
                 } else {
                     (
                         json!({"content":"Checked ∀ n.\u{1b}","reasoning_content":"hidden"}),
@@ -207,7 +213,8 @@ async fn login_refresh_inference_lean_logout() {
             .env("ENDO_CREDENTIALS_FILE", dir.path().join("auth/creds.json"))
             .env("LEAN_ENV", "test-lean")
             .env("ENDO_LEDGER", dir.path().join("spend.jsonl"))
-            .env("ENDO_LEAN", "local")
+            .env("ENDO_LEAN", "functorial")
+            .env("ENDO_INFERENCE", "functorial")
             .env("ENDO_INFERENCE_URL", "http://127.0.0.1:1/ignored")
             .stdin(Stdio::null())
             .kill_on_drop(true);
@@ -249,7 +256,7 @@ async fn login_refresh_inference_lean_logout() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Checked ∀ n.\n");
-    let mut batch = cmd(&["spec", "--batch"])
+    let mut batch = cmd(&["--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -287,12 +294,7 @@ async fn login_refresh_inference_lean_logout() {
     let path = dir.path().join("endo.spec.json");
     let export = dir.path().join("Main.lean");
     std::fs::write(&path, report["document"].to_string()).unwrap();
-    let args = [
-        "spec",
-        path.to_str().unwrap(),
-        "--export",
-        export.to_str().unwrap(),
-    ];
+    let args = [path.to_str().unwrap(), "--export", export.to_str().unwrap()];
     let result = cmd(&args).output().await.unwrap();
     assert!(
         result.status.success(),
@@ -318,20 +320,22 @@ async fn login_refresh_inference_lean_logout() {
     let stats = String::from_utf8_lossy(&run.stderr);
     assert!(!stats.contains("How is endo doing?"));
     assert!(
-        stats.contains("ctx 5000/120000") && stats.contains("~$0.010400"),
+        stats.contains("ctx 5000/120000")
+            && stats.contains("~$0.015600")
+            && stats.contains("retrying in smaller steps"),
         "{stats}"
     );
     let report = cmd(&["accounting"]).output().await.unwrap();
     let summary = String::from_utf8_lossy(&report.stdout);
     assert!(
-        summary.contains("2 inference calls")
-            && summary.contains("8000 cached")
-            && summary.contains("600 output")
-            && summary.contains("~$0.010400"),
+        summary.contains("3 inference calls")
+            && summary.contains("12000 cached")
+            && summary.contains("900 output")
+            && summary.contains("~$0.015600"),
         "{summary}"
     );
     let ledger = std::fs::read_to_string(dir.path().join("spend.jsonl")).unwrap();
-    assert_eq!(ledger.lines().count(), 2);
+    assert_eq!(ledger.lines().count(), 3);
     for secret in [
         "please check",
         "Bearer",
@@ -350,8 +354,13 @@ async fn login_refresh_inference_lean_logout() {
         .success());
     let s = state.lock().unwrap();
     assert!(s.revoked);
-    assert_eq!((s.refreshes, s.evaluations, s.requests.len()), (1, 2, 2));
-    let messages = s.requests[1]["messages"].as_array().unwrap();
+    assert_eq!((s.refreshes, s.evaluations, s.requests.len()), (1, 2, 3));
+    let messages = s.requests[2]["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert!(messages[0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("small steps"));
     assert_eq!(messages[1]["content"], "please check ∀");
     assert_eq!(messages[2]["tool_calls"][0]["id"], "check");
     assert_eq!(messages[3]["tool_call_id"], "check");

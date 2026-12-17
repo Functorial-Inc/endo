@@ -1,10 +1,11 @@
 // @arch module ui: Keys, commands and completion in the chat
 use super::{Action, Chat, Item};
-use crate::{auth::clean, mention};
+use crate::{auth::clean, backend, mention};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 const COMMANDS: &[(&str, &str)] = &[
     ("/help", "Show commands and keys"),
+    ("/agents", "Switch between endo, claude, codex and your own"),
     ("/models", "List prices or use /models NAME to switch"),
     ("/effort", "Choose low, medium, high, xhigh, max or default"),
     ("/clear", "Clear the conversation and keep session spend"),
@@ -16,23 +17,36 @@ const COMMANDS: &[(&str, &str)] = &[
 
 const LEVELS: &[&str] = &["default", "low", "medium", "high", "xhigh", "max"];
 
-const KEYS: &str = r#"
-Enter sends · Alt/Shift+Enter or Ctrl+J inserts a newline · Esc stops
+const KEYS: &str = r#"Enter sends · Alt/Shift+Enter or Ctrl+J inserts a newline · Esc stops
 Ctrl+G shows the latest rating question · 0–3 rates · Esc skips
 Tab completes · Ctrl+V pastes · ! runs shell and shares output next turn
 ↑ ↓ or Ctrl+P/N moves by line, then history · PgUp/PgDn scrolls
 Ctrl+A/E moves to line start/end · Ctrl+B/F by character · Alt+B/F by word
-Alt+Backspace cuts a word · Ctrl+W cuts to whitespace
+Alt+Backspace/D cuts a word back/forward · Ctrl+W cuts to whitespace
 Ctrl+U/K cut · Ctrl+Y yank · Ctrl+_ undo · Ctrl+L clear · Ctrl+D delete/quit"#;
+
+// @arch node: The agents whose name starts with what was typed, for the menu in both editors
+pub(crate) fn agent_rows(typed: &str) -> Vec<(String, String)> {
+    backend::agents()
+        .0
+        .into_iter()
+        .filter(|a| a.id.starts_with(typed.trim_start()))
+        .map(|a| {
+            let missing = if a.installed { "" } else { " · not installed" };
+            (a.id.to_owned(), format!("{}{missing}", a.about))
+        })
+        .collect()
+}
 
 pub(super) enum MenuType {
     Commands,
     Files,
     Effort,
+    Agents,
 }
 pub(super) struct Choices {
     pub kind: MenuType,
-    pub rows: Vec<(String, &'static str)>,
+    pub rows: Vec<(String, String)>,
 }
 
 impl Chat {
@@ -40,13 +54,15 @@ impl Chat {
         let ed = &self.editor;
         let (kind, rows) = if ed.text.first() == Some(&'/') {
             let s = ed.string();
-            if let Some(rest) = s.strip_prefix("/effort ") {
+            if let Some(rest) = s.strip_prefix("/agents ") {
+                (MenuType::Agents, agent_rows(rest))
+            } else if let Some(rest) = s.strip_prefix("/effort ") {
                 (
                     MenuType::Effort,
                     LEVELS
                         .iter()
                         .filter(|p| p.starts_with(rest))
-                        .map(|p| (p.to_string(), ""))
+                        .map(|p| (p.to_string(), String::new()))
                         .collect(),
                 )
             } else {
@@ -55,7 +71,7 @@ impl Chat {
                     COMMANDS
                         .iter()
                         .filter(|(name, _)| name.starts_with(&s))
-                        .map(|(c, d)| (c.to_string(), *d))
+                        .map(|(c, d)| (c.to_string(), d.to_string()))
                         .collect(),
                 )
             }
@@ -64,7 +80,7 @@ impl Chat {
                 MenuType::Files,
                 mention::rank(&self.files, &query, 8)
                     .into_iter()
-                    .map(|p| (p, ""))
+                    .map(|p| (p, String::new()))
                     .collect(),
             )
         } else {
@@ -95,7 +111,7 @@ impl Chat {
             }
         } else if line.starts_with('/') {
             match (command, arg) {
-                ("/spec", "") => return Some(Action::Open(&["spec"])),
+                ("/spec", "") => return Some(Action::Open(&[])),
                 ("/lean", "repl") => return Some(Action::Open(&["lean", "repl"])),
                 ("/quit", "") => return Some(Action::Quit),
                 // @arch step restart 10: user -> tui: /restart
@@ -116,6 +132,12 @@ impl Chat {
                     ));
                     self.items.push(Item::Notice(help));
                 }
+                ("/agents", "") => self.items.push(Item::Notice(backend::listing())),
+                // The next turn reads the choice, and finds the new agent's default model.
+                ("/agents", name) => match backend::switch(name) {
+                    Ok(note) => self.say(note),
+                    Err(e) => self.items.push(Item::Error(clean(&format!("{e:#}")))),
+                },
                 ("/models", id) => {
                     return Some(Action::Models((!id.is_empty()).then(|| id.to_owned())))
                 }
@@ -153,6 +175,16 @@ impl Chat {
 
     // @arch node: Turn one terminal event into an edit or an action
     pub(super) fn input(&mut self, event: Event, busy: bool) -> Option<Action> {
+        if self
+            .setup
+            .as_ref()
+            .is_some_and(super::setup::Modal::visible)
+        {
+            if let Some(notice) = super::setup::Modal::input(&mut self.setup, &event) {
+                self.say(notice);
+            }
+            return None;
+        }
         if let Event::Mouse(m) = event {
             return self.pointer_input(m, busy);
         }
@@ -250,12 +282,15 @@ impl Chat {
                             self.editor.complete_file(pick);
                             return None;
                         }
-                        MenuType::Commands if code == Tab || pick == "/effort" => {
+                        MenuType::Commands
+                            if code == Tab || matches!(pick.as_str(), "/effort" | "/agents") =>
+                        {
                             self.editor.set(&format!("{pick} "));
                             return None;
                         }
                         MenuType::Commands => self.editor.set(pick),
                         MenuType::Effort => self.editor.set(&format!("/effort {pick}")),
+                        MenuType::Agents => self.editor.set(&format!("/agents {pick}")),
                     }
                     if code == Tab {
                         return None;
@@ -277,6 +312,7 @@ impl Chat {
             Char('d') if ctrl && ed.is_empty() => return Some(Action::Quit),
             Char('d') if ctrl => ed.delete(),
             Char('l') if ctrl && !busy => return Some(Action::Clear),
+            _ if ed.readline(&key) => (),
             Esc if busy => return Some(Action::Cancel),
             Esc => ed.clear(),
             Enter if alt || shift => ed.insert('\n'),
@@ -301,32 +337,16 @@ impl Chat {
             End if ed.is_empty() => self.scroll = 0,
             Up => ed.up(w),
             Down => ed.down(w),
-            Left if alt || ctrl => ed.back_word(),
-            Right if alt || ctrl => ed.forward_word(),
             Left => ed.left(),
             Right => ed.right(),
             Home => ed.home(),
             End => ed.end(),
-            Char('a') if ctrl => ed.home(),
-            Char('e') if ctrl => ed.end(),
-            Char('b') if ctrl => ed.left(),
-            Char('f') if ctrl => ed.right(),
-            Char('u') if ctrl => ed.kill_line_back(),
-            Char('k') if ctrl => ed.kill_line(),
-            Char('w') if ctrl => ed.kill_blank_word_back(),
-            Char('d') | Delete if alt => ed.kill_word(),
-            Backspace if alt || ctrl => ed.kill_word_back(),
-            Char('y') if ctrl => ed.yank(),
-            Char('y') if alt => ed.yank_pop(),
-            Char('t') if ctrl => ed.transpose(),
-            Char('_' | '7' | '/') if ctrl => ed.undo(),
             Char('v') if ctrl => match clipboard() {
                 Some(s) => self.paste(&s),
                 None => self
                     .items
                     .push(Item::Notice("No clipboard text available.".into())),
             },
-            Char('h') if ctrl => ed.backspace(),
             Backspace => ed.backspace(),
             Delete => ed.delete(),
             Char(c) if !ctrl && !alt && !c.is_control() => {

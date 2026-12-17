@@ -3,6 +3,15 @@
 Each section is something Endo does not control, with every function that reaches it.
 
 <!-- arch:begin externals -->
+## Added agent
+
+A command that the user named in ~/.endo/agents.json.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`inference::local::added`](../../src/inference/local.rs) | The configured command line |
+| [`inference::local::complete`](../../src/inference/local.rs) | Starts the command with the conversation on stdin and reads plain text |
+
 ## Browser
 
 Opened for sign-in, sign-up and checkout.
@@ -19,6 +28,25 @@ Interactive shell in the selected native build directory.
 | Where | What crosses the boundary |
 | --- | --- |
 | [`spec::view::diagram::Diagram::run_binary`](../../src/spec/view/diagram.rs) | Runs ./app with inherited terminal input and output, then opens the user's shell |
+
+## Claude Code
+
+The claude command, with the sign-in it already has.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`inference::local::command`](../../src/inference/local.rs) | The command line of `claude -p` |
+| [`inference::local::complete`](../../src/inference/local.rs) | Starts `claude -p` with the conversation on stdin and reads JSON lines |
+
+## Codex
+
+The codex command, with the sign-in it already has.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`inference::local::codex_tools`](../../src/inference/local.rs) | `codex features list` |
+| [`inference::local::command`](../../src/inference/local.rs) | The command line of `codex exec` |
+| [`inference::local::complete`](../../src/inference/local.rs) | Starts `codex exec` with the conversation on stdin and reads JSON lines |
 
 ## Credentials file
 
@@ -40,27 +68,24 @@ Appearance and clipboard, read through system commands.
 | [`tui::input::clipboard`](../../src/tui/input.rs) | pbpaste, wl-paste or xclip |
 | [`tui::theme::system_is_light`](../../src/tui/theme.rs) | defaults read, or gsettings get |
 
-## Docker
-
-Runs the resolver, and every checker without a network.
-
-| Where | What crosses the boundary |
-| --- | --- |
-| [`nix_service::resolve`](../../services/nix/main.rs) | resolve.sh, the only step with a network or a writable store |
-| [`nix_service::run`](../../services/nix/main.rs) | docker run --network=none --read-only, source on stdin |
-
 ## ~/.endo
 
 Input history, the keymap and local reviews.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`backend::programs`](../../src/backend.rs) | Reads agents.json |
+| [`backend::save`](../../src/backend.rs) | Replaces backend.json |
+| [`backend::saved`](../../src/backend.rs) | Reads backend.json |
+| [`lean::local::install`](../../src/lean/local.rs) | Keeps Lean toolchains in elan/ |
+| [`lean::local::lock`](../../src/lean/local.rs) | Creates elan.lock and mathlib.lock |
+| [`lean::local::prepare`](../../src/lean/local.rs) | Creates lean/ with a Lake project that requires Mathlib |
 | [`spec::view::feedback`](../../src/spec/view.rs) | Writes reviews/endo-review-*.json |
 | [`toolchain::Binary::get`](../../src/toolchain.rs) | Reads and populates the local tool cache |
-| [`toolchain::package`](../../src/toolchain.rs) | Nix maps the private store for this command on Linux |
-| [`toolchain::prepare`](../../src/toolchain.rs) | Creates local tools and store directories |
-| [`tui::editor::Editor::load_history`](../../src/tui/editor.rs) | Reads history or lean_history |
-| [`tui::editor::Editor::save_history`](../../src/tui/editor.rs) | Appends to history or lean_history |
+| [`toolchain::keep`](../../src/toolchain.rs) | Links the roots in tools/roots |
+| [`toolchain::runtime`](../../src/toolchain.rs) | Creates local tools and store directories |
+| [`tui::editor::Editor::load_history`](../../src/tui/editor.rs) | Reads histories/ or lean_history |
+| [`tui::editor::Editor::save_history`](../../src/tui/editor.rs) | Appends to histories/ or lean_history |
 | [`tui::editor::keymap::Keys::configured`](../../src/tui/editor/keymap.rs) | Reads keymap |
 
 ## Endo executable
@@ -94,8 +119,6 @@ One origin for OAuth, inference, Lean and feedback: id.functorial.inc or its sta
 | [`inference::models`](../../src/inference.rs) | GET /infer/v1/models |
 | [`lean::evaluate`](../../src/lean.rs) | POST /lean/v1/eval |
 | [`nix::check`](../../src/nix.rs) | POST /lean/v1/nix/check |
-| [`nix_service::check`](../../services/nix/main.rs) | Serves POST /v1/nix/check to the gateway |
-| [`nix_service::main`](../../services/nix/main.rs) | Listens on NIX_LISTEN |
 | [`session::Session::command`](../../src/session.rs) | POST /lean/v1/sessions/{id}/commands |
 | [`session::Session::create`](../../src/session.rs) | POST /lean/v1/sessions |
 | [`session::Session::delete`](../../src/session.rs) | DELETE /lean/v1/sessions/{id} |
@@ -120,6 +143,14 @@ A one-use private file in the temporary folder.
 | [`tui::restart::load`](../../src/tui/restart.rs) | Reads and deletes the conversation |
 | [`tui::restart::prepare`](../../src/tui/restart.rs) | Writes the conversation |
 
+## User namespaces
+
+Linux lets a process mount a private /nix, unless an administrator forbids it.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`toolchain::namespaces`](../../src/toolchain.rs) | Tries the two calls in a child that then exits |
+
 ## macOS Keychain
 
 Reached through /usr/bin/security.
@@ -132,10 +163,12 @@ Reached through /usr/bin/security.
 
 ## Lean toolchain
 
-Local Lean compiler and leanc.
+Local Lean compiler and leanc, from the PATH or from elan.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`lean::local::check`](../../src/lean/local.rs) | Writes the file to a temporary folder and starts Lean there |
+| [`lean::local::finish`](../../src/lean/local.rs) | Starts Lean and reads its output |
 | [`spec::native::build`](../../src/spec/native.rs) | Checks linked theorems before compiling the executable without running it |
 | [`spec::native::invoke`](../../src/spec/native.rs) | Invokes Lean or leanc in a fresh directory and reads diagnostics |
 
@@ -148,15 +181,34 @@ Local Lean compiler and leanc.
 | [`accounting::append`](../../src/accounting.rs) | Appends one line |
 | [`accounting::report`](../../src/accounting.rs) | Reads every line |
 
+## Lean and Mathlib releases
+
+releases.lean-lang.org, GitHub and Mathlib's build cache.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`lean::local::install`](../../src/lean/local.rs) | elan downloads the official release |
+| [`lean::local::prepare`](../../src/lean/local.rs) | elan, Lake and Mathlib's cache tool download the pinned versions |
+
+## nix-portable
+
+Static Nix with proot, from its GitHub release.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`toolchain::portable`](../../src/toolchain.rs) | Downloads the pinned release, checked against its digest |
+
 ## Binary cache
 
 cache.nixos.org.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`nix::local`](../../src/nix.rs) | The z3, coq or dafny package, fetched on first use |
+| [`toolchain::Runtime::command`](../../src/toolchain.rs) | Starts Nix, which fetches signed binaries |
 | [`toolchain::download`](../../src/toolchain.rs) | Downloads the pinned Nix archive without gateway credentials |
-| [`toolchain::package`](../../src/toolchain.rs) | Static Nix fetches signed closures for pinned nixpkgs |
-| [`toolchain::shell`](../../src/toolchain.rs) | Starts the embedded Linux Nix client |
+| [`toolchain::keep`](../../src/toolchain.rs) | `nix build` fetches each package and registers a root |
+| [`toolchain::package`](../../src/toolchain.rs) | Nix fetches signed closures for pinned nixpkgs |
 
 ## Project shell
 
@@ -176,11 +228,14 @@ One SQLite file per spec path in ~/.endo/projects.
 | [`spec::project::Project::chat_prompts`](../../src/spec/project.rs) | Reads the last log entry of each question revision |
 | [`spec::project::Project::chat_reply`](../../src/spec/project.rs) | Reads the chat result and optional review from a child revision |
 | [`spec::project::Project::checkout`](../../src/spec/project.rs) | Reads a revision |
+| [`spec::project::Project::discard_blank`](../../src/spec/project.rs) | Deletes a history that holds only the blank revision |
+| [`spec::project::Project::draft_in`](../../src/spec/project.rs) | Creates the empty history that reserves the name |
 | [`spec::project::Project::graph`](../../src/spec/project.rs) | Reads every revision label |
 | [`spec::project::Project::histories`](../../src/spec/project.rs) | Opens existing histories read-only |
 | [`spec::project::Project::init`](../../src/spec/project.rs) | Creates the schema and compares the last exported document |
 | [`spec::project::Project::open_in`](../../src/spec/project.rs) | Opens the database, mode 0600 |
 | [`spec::project::Project::preview`](../../src/spec/project.rs) | Reads a revision and its optional layout |
+| [`spec::project::Project::private`](../../src/spec/project.rs) | Creates the folder, mode 0700 |
 | [`spec::project::Project::recent`](../../src/spec/project.rs) | Reads path metadata from private SQLite histories in modification order |
 | [`spec::project::Project::remember_view`](../../src/spec/project.rs) | Updates only the current revision's local view preferences |
 | [`spec::project::Project::steps`](../../src/spec/project.rs) | Every write to the history |
@@ -206,6 +261,7 @@ Types in the terminal, or pipes text into Endo.
 | [`spec::run`](../../src/spec/mod.rs) | With --batch, a document on stdin and a report on stdout |
 | [`spec::view::session`](../../src/spec/view.rs) | Keys, pastes and mouse events |
 | [`tui::run`](../../src/tui.rs) | Keys, pastes and mouse events |
+| [`tui::setup::run`](../../src/tui/setup.rs) | Keys and mouse events |
 
 ## Working directory
 
@@ -217,7 +273,7 @@ The project Endo was started in.
 | [`mention::walk`](../../src/mention.rs) | Walks directories, with limits |
 | [`repl::Repl::command`](../../src/repl.rs) | :load reads a file |
 | [`spec::Document::read`](../../src/spec/mod.rs) | Reads the selected project's spec JSON |
-| [`spec::Document::save`](../../src/spec/mod.rs) | Writes endo.spec.json |
+| [`spec::Document::save`](../../src/spec/mod.rs) | Writes the spec JSON |
 | [`spec::artifacts::Document::publish`](../../src/spec/artifacts.rs) | Renames a complete temporary directory beside the spec |
 | [`spec::artifacts::directory`](../../src/spec/artifacts.rs) | Creates a directory and refuses symbolic links |
 | [`spec::export::run`](../../src/spec/export.rs) | Reads one saved spec and writes its Lean bytes without overwriting an existing file |
@@ -225,6 +281,7 @@ The project Endo was started in.
 | [`spec::native::build`](../../src/spec/native.rs) | Writes only in a private build directory beside the spec and temporary compiler scratch space |
 | [`spec::native::run`](../../src/spec/native.rs) | Checks that the saved spec still matches the build input |
 | [`spec::project::Project::archived`](../../src/spec/project.rs) | Checks whether a saved spec is still at its path |
+| [`spec::project::Project::draft_in`](../../src/spec/project.rs) | Checks which names are taken |
 | [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::sync_file`](../../src/spec/mod.rs) | Reads and replaces the spec JSON |

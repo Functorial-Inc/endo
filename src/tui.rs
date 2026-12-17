@@ -4,11 +4,12 @@
 pub(crate) mod editor;
 mod feedback;
 pub(crate) mod highlight;
-mod input;
+pub(crate) mod input;
 mod latex;
 mod pointer;
 mod restart;
 pub(crate) mod screen;
+pub(crate) mod setup;
 pub(crate) mod symbols;
 pub(crate) mod theme;
 
@@ -16,7 +17,7 @@ use crate::accounting::Meter;
 use crate::agent::{Agent, Update};
 use crate::auth::{self, clean};
 use crate::inference::Reply;
-use crate::shell;
+use crate::{shell, toolchain};
 use anyhow::Result;
 use editor::Editor;
 use ratatui::crossterm::{
@@ -26,7 +27,11 @@ use ratatui::crossterm::{
     execute,
 };
 use serde::{Deserialize, Serialize};
-use std::{io::stdout, path::PathBuf, time::Duration};
+use std::{
+    io::stdout,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 #[derive(Serialize, Deserialize)]
 enum Item {
@@ -79,18 +84,25 @@ struct Chat {
     meter: Meter,
     window: u32,
     login: String,
+    setup: Option<setup::Modal>,
+    offered: bool,
+}
+
+// @arch node: Keep the prompts of each directory apart, so that no project recalls another's
+fn history_file(home: &Path, root: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    home.join(format!(".endo/histories/{key:x}"))
 }
 
 impl Chat {
     // @arch node: Set up the chat, and resume after /restart
     fn start(agent: &mut Agent, resume: Option<String>) -> Result<Self> {
         let history_path = std::env::var_os("ENDO_HISTORY")
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|h| PathBuf::from(h).join(".endo/history").into_os_string())
-            })
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from);
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|h| history_file(&h, &agent.root)))
+            .filter(|p| !p.as_os_str().is_empty());
         let mut chat = Self {
             editor: Editor::configured(),
             root: agent.root.clone(),
@@ -135,6 +147,36 @@ impl Chat {
                         .push(Item::Error(message.chars().take(800).collect()));
                 }
             }
+        }
+    }
+
+    // @arch node: Draw the chat, a running download and the setup dialog over it
+    fn frame(&mut self, f: &mut ratatui::Frame, busy: bool) {
+        self.draw(f, busy);
+        let dialog = self.setup.as_ref().is_some_and(setup::Modal::visible);
+        if let Some(step) = toolchain::progress().filter(|_| !dialog) {
+            let t = theme::theme();
+            let line = ratatui::text::Line::styled(format!(" ↓ {step} "), t.base().fg(t.lean));
+            let top = f.area();
+            let w = (line.width() as u16).min(top.width / 2);
+            let r = ratatui::layout::Rect::new(top.right() - w, top.y, w, top.height.min(1));
+            f.render_widget(line, r);
+        }
+        if let Some(m) = &mut self.setup {
+            m.draw(f);
+        }
+    }
+
+    // @arch node: Advance the setup dialog, and report the step of a background download
+    fn refresh_setup(&mut self) {
+        if let Some(notice) = setup::Modal::tick(&mut self.setup, &mut self.offered) {
+            self.say(notice);
+        }
+    }
+    fn say(&mut self, notice: String) {
+        self.model = crate::inference::label();
+        if !notice.is_empty() {
+            self.items.push(Item::Notice(notice));
         }
     }
 
@@ -238,11 +280,14 @@ impl Drop for Restore {
 pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
     let mut chat = Chat::start(&mut agent, resume)?;
     theme::follow_system();
+    toolchain::attach_screen();
+    chat.setup = setup::Modal::first_run();
     let mut terminal = ratatui::try_init()?;
     let mut restore = Restore;
     execute!(stdout(), EnableBracketedPaste, EnableMouseCapture)?;
     loop {
-        terminal.draw(|f| chat.draw(f, false))?;
+        chat.refresh_setup();
+        terminal.draw(|f| chat.frame(f, false))?;
         if !event::poll(Duration::from_millis(400))? {
             continue;
         }
@@ -264,7 +309,7 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
                 execute!(stdout(), EnableBracketedPaste, EnableMouseCapture)?;
                 if !matches!(status,Ok(s) if s.success()) {
                     chat.items.push(Item::Error(format!(
-                        "{} exited unsuccessfully",
+                        "endo {} exited unsuccessfully",
                         args.join(" ")
                     )));
                 }
@@ -307,7 +352,7 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
                 Action::Shell(cmd) => Some(Box::pin(chat.start_shell(cmd.clone()))),
                 _ => None,
             };
-            terminal.draw(|f| chat.draw(f, true))?;
+            terminal.draw(|f| chat.frame(f, true))?;
             let mut done = None;
             'working: loop {
                 tokio::select! {
@@ -337,7 +382,8 @@ pub async fn run(mut agent: Agent, resume: Option<String>) -> Result<()> {
                     }
                 }
                 chat.tick = chat.tick.wrapping_add(1);
-                terminal.draw(|f| chat.draw(f, true))?;
+                chat.refresh_setup();
+                terminal.draw(|f| chat.frame(f, true))?;
             }
         };
         chat.login.clear();
@@ -531,6 +577,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 "/help",
+                "/agents",
                 "/models",
                 "/effort",
                 "/clear",
@@ -540,6 +587,18 @@ mod tests {
                 "/lean repl"
             ]
         );
+        c.input(key(KeyCode::Down), false);
+        c.input(key(KeyCode::Tab), false);
+        assert_eq!(c.editor.string(), "/agents ");
+        let rows: Vec<_> = c.choices().rows.into_iter().map(|r| r.0).collect();
+        assert_eq!(rows[..3], ["endo", "claude", "codex"]);
+        assert!(type_line(&mut c, "no such agent").is_none());
+        assert!(matches!(c.items.pop(), Some(Item::Error(e)) if e.contains("not an agent name")));
+        type_line(&mut c, "/agents");
+        assert_eq!(c.editor.string(), "/agents ");
+        c.editor.take();
+        c.input(key(KeyCode::Char('/')), false);
+        c.input(key(KeyCode::Down), false);
         c.input(key(KeyCode::Down), false);
         c.input(key(KeyCode::Tab), false);
         assert_eq!(c.editor.string(), "/models ");
@@ -560,10 +619,7 @@ mod tests {
             type_line(&mut c, "/restart"),
             Some(Action::Restart)
         ));
-        assert!(matches!(
-            type_line(&mut c, "/spec"),
-            Some(Action::Open(["spec"]))
-        ));
+        assert!(matches!(type_line(&mut c, "/spec"), Some(Action::Open([]))));
         assert!(matches!(
             type_line(&mut c, "/lean repl"),
             Some(Action::Open(["lean", "repl"]))
@@ -606,20 +662,31 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let rows = render(&mut term, &mut chat);
-        assert_eq!(
-            rows[0].trim(),
-            format!("⟳ Endo v{}  ·  ergo-1.0", env!("CARGO_PKG_VERSION"))
-        );
-        assert_eq!(rows[1].trim(), "⥤ Functorial");
-        assert!(rows[2..20].iter().all(|l| l.trim().is_empty()));
+        assert!(rows[0].starts_with(&format!(
+            " ⟳ Endo v{}  ·  ergo-1.0",
+            env!("CARGO_PKG_VERSION")
+        )));
+        assert!(rows[0].ends_with("⥤ Functorial "));
+        assert!(rows[1..20].iter().all(|l| l.trim().is_empty()));
         assert!(rows[20].starts_with('╭') && rows[22].ends_with('╯'));
         assert_eq!(term.backend().buffer()[(0, 20)].fg, theme::theme().neural);
         assert!(rows[21].contains("/ for commands, @ for files, ! for the shell"));
         assert!(rows[23].contains("ctx 0/200k 0%") && rows[23].contains("$0.0000"));
         type_line(&mut chat, "/help");
         let rows = render(&mut term, &mut chat);
-        assert!(rows[2].contains("Commands") && rows[19].contains("Session"));
+        assert!(rows[1].contains("Commands") && rows[18].contains("Session"));
         assert!(rows.join(" ").contains("Alt+Backspace"));
+    }
+
+    #[test]
+    fn each_directory_has_its_own_prompt_history() {
+        let home = tempfile::tempdir().unwrap();
+        let [a, b] = ["a", "b"].map(|d| home.path().join(d));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let file = |root: &Path| history_file(home.path(), root);
+        assert_ne!(file(&a), file(&b));
+        assert_eq!(file(&a), file(&b.join("../a")));
     }
 
     #[tokio::test]

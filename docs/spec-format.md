@@ -2,8 +2,8 @@
 
 Versions 1 and 2 · draft
 
-An Endo spec is one JSON file, by default `endo.spec.json`. It holds an intent in
-natural language, the Lean 4 code that interprets it, and the links between
+An Endo spec is one JSON file, with a name ending in `.spec.json`. It holds an
+intent in natural language, the Lean 4 code that interprets it, and the links between
 them. A link says: this phrase of the intent means this declaration. It records
 an interpretation to review. It is not evidence that the interpretation is
 right, and a file that compiles does not make it so.
@@ -68,7 +68,7 @@ save. Other programs should read them, and leave writing them to Endo.
 | `spec` | string | The intent. Required |
 | `lean` | string | One standalone Lean 4 file. May be empty |
 | `bindings` | array | The links, ordered by `start`. Absent when there are none |
-| `progress` | object | Proposals and last remote check in versions 2 and 3 |
+| `progress` | object | Proposals and last check in versions 2 and 3 |
 | `workflow` | object | Last refinement, check, lowering or build in version 3 |
 
 Endo refuses a file with a higher `version` than it knows. It drops fields it
@@ -81,11 +81,15 @@ is the SHA-256 digest of the exact UTF-8 intent in lowercase hex. Each entry
 in `goals` pairs an exact `phrase` with a proposed `property` and either a
 unique `theorem` name or a `question`. Optional `blockers` maps theorem
 names to reasons for deferring a proof. Chat can address them while
-refinement continues with independent properties.
+refinement continues with independent properties. Optional `remedies` maps the
+same names to up to three `wordings` that could replace the phrase, and to
+`evidence`: text that occurs once in the Lean source, paired with what it shows.
 
 Optional `inspection` pairs the source digest with a review of the existing
 program and its bindings. The editor hides these notes when intent or source
 changes. Review notes provide guidance and carry no proof evidence.
+The optional `bindings_reviewed` flag records whether inspection looked for
+new links. The next refinement revisits a saved inspection that lacks this flag.
 
 Optional `evidence` records the SHA-256 `lean_hash`, environment key `env`,
 whole-file verdict `compiled` and one-based lines accepted in a `subset`
@@ -100,7 +104,7 @@ theorems' axiom reports for dependencies beyond `propext`, `Quot.sound`
 and `Classical.choice`. A native executable also requires `main`. Other proposals can remain open. Export neither
 runs the code nor guarantees that the IO wrapper implements the intent.
 
-For one headless refinement, pipe a spec to `endo spec --batch`. The JSON
+For one headless refinement, pipe a spec to `endo --batch`. The JSON
 report includes derived `goals`, a suggested `next` step, diagnostics and a
 complete `document` for the next round. A clarification-only round has no
 compiler evidence. A successful process exit indicates a report was produced.
@@ -113,7 +117,7 @@ output during recovery. A successful build or an intent edit clears it.
 The digest covers intent, source, bindings, progress and
 Lean environment. A changed digest hides earlier results in the diagram. A local
 build also records the relative directory name, audited theorems, binary flag
-and manifest digest. The remote checker keeps its own evidence.
+and manifest digest. The checker, local or remote, keeps its own evidence.
 
 Saving or synchronizing a spec and completing a refinement publish a snapshot
 in `<spec>.artifacts/<digest>/`. The digest covers the document and environment.
@@ -166,8 +170,8 @@ Endo writes one link with `start` and `end` 0, `review` true and no `line`.
 **`name`** links cover declarations without such a comment. Every mention of the
 declaration's name as a whole word in the intent gets a link.
 
-**`user`** links are made by a person in the editor, or by Ergo through its
-linking tool. They are the only links that the text does not determine, so
+**`user`** links are made by a person in the editor, or by the agent through its
+linking tool. They follow a declaration that is only renamed. They are the only links that the text does not determine, so
 they cannot be recovered if they are deleted from the file.
 
 A `user` link takes the place of a derived link with the same phrase range and
@@ -189,6 +193,11 @@ check the file. If another binding still holds, Endo keeps the declaration
 and removes only the stale link or obsolete comment. Unlinked helpers stay
 in place. Editing a comment changes its link without changing intent.
 
+When intent grows, inspection considers uncovered property quotes and the
+editor's suggested terms. A new link to an existing definition uses a unique
+quote and a `user` record, as with Agent links. A new definition gets a
+`comment` link. Neither action marks a proposed theorem checked.
+
 `user` links follow edits:
 
 | Change | Result |
@@ -208,7 +217,7 @@ A program that edits `spec` or `lean` itself leaves the links out of date. Run
 this afterwards:
 
 ```sh
-endo spec endo.spec.json --sync
+endo endo.spec.json --sync
 ```
 
 It recomputes the links without changing `spec` or `lean`, needs no network, and

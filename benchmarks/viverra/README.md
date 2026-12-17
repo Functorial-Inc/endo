@@ -2,7 +2,8 @@
 
 These 17 tasks come from Appendix A of [Wu et al., VIVERRA, v2](https://arxiv.org/pdf/2605.14972v2).
 Use Node for the development runner. The first command checks fixture hashes offline.
-The next two use a signed-in Endo account and incur normal gateway charges.
+The next two use the models and the Lean that `endo setup` chose, and count
+against that account or subscription.
 
 ```sh
 node benchmarks/viverra/run.mjs --check
@@ -11,7 +12,7 @@ ENDO=target/debug/endo node benchmarks/viverra/run.mjs all 3 > target/suite.json
 ```
 
 Each task starts with the text alone. Each round sends the previous document
-to `endo spec --batch`, up to the specified limit (default one). The runner
+to `endo --batch`, up to the specified limit (default one). The runner
 checks that intent and earlier code survive, records counts by state and
 retains each report for inspection. A failed check, exhausted goals or lack
 of progress ends the task. Infrastructure errors set a failing exit status.
@@ -30,6 +31,15 @@ Only task text enters prompts. Page numbers and headings were removed,
 line breaks in split words and the UTC offset were repaired, and
 `sort_time_stamp` became `sort_timestamp`. The printed “rite” typo remains.
 
+## License of the tasks
+
+The task texts in `tasks/`, and the copy in `bubblesort.spec.json`, are adapted from
+Haoze Wu, Rocky Klopfenstein, Keith Farkas and Nina Narodytska,
+[*VIVERRA: Text-to-Code with Guarantees*](https://arxiv.org/abs/2605.14972v2), under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The edits are listed
+above. They and the reference data in `manifest.json` stay under that license. The
+rest of this repository is under the Apache License 2.0.
+
 ## Worked example
 
 [Bubble sort](bubblesort.spec.json) is a manually repaired draft from a live
@@ -40,6 +50,6 @@ list and four swaps. General ordering and seven other proposals remain open.
 The runner never feeds the worked example to the model.
 
 ```sh
-endo spec benchmarks/viverra/bubblesort.spec.json --export Bubble.lean
+endo benchmarks/viverra/bubblesort.spec.json --export Bubble.lean
 printf '5 5 1 4 2 8\n' | lean --run Bubble.lean
 ```

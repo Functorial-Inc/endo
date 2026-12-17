@@ -17,7 +17,7 @@ Annotated functions, the modules that call them and what they reach. A dashed ar
 flowchart LR
   ext_user(["Person"]):::external
   ext_worktree(["Working directory"]):::external
-  lean__env_key["lean::env_key"]:::remote
+  lean__env_key["lean::env_key"]:::core
   main["main"]:::entry
   repl__Repl__close["Repl::close"]:::ui
   repl__Repl__command["Repl::command"]:::ui
@@ -37,6 +37,7 @@ flowchart LR
   tui__editor__Editor__load_history["tui::editor::Editor::load_history"]:::ui
   tui__editor__Editor__save_history["tui::editor::Editor::save_history"]:::ui
   tui__editor__keymap__Editor__map_key["tui::editor::keymap::Editor::map_key"]:::ui
+  tui__editor__keymap__Editor__readline["tui::editor::keymap::Editor::readline"]:::ui
   tui__editor__keymap__Keys__configured["tui::editor::keymap::Keys::configured"]:::ui
   tui__theme__system_is_light["tui::theme::system_is_light"]:::ui
   main --> repl__run
@@ -57,6 +58,7 @@ flowchart LR
   repl__line__Reader__read -.-> tui__theme__system_is_light
   repl__line__key --> repl__line__unfinished
   repl__line__key --> tui__editor__keymap__Editor__map_key
+  repl__line__key --> tui__editor__keymap__Editor__readline
   repl__run -.-> ext_user
   repl__run --> lean__env_key
   repl__run --> repl__Repl__close
@@ -69,6 +71,7 @@ flowchart LR
   repl__run -.-> tui__theme__system_is_light
   classDef entry stroke:#6b4bd6,stroke-width:2px
   classDef ui stroke:#2f6bff,stroke-width:2px
+  classDef core stroke:#1d6b45,stroke-width:2px
   classDef remote stroke:#c4742b,stroke-width:2px
   classDef external stroke:#7b7f8c,stroke-width:2px
 ```

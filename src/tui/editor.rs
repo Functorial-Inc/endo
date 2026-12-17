@@ -578,7 +578,7 @@ impl Editor {
     }
 
     // @arch node: Read earlier submissions
-    // @arch io dot-endo: Reads history or lean_history
+    // @arch io dot-endo: Reads histories/ or lean_history
     /// History is one JSON string per line, so an entry can hold line breaks.
     pub fn load_history(&mut self, path: &std::path::Path) {
         use std::io::BufRead;
@@ -593,7 +593,7 @@ impl Editor {
         }
     }
     // @arch node: Append new submissions
-    // @arch io dot-endo: Appends to history or lean_history
+    // @arch io dot-endo: Appends to histories/ or lean_history
     pub fn save_history(&mut self, path: &std::path::Path) {
         use std::io::Write;
         if self.pending_history.is_empty() {

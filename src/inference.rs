@@ -1,7 +1,10 @@
 // @arch module remote: Model catalog and the streamed messages API
-//! Functorial's model catalog and streamed messages API.
+//! Functorial's model catalog and streamed messages API, or a local program in its place.
+pub mod local;
+
 use crate::accounting::{Price, Usage};
 use crate::auth::{self, Gateway};
+use crate::backend::{self, Inference};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,6 +14,22 @@ pub const MODEL: &str = "ergo-1.0";
 const SSE: &str = "text/event-stream";
 const LIMIT: usize = 16 * 1024 * 1024;
 
+// @arch node: Distinguish a truncated generation from transport errors and invalid streams
+#[derive(Debug)]
+pub struct OutputLimit;
+
+impl std::fmt::Display for OutputLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("model reached its output limit")
+    }
+}
+impl std::error::Error for OutputLimit {}
+
+pub const SMALL_STEP: &str = "A response exceeded its output limit and was discarded.
+Split the remaining work into small steps. Make at most one small tool call per response.
+Use completed tool results and never repeat completed actions. If finished or tools are
+unavailable, give a concise final answer with any remaining blockers.";
+
 // @arch node: One catalog entry: window, output limit and price
 #[derive(Debug, Clone, Deserialize)]
 pub struct Model {
@@ -18,11 +37,35 @@ pub struct Model {
     pub window: u32,
     pub max_output: u32,
     pub price: Price,
+    #[serde(skip)]
+    pub provider: Inference,
+}
+
+// @arch node: The default model's ID, to show before the catalog is read
+pub fn label() -> String {
+    match backend::current().inference {
+        Inference::Functorial => MODEL.into(),
+        local => local::catalog(local).swap_remove(0).id,
+    }
+}
+
+// @arch node: The default model of the chosen provider
+pub async fn preferred(id: &Gateway) -> Result<Model> {
+    let name = label();
+    models(id)
+        .await?
+        .into_iter()
+        .find(|m| m.id == name)
+        .with_context(|| format!("{name} unavailable"))
 }
 
 // @arch node: Fetch and validate the model catalog
 // @arch io gateway: GET /infer/v1/models
 pub async fn models(id: &Gateway) -> Result<Vec<Model>> {
+    let provider = backend::current().inference;
+    if provider != Inference::Functorial {
+        return Ok(local::catalog(provider));
+    }
     #[derive(Deserialize)]
     struct Catalog {
         data: Vec<Model>,
@@ -61,6 +104,9 @@ impl Model {
         mut on_text: impl FnMut(&str),
         usage: &mut Option<Usage>,
     ) -> Result<Reply> {
+        if self.provider != Inference::Functorial {
+            return local::complete(self, body, on_text, usage).await;
+        }
         // @arch step turn 70: inference -> gateway: POST /infer/v1/messages
         let response = id.post("/infer/v1/messages", body, SSE).await?;
         let mut response = auth::checked(response).await?;
@@ -198,7 +244,7 @@ impl Stream {
     // @arch node: Accept a reply only if the stream ended in a usable state
     fn finish(self) -> Result<Reply> {
         match self.stop.as_deref() {
-            Some("length") => bail!("model reached its output limit"),
+            Some("length") => bail!(OutputLimit),
             Some("tool_calls") if self.calls.is_empty() => bail!("missing tool calls"),
             Some("tool_calls") => (),
             _ if !self.calls.is_empty() => bail!("incomplete tool response"),
@@ -303,7 +349,10 @@ mod tests {
             stream.feed(line.as_bytes(), &mut |_| {}).unwrap();
         }
         let mut usage = None;
-        assert!(stream.finish_with_usage(price, &mut usage).is_err());
+        assert!(stream
+            .finish_with_usage(price, &mut usage)
+            .unwrap_err()
+            .is::<OutputLimit>());
         let u = usage.unwrap();
         assert_eq!((u.input, u.read, u.output), (400, 4800, 310));
         assert!((u.cost - 0.001474).abs() < 1e-12);

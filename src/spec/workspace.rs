@@ -2,6 +2,7 @@
 //! The editor records a chat turn as one revision. Local outputs persist beside the spec.
 use super::*;
 use crate::tools;
+use suggest::Proposal;
 
 const ROUNDS: usize = 24;
 
@@ -12,7 +13,22 @@ struct Hooks<'a> {
     context: &'a str,
 }
 
+// @arch node: A question with everything in the editor that bears on it
+pub(super) struct Question {
+    pub text: String,
+    /// The transcript of this branch, whichever agents wrote it.
+    pub history: String,
+    pub checked: Option<bool>,
+    /// The last failed check, if nothing has passed since.
+    pub failure: Option<String>,
+    pub proposals: Vec<Proposal>,
+    /// Who signs the replies.
+    pub agent: &'static str,
+}
+
 pub(super) struct Answer {
+    /// Wordings offered to the author, old ones that still apply included.
+    pub proposals: Vec<Proposal>,
     pub text: String,
     pub doc: Document,
     /// The compiler's verdict on `doc`, or None if it has none.
@@ -26,6 +42,9 @@ struct Workspace {
     original: Document,
     doc: Document,
     checked: Option<bool>,
+    /// The output of the last failed check of this working copy.
+    failure: Option<String>,
+    proposals: Vec<Proposal>,
 }
 
 fn definitions() -> Value {
@@ -43,6 +62,8 @@ fn definitions() -> Value {
             json!({"edits":edits}), &["edits"]),
         tool("intent_edit", "Edit the natural-language intent so that it matches a change of meaning the user asked for. Each old text must occur exactly once. Use workflow_reinspect to replace stale declarations and check the new bindings.",
             json!({"edits":edits,"reason":s}), &["edits","reason"]),
+        tool("intent_propose", "Offer the author new wording for the intent without changing it: a clarification, a missing requirement, a limit the Lean already assumes, or a contradiction. It appears in their Suggestions box to accept or ignore. Call it again with the same old to offer an alternative, up to three for one phrase. old occurs exactly once in the intent, or is empty to append. Keep new short and in the author's voice. Say why in one sentence.",
+            json!({"old":s,"new":s,"reason":s}), &["old","new","reason"]),
         tool("intent_link", "Bind an exact intent phrase to the declaration starting at a 1-based line of the current Lean file. Replaces broken bindings of that phrase or declaration. Give occurrence when the phrase repeats.",
             json!({"phrase":s,"line":n,"occurrence":n}), &["phrase","line"]),
         tool("lean_check", "Check the current Lean file. Give code to try a separate standalone snippet instead, for example with #check or exact?.",
@@ -136,7 +157,9 @@ impl Workspace {
         if recheck {
             self.checked = None;
         }
+        let before = self.doc.clone();
         self.doc.lean = lean;
+        self.doc.follow_renames(&before);
         self.doc.sync();
         Ok(recheck)
     }
@@ -153,6 +176,45 @@ impl Workspace {
         self.checked = None;
         self.doc = doc;
         Ok(())
+    }
+
+    // @arch node: Keep an offered wording for the author, who decides in the suggestions box
+    fn propose(&mut self, args: &Value) -> Result<String> {
+        let field = |name: &str| clean(args[name].as_str().unwrap_or_default()).replace('\t', "  ");
+        let offer = Proposal {
+            old: field("old"),
+            new: field("new").trim_end().to_owned(),
+            reason: field("reason").replace('\n', " ").trim().to_owned(),
+        };
+        ensure!(!offer.reason.is_empty(), "Give a reason");
+        ensure!(
+            !(offer.old.is_empty() && offer.new.trim().is_empty()),
+            "Nothing is proposed"
+        );
+        ensure!(
+            offer.range(&self.doc.spec).is_some(),
+            "old must occur exactly once in the intent, and new must change it"
+        );
+        self.proposals
+            .retain(|p| p.old != offer.old || p.new != offer.new);
+        // Alternatives for one phrase stand side by side. The oldest gives way to a fourth.
+        let alike = |p: &Proposal| !p.old.is_empty() && p.old == offer.old;
+        if self.proposals.iter().filter(|p| alike(p)).count() >= 3 {
+            let oldest = self.proposals.iter().position(alike);
+            self.proposals.remove(oldest.unwrap_or_default());
+        }
+        ensure!(
+            self.proposals.len() < 5,
+            "Five proposals are already waiting for the author"
+        );
+        let what = match (offer.old.as_str(), offer.new.as_str()) {
+            ("", new) => format!("add “{}”", new.trim()),
+            (old, "") => format!("remove “{old}”"),
+            (old, new) => format!("“{old}” → “{new}”"),
+        };
+        let done = format!("{what}\n{}", offer.reason);
+        self.proposals.push(offer);
+        Ok(done)
     }
 
     fn link(&mut self, args: &Value) -> Result<String> {
@@ -241,7 +303,7 @@ impl Workspace {
         let original = self.doc.clone();
         self.link(&links)?;
         self.doc.progress.goals[index].theorem = d.name.clone();
-        self.doc.progress.blockers.remove(name);
+        self.doc.progress.unblock(name);
         if self.doc.rows()[index].state == progress::State::Review {
             self.doc = original;
             anyhow::bail!("Ambiguous theorem or unresolved phrase")
@@ -276,7 +338,27 @@ impl Workspace {
         }
         flow.attach(&mut self.doc);
         log(output.clone());
-        output
+        let before = self.failure.take();
+        if self.checked != Some(false) {
+            return output;
+        }
+        let mut told = tools::clip(output.clone());
+        if let Some(before) = before {
+            let now = lean::failures(&output);
+            let new = lean::new_failures(&before, &output).len();
+            let fixed = lean::failures(&before).len() + new - now.len();
+            told.push_str(&format!(
+                "\n\nSince the last failed check: {fixed} fixed, {new} new, {} left.",
+                now.len()
+            ));
+        }
+        // @arch step spec-chat 63: note spec::workspace: Each failure comes with its declaration, source line and intent
+        told.push_str(&format!(
+            "\nFailures by declaration. Repair the first. One with after may disappear with it:\n{}",
+            json!(impact::failures(&self.doc, &output))
+        ));
+        self.failure = Some(output);
+        told
     }
 
     fn review(&self) -> Option<String> {
@@ -324,7 +406,7 @@ impl Workspace {
                             && matches!(r.state, progress::State::Open | progress::State::Blocked)),
                         "Select an open or blocked goal"
                     );
-                    input.progress.blockers.remove(name);
+                    input.progress.unblock(name);
                     ensure!(input.next_goal().is_some(), "{}", input.next_step());
                     input.progress.goals.sort_by_key(|g| g.theorem != name);
                 }
@@ -421,7 +503,7 @@ impl Workspace {
                     log(s.into());
                     s.into()
                 };
-                Ok(format!("{}\n\n{}", tools::clip(result), self.report()))
+                Ok(format!("{result}\n\n{}", self.report()))
             }
             // @arch step spec-chat 64: else intent_edit or intent_link
             // @arch step spec-chat 65: spec::workspace -> spec::workspace: change the copy, and list links to review
@@ -457,6 +539,12 @@ impl Workspace {
                 };
                 Ok(format!("Intent updated.{broken}\n\n{}", self.report()))
             }
+            "intent_propose" => {
+                log("Intent proposal".into());
+                let done = self.propose(args)?;
+                log(format!("✓ Offered · {done}"));
+                Ok("The author sees this in Suggestions. The intent has not changed.".into())
+            }
             "intent_link" => {
                 (hooks.stage)(Stage::Bindings);
                 log("Intent link".into());
@@ -467,9 +555,7 @@ impl Workspace {
             "lean_check" => match args["code"].as_str() {
                 None => {
                     log("03  Lean · whole file".into());
-                    Ok(tools::clip(
-                        self.check(g, log, hooks, Workflow::resume(&self.doc)).await,
-                    ))
+                    Ok(self.check(g, log, hooks, Workflow::resume(&self.doc)).await)
                 }
                 Some(code) => {
                     // Positions here do not refer to the open file.
@@ -501,28 +587,19 @@ impl Workspace {
 }
 
 // @arch node: Answer a chat message, editing the document if asked
-// @arch sequence spec-chat: Asking Ergo to change the spec
-#[allow(clippy::too_many_arguments)]
+// @arch sequence spec-chat: Asking the agent to change the spec
 pub(super) async fn chat(
     path: &Path,
     stage: impl Fn(Stage) + Sync,
     doc: Document,
-    checked: Option<bool>,
-    context: String,
-    question: String,
+    question: Question,
     log: impl Fn(String),
     delta: impl Fn(&str),
 ) -> Result<Answer> {
     let g = Gateway::open(false)?;
-    let m = inference::models(&g)
-        .await?
-        .into_iter()
-        .find(|m| m.id == MODEL)
-        .context("ergo-1.0 unavailable")?;
-    converse(
-        &g, &m, doc, checked, context, question, log, delta, path, &stage,
-    )
-    .await
+    crate::backend::ready(&g, true)?;
+    let m = inference::preferred(&g).await?;
+    converse(&g, &m, doc, question, log, delta, path, &stage).await
 }
 
 // @arch node: The tool loop: up to 24 rounds that change only the working copy
@@ -531,9 +608,7 @@ async fn converse(
     g: &Gateway,
     m: &Model,
     mut doc: Document,
-    checked: Option<bool>,
-    context: String,
-    question: String,
+    question: Question,
     log: impl Fn(String),
     delta: impl Fn(&str),
     path: &Path,
@@ -543,8 +618,9 @@ async fn converse(
         path,
         model: m,
         stage,
-        context: &context,
+        context: &question.history,
     };
+    let checked = question.checked;
     doc.sync();
     let mut active = doc.clone();
     active.retain_active_bindings();
@@ -553,9 +629,18 @@ async fn converse(
         Some(false) => "failed",
         None => "unchecked",
     };
-    let data = json!({"intent":doc.spec,"lean":doc.lean,"lean_status":status,
+    let mut proposals = question.proposals;
+    proposals.retain(|p| p.range(&doc.spec).is_some());
+    // Positions only mean something in the text that was checked.
+    let failure = question.failure.filter(|_| checked != Some(true));
+    let failures = match (&failure, checked) {
+        (Some(output), Some(false)) => json!(impact::failures(&doc, output)),
+        (Some(output), _) => json!({"before_the_latest_edits":tools::clip(output.clone())}),
+        _ => json!([]),
+    };
+    let data = json!({"intent":doc.spec,"lean":doc.lean,"lean_status":status,"failures":failures,
         "declarations":impact::outline(&doc),"bindings":active.bindings,
-        "workflow":doc.workflow_status(),"goals":doc.rows(),"next":doc.guidance(),"history":context,"question":question});
+        "workflow":doc.workflow_status(),"goals":doc.rows(),"next":doc.guidance(),"offered":proposals,"history":question.history,"question":commands::expand(&question.text)});
     let mut messages = vec![
         json!({"role":"system","content":format!("{}\n{}",include_str!("chat.txt"),crate::nix::PROMPT)}),
         json!({"role":"user","content":data.to_string()}),
@@ -564,8 +649,11 @@ async fn converse(
         original: doc.clone(),
         doc,
         checked,
+        failure: failure.filter(|_| checked == Some(false)),
+        proposals,
     };
-    // @arch step spec-chat 30: loop until Ergo answers without tools, at most 24 tool rounds
+    let mut small_steps = false;
+    // @arch step spec-chat 30: loop until the agent answers without tools, at most 24 tool rounds
     for round in 0..=ROUNDS {
         let mut body = json!({"model":m.id,"max_tokens":m.max_output,"stream":true,
             "stream_options":{"include_usage":true},"messages":messages});
@@ -580,9 +668,20 @@ async fn converse(
         }
         // @arch step spec-chat 50: inference --> spec::workspace: text, or tool calls
         let text = match result {
+            Err(e) if e.is::<inference::OutputLimit>() && !small_steps && round < ROUNDS => {
+                small_steps = true;
+                log("Output limit · retrying in smaller steps".into());
+                messages[0]["content"] = json!(format!(
+                    "{}\n{}\n{}",
+                    include_str!("chat.txt"),
+                    crate::nix::PROMPT,
+                    inference::SMALL_STEP
+                ));
+                continue;
+            }
             Ok(r) if !r.calls.is_empty() && round < ROUNDS => {
                 if !r.text.trim().is_empty() {
-                    log(format!("Ergo\n{}", r.text));
+                    log(signed(question.agent, &r.text));
                 }
                 let calls: Vec<_> = r
                     .calls
@@ -624,9 +723,11 @@ async fn converse(
         };
         // @arch step spec-chat 70: end
         // @arch step spec-chat 80: spec::workspace --> spec::view: Answer with text, document, verdict and links to review
+        w.proposals.retain(|p| p.range(&w.doc.spec).is_some());
         return Ok(Answer {
+            proposals: w.proposals,
             text,
-            review: w.review(),
+            review: impact::review(&w.original, &w.doc, None),
             checked: w.checked,
             doc: w.doc,
         });
@@ -649,6 +750,8 @@ mod tests {
             original: doc.clone(),
             doc,
             checked: Some(false),
+            failure: None,
+            proposals: vec![],
         }
     }
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -760,9 +863,14 @@ mod tests {
             &g,
             &m,
             w.doc,
-            w.checked,
-            String::new(),
-            "fix it".into(),
+            Question {
+                text: "fix it".into(),
+                history: String::new(),
+                checked: w.checked,
+                failure: w.failure,
+                proposals: w.proposals,
+                agent: "Test",
+            },
             |s| logs.lock().unwrap().push(s),
             |_| {},
             &dir.path().join("test.spec.json"),
@@ -779,6 +887,195 @@ mod tests {
     }
     fn say(text: &str) -> Value {
         json!({"choices":[{"delta":{"content":text},"finish_reason":"stop"}]})
+    }
+
+    fn limited() -> Value {
+        json!({"choices":[{"delta":{"content":"truncated garbage"},"finish_reason":"length"}]})
+    }
+
+    fn input(request: &Value) -> Value {
+        serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn limited_property_list_keeps_unicode_and_original_order() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.spec = "return π\nprint ε".into();
+        let (answer, seen, _) = scripted(
+            w,
+            vec![
+                call("workflow_refine", json!({})),
+                limited(),
+                say(r#"[{"phrase":"π","question":"Which precision?","property":"return π"}]"#),
+                say(r#"[{"phrase":"ε","question":"What tolerance?","property":"print ε"}]"#),
+                say(r#"{"review":"Open questions","bindings":[]}"#),
+                say("Reviewed."),
+            ],
+        )
+        .await?;
+        assert_eq!(input(&seen[2])["focus"], "return π");
+        assert_eq!(input(&seen[3])["focus"], "print ε");
+        assert_eq!(input(&seen[3])["completed"][0]["phrase"], "π");
+        assert_eq!(answer.doc.progress.goals[1].phrase, "ε");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn repeated_truncation_stops_at_the_worker_budget() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.spec = "bounded task\n".repeat(1024);
+        let mut replies = vec![call("workflow_refine", json!({}))];
+        replies.extend(vec![limited(); 9]);
+        replies.push(say("Stopped."));
+        let (a, seen, _) = scripted(w, replies).await?;
+        assert_eq!(seen.len(), 11);
+        assert!(a
+            .doc
+            .workflow
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("after 8 requests"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn truncated_review_splits_only_the_unfinished_phrases() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.spec = "zero one two".into();
+        let plan = json!([
+            {"phrase":"zero","theorem":"is_zero","property":"returns zero"},
+            {"phrase":"one","theorem":"is_one","property":"returns one"},
+            {"phrase":"two","theorem":"is_two","property":"returns two"}
+        ]);
+        let bind = |phrase: &str, n: usize| {
+            say(&json!({"review":phrase,"bindings":[
+                {"phrase":phrase,"lean":format!("def {phrase} := {n}")}
+            ]})
+            .to_string())
+        };
+        let (a, seen, _) = scripted(
+            w,
+            vec![
+                call("workflow_refine", json!({})),
+                say(&plan.to_string()),
+                limited(),
+                bind("zero", 0),
+                limited(),
+                bind("one", 1),
+                bind("two", 2),
+                say("Reviewed."),
+            ],
+        )
+        .await?;
+        for (idx, phrases) in [
+            (3, json!(["zero"])),
+            (4, json!(["one", "two"])),
+            (5, json!(["one"])),
+            (6, json!(["two"])),
+        ] {
+            assert_eq!(input(&seen[idx])["unbound"], phrases);
+            assert_eq!(seen[idx]["messages"].as_array().unwrap().len(), 2);
+            assert!(seen[idx].get("tools").is_none());
+            assert!(!seen[idx].to_string().contains("truncated garbage"));
+        }
+        assert_eq!(a.doc.bindings.len(), 3);
+        assert_eq!(a.doc.lean.matches("def zero").count(), 1);
+        assert!(a.doc.lean.starts_with("def code := 0"));
+        assert_eq!(a.checked, Some(true));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn split_program_and_fresh_proof_workers_produce_one_checked_result() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.lean.clear();
+        let core = "def code := 0 -- @spec 0 status";
+        let (a, seen, _) = scripted(
+            w,
+            vec![
+                call("workflow_refine", json!({})),
+                limited(),
+                say(core),
+                say("def main : IO Unit := IO.println code -- @spec exit"),
+                limited(),
+                say("Use reflexivity."),
+                say("theorem zero_status : code = 0 := by -- @spec 0 status\n  rfl"),
+                say("Checked."),
+            ],
+        )
+        .await?;
+        assert_eq!(input(&seen[3])["core"], core);
+        assert_eq!(input(&seen[6])["strategy"], "Use reflexivity.");
+        assert!(input(&seen[6]).get("history").is_none());
+        assert_eq!(a.doc.rows()[0].state, progress::State::Checked);
+        assert!(a.doc.lean.contains("def main"));
+        assert!(!a.doc.lean.contains("garbage"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_second_half_does_not_commit_the_first() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.spec = "one two".into();
+        w.doc.lean = "def a := 0 -- @spec zero\ndef b := 3 -- @spec three".into();
+        let old = w.doc.lean.clone();
+        let (a, seen, _) = scripted(
+            w,
+            vec![
+                call("workflow_refine", json!({})),
+                say(r#"[{"phrase":"one","property":"one","theorem":"first"}]"#),
+                limited(),
+                say(r#"{"1":"def a := 1 -- @spec one"}"#),
+                limited(),
+                say("Use a literal"),
+                limited(),
+                say("Stopped."),
+            ],
+        )
+        .await?;
+        assert_eq!(a.doc.lean, old);
+        assert_eq!(input(&seen[3])["stale_lines"], json!([1]));
+        assert_eq!(input(&seen[4])["stale_lines"], json!([2]));
+        assert!(a
+            .doc
+            .workflow
+            .unwrap()
+            .error
+            .unwrap()
+            .contains("output limit"));
+        assert_eq!(seen.len(), 8);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn chat_keeps_finished_edits_and_never_executes_truncated_calls() -> Result<()> {
+        let mut cut = call(
+            "lean_edit",
+            json!({"edits":[{"old":"code","new":"discard"}]}),
+        );
+        cut["choices"][0]["finish_reason"] = json!("length");
+        let (a, seen, _) = run(vec![
+            call(
+                "lean_edit",
+                json!({"edits":[{"old":"decideq","new":"rfl"}]}),
+            ),
+            cut,
+            say("Done."),
+        ])
+        .await?;
+        assert_eq!(seen.len(), 3);
+        assert!(seen[2]["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains(inference::SMALL_STEP));
+        assert_eq!(seen[1]["messages"][1], seen[2]["messages"][1]);
+        assert!(!seen[2]["messages"][2].to_string().contains("discard"));
+        assert!(a.doc.lean.contains("rfl") && !a.doc.lean.contains("discard"));
+        assert!(run(vec![limited(), limited(), say("unreachable")])
+            .await
+            .is_err());
+        Ok(())
     }
 
     #[tokio::test]
@@ -900,6 +1197,190 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refine_repairs_its_own_proof_from_the_located_failure() -> Result<()> {
+        let bad = "theorem zero_status : code = 0 := by -- @spec 0 status\n  decideq";
+        let refine = || call("workflow_refine", json!({"theorem":"zero_status"}));
+        let (a, seen, _) = scripted(
+            ready()?,
+            vec![
+                refine(),
+                say(bad),
+                say(&bad.replace("decideq", "rfl")),
+                say("Checked."),
+            ],
+        )
+        .await?;
+        let repair = input(&seen[2]);
+        assert_eq!(repair["attempt"], bad);
+        assert_eq!(repair["failures"][0]["declaration"], "zero_status");
+        assert_eq!(repair["failures"][0]["intent"], json!(["0 status"]));
+        assert!(!repair["lean"].as_str().unwrap().contains("theorem"));
+        assert_eq!(a.doc.rows()[0].state, progress::State::Checked);
+        assert_eq!(
+            (a.checked, a.doc.lean.matches("theorem").count()),
+            (Some(true), 1)
+        );
+
+        // A property that turns out false gives the working program back, with the reason.
+        let (a, _, _) = scripted(
+            ready()?,
+            vec![
+                refine(),
+                say(bad),
+                say("OPEN fails for code = 1\nREWORD return the given code\nSEE def code\nSHOWS it is fixed"),
+                say("Open."),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            (a.checked, a.doc.lean.as_str()),
+            (Some(true), "def code := 0")
+        );
+        assert_eq!(a.doc.progress.blockers["zero_status"], "fails for code = 1");
+        let issue = &a.doc.issues()[0];
+        assert_eq!(issue.wordings, ["return the given code"]);
+        assert_eq!(issue.note, Some((0, "it is fixed".into())));
+
+        // It stops after two repairs and leaves the last attempt to the author.
+        let (a, seen, _) = scripted(
+            ready()?,
+            vec![refine(), say(bad), say(bad), say(bad), say("Stuck.")],
+        )
+        .await?;
+        assert_eq!((a.checked, seen.len()), (Some(false), 5));
+        assert!(a.doc.lean.contains("decideq"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_agent_sees_failures_and_proposes_without_editing_the_intent() -> Result<()> {
+        let mut w = workspace();
+        w.failure = Some("Lean failed\n3:2: error: unknown tactic".into());
+        let offer = |old: &str, new: &str| {
+            let args = json!({"old":old,"new":new,"reason":"Some runs get bad input"});
+            call("intent_propose", args)
+        };
+        let (a, seen, logs) = scripted(
+            w,
+            vec![
+                offer("missing", "x"),
+                offer("∀ runs", "∀ valid runs"),
+                call(
+                    "lean_edit",
+                    json!({"edits":[{"old":"decideq","new":"decideq -- again"}]}),
+                ),
+                say("Please decide."),
+            ],
+        )
+        .await?;
+        let asked = input(&seen[0]);
+        assert_eq!(asked["failures"][0]["declaration"], "ok");
+        assert_eq!(asked["failures"][0]["source"], "  decideq");
+        let told = |n: usize, m: usize| seen[n]["messages"][m]["content"].as_str().unwrap();
+        assert!(told(1, 3).contains("exactly once"), "{}", told(1, 3));
+        assert!(told(2, 5).contains("has not changed"), "{}", told(2, 5));
+        assert!(
+            told(3, 7).contains("0 fixed, 0 new, 1 left"),
+            "{}",
+            told(3, 7)
+        );
+        assert_eq!(a.doc.spec, "∀ runs, exit with 0 status");
+        assert_eq!(a.proposals.len(), 1);
+        assert_eq!(a.proposals[0].range(&a.doc.spec), Some(0..6));
+        assert!(logs.iter().any(|s| s.contains("“∀ runs” → “∀ valid runs”")));
+
+        // After an edit by hand the old positions are not presented as current.
+        let mut w = workspace();
+        w.checked = None;
+        w.failure = Some("Lean failed\n9:9: error: gone".into());
+        let (_, seen, _) = scripted(w, vec![say("Hm.")]).await?;
+        let asked = input(&seen[0]);
+        assert!(asked["failures"]["before_the_latest_edits"].is_string());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn appended_intent_binds_new_terms_then_resumes_proofs() -> Result<()> {
+        let mut w = ready()?;
+        w.doc.spec = "Write a fair coin toss".into();
+        w.doc.lean =
+            "def toss (bit : Bool) := bit -- @spec fair coin toss\ndef sampleSize := 1000".into();
+        w.doc.sync();
+        let old = w.doc.clone();
+        let plan = json!([
+            {"phrase":"after 1000 flips","property":"sample size","question":"Are tosses independent?"},
+            {"phrase":"50% of the flips are head","property":"expected proportion","theorem":"expected_half"},
+            {"phrase":"± ε","property":"tolerance","question":"Which probability bound?"}
+        ]);
+        let review = json!({"review":"A sample need not be balanced.","bindings":[
+            {"phrase":"after 1000 flips","line":2},
+            {"phrase":"50% of the flips are head","lean":"def balanced (heads : Nat) : Prop := 2 * heads = sampleSize"},
+            {"phrase":"± ε","lean":"def within (heads ε : Nat) : Prop :=\n  heads ≤ sampleSize / 2 + ε ∧ sampleSize / 2 ≤ heads + ε"}
+        ]});
+        let (answer, seen, _) = scripted(w, vec![
+            call("intent_edit",json!({"edits":[{"old":"coin toss","new":"coin toss and prove that after 1000 flips, 50% of the flips are head ± ε"}]})),
+            call("workflow_refine",json!({})),
+            say(&plan.to_string()),
+            say(&review.to_string()),
+            call("workflow_refine",json!({})),
+            say("OPEN Need a probability model."),
+            say("Reviewed."),
+        ]).await?;
+        let request: Value =
+            serde_json::from_str(seen[3]["messages"][1]["content"].as_str().unwrap())?;
+        assert_eq!(
+            request["unbound"],
+            json!(["after 1000 flips", "50% of the flips are head", "± ε"])
+        );
+        assert!(answer.doc.lean.starts_with(&old.lean));
+        assert!(answer.doc.bindings.contains(&old.bindings[0]));
+        for (phrase, name) in [
+            ("after 1000 flips", "sampleSize"),
+            ("50% of the flips are head", "balanced"),
+            ("± ε", "within"),
+        ] {
+            assert!(answer
+                .doc
+                .bindings
+                .iter()
+                .any(|b| b.exact == phrase && b.declaration == name && b.line.is_some()));
+        }
+        assert_eq!(answer.doc.lean.matches("def balanced").count(), 1);
+        assert_eq!(answer.checked, Some(true));
+        assert_eq!(answer.doc.rows()[1].state, progress::State::Blocked);
+        assert_eq!(answer.doc.rows()[2].state, progress::State::Clarify);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn saved_prose_review_gets_a_binding_pass_even_after_a_failed_check() -> Result<()> {
+        let mut w = ready()?;
+        let mut saved = json!(w.doc);
+        saved["progress"]["inspection"] = json!(["older source", "No binding yet."]);
+        w.doc = serde_json::from_value(saved)?;
+        w.doc.progress.record(&w.doc.lean, Some(false), vec![]);
+        w.checked = Some(false);
+        let (a, _, _) = scripted(
+            w,
+            vec![
+                call("workflow_refine", json!({})),
+                say(r#"{"review":"Bad line","bindings":[{"phrase":"0 status","line":999}]}"#),
+                say(r#"{"review":"Proof open.","bindings":[{"phrase":"0 status","line":1}]}"#),
+                say("Reviewed."),
+            ],
+        )
+        .await?;
+        assert!(!a.doc.progress.needs_binding_review());
+        assert!(a
+            .doc
+            .bindings
+            .iter()
+            .any(|b| b.exact == "0 status" && b.line == Some(1)));
+        assert_eq!(a.doc.rows()[0].state, progress::State::Open);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn changed_requirement_replaces_only_stale_lean_before_inspection() -> Result<()> {
         let mut w = ready()?;
         w.doc.lean = "def code := 0 -- @spec 0 status\ntheorem zero_status : code = 0 := by -- @spec 0 status\n  decideq\ndef main := IO.println code -- @spec exit".into();
@@ -917,7 +1398,7 @@ mod tests {
                 call("workflow_refine", json!({})),
                 say(r#"[{"phrase":"1 status","theorem":"one_status","property":"returns one"}]"#),
                 say(r#"{"1":"def code := 1 -- @spec 1 status","2":""}"#),
-                say("Returns one, proof open."),
+                say(r#"{"review":"Returns one, proof open.","bindings":[]}"#),
                 say("Reviewed."),
             ],
         )
@@ -950,7 +1431,7 @@ mod tests {
             call("workflow_status",json!({})),
             call("workflow_reinspect",json!({})),
             say(r#"[{"phrase":"0 status","theorem":"zero_status","property":"zero on valid runs"}]"#),
-            say("The definition always returns zero."),
+            say(r#"{"review":"The definition always returns zero.","bindings":[]}"#),
             say("Reviewed.")
         ]).await?;
         let stale: Value =

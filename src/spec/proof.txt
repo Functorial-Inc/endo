@@ -13,6 +13,19 @@ The checker may know extra Mathlib names. Avoid those. For evenness use
 ∃ k : Nat, x = k + k. Prefer rfl, simp, decide and omega.
 Keep the proof short. If it needs a substantial auxiliary lemma, return
 OPEN and state the first missing lemma precisely so the author can review it.
+If attempt is present, it is your previous theorem and failures are what Lean
+said about the file that contains it. Repair that proof. Keep its statement
+unless a failure shows that the statement itself is wrong. If the failures show
+that the property is false for this program, return OPEN and the counterexample.
 For a finite computation in a large expression, prove the Boolean result
 once with decide +kernel. Unfold only the outer definitions, rewrite with
 the lemma and use rfl. Avoid broad simp or reducing large strings.
+After the blocker, when a change to the intent would unblock it, add one to
+three lines of the form REWORD followed by text that can replace the exact
+phrase in its sentence. Each must be true of this program and provable as a
+theorem about it, say plainly what is promised, and be no stronger than the
+evidence. Offer different choices, not paraphrases. Do not hide a
+counterexample. If no honest wording exists, offer none. When one line of the
+Lean source shows the problem, also add a line SEE followed by text copied
+exactly from it that occurs only once in the source, then a line SHOWS followed
+by what it shows in at most twelve words.

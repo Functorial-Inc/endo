@@ -15,10 +15,10 @@ Annotated functions, the modules that call them and what they reach. A dashed ar
 flowchart LR
   agent["agent"]:::core
   ext_worktree(["Working directory"]):::external
-  lean__check["lean::check"]:::remote
+  lean__check["lean::check"]:::core
   mention["mention"]:::local
-  nix__check["nix::check"]:::remote
-  nix__definition["nix::definition"]:::remote
+  nix__check["nix::check"]:::core
+  nix__definition["nix::definition"]:::core
   shell__run["shell::run"]:::local
   tools__call["call"]:::local
   tools__definitions["definitions"]:::local
@@ -40,7 +40,6 @@ flowchart LR
   tools__read -.-> ext_worktree
   tools__save -.-> ext_worktree
   classDef core stroke:#1d6b45,stroke-width:2px
-  classDef remote stroke:#c4742b,stroke-width:2px
   classDef local stroke:#8a5a00,stroke-width:2px
   classDef external stroke:#7b7f8c,stroke-width:2px
 ```

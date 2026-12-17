@@ -2,10 +2,12 @@
 mod accounting;
 mod agent;
 mod auth;
+mod backend;
 mod build;
 mod inference;
 mod kernel;
 mod lean;
+mod memory;
 mod mention;
 mod nix;
 mod repl;
@@ -22,23 +24,72 @@ use anyhow::{ensure, Result};
 use auth::Gateway;
 use clap::{Args, Parser, Subcommand};
 use std::io::{self, IsTerminal, Read, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Endo · a Lean 4 agent. Run without arguments to open the spec editor."
+    about = "Endo · a Lean 4 agent. Run without arguments to open the spec editor.",
+    args_conflicts_with_subcommands = true,
+    override_usage = "endo [OPTIONS] [FILE.spec.json]\n       endo <COMMAND>"
 )]
 struct Cli {
     #[arg(long, hide = true)]
     resume: Option<String>,
+    #[command(flatten)]
+    spec: Spec,
     #[command(subcommand)]
     command: Option<Command>,
 }
 
+// @arch node: The spec to open, and what to do with it instead of editing it
+#[derive(Args, Default)]
+struct Spec {
+    /// A specification to open in the editor. A new draft when omitted, or endo.spec.json with
+    /// --sync, --export, --build or --lower
+    #[arg(value_name = "FILE.spec.json", value_parser = spec_file)]
+    file: Option<PathBuf>,
+    /// Refine a document from stdin and print a JSON report
+    #[arg(long, conflicts_with = "file")]
+    batch: bool,
+    /// Write the current intent-to-Lean links into the file and exit
+    #[arg(long, conflicts_with = "batch")]
+    sync: bool,
+    /// Check the saved program and its linked theorems and create a new Lean source file
+    #[arg(long, conflicts_with_all = ["batch", "sync"], value_name = "MAIN.lean")]
+    export: Option<PathBuf>,
+    /// Audit and build a reviewed standalone Lean CLI locally for this machine
+    #[arg(long, conflicts_with_all = ["batch", "sync", "export"])]
+    build: bool,
+    /// Lower reviewed Lean definitions to C using the local Lean compiler
+    #[arg(long, conflicts_with_all = ["batch", "sync", "export", "build"])]
+    lower: bool,
+}
+
+// A misspelled command must not open an editor on a new file of that name.
+fn spec_file(s: &str) -> Result<PathBuf, String> {
+    if s.ends_with(".spec.json") {
+        Ok(s.into())
+    } else {
+        Err("not a command, and not a .spec.json file. Run endo --help for the commands".into())
+    }
+}
+
+impl Spec {
+    fn requested(&self) -> bool {
+        self.file.is_some()
+            || self.batch
+            || self.sync
+            || self.export.is_some()
+            || self.build
+            || self.lower
+    }
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Run a nixpkgs tool in Endo’s private Linux chroot store
+    /// Run a tool from the pinned nixpkgs, with the Nix installed here or a private one on Linux
     Package {
         package: String,
         #[arg(last = true)]
@@ -46,23 +97,14 @@ enum Command {
     },
     /// Open the standalone agent chat
     Agent,
-    /// Refine intent into executable Lean and check individual properties
-    Spec {
-        file: Option<std::path::PathBuf>,
-        #[arg(long, conflicts_with = "file")]
-        batch: bool,
-        /// Write the current intent-to-Lean links into the file and exit
-        #[arg(long, conflicts_with = "batch")]
-        sync: bool,
-        /// Check the saved program and its linked theorems and create a new Lean source file
-        #[arg(long,conflicts_with_all=["batch","sync"],value_name="MAIN.lean")]
-        export: Option<std::path::PathBuf>,
-        /// Audit and build a reviewed standalone Lean CLI locally for this machine
-        #[arg(long,conflicts_with_all=["batch","sync","export"])]
-        build: bool,
-        /// Lower reviewed Lean definitions to C using the local Lean compiler
-        #[arg(long,conflicts_with_all=["batch","sync","export","build"])]
-        lower: bool,
+    /// Choose what answers model calls and where Lean runs
+    Setup {
+        /// Skip the dialog: functorial, claude or codex
+        #[arg(long, value_name = "PROVIDER")]
+        inference: Option<String>,
+        /// Skip the dialog: functorial or local. Local downloads Lean and Mathlib now
+        #[arg(long, value_name = "PLACE")]
+        lean: Option<String>,
     },
     /// Ask once. Reads stdin if no prompt is given
     Run { prompt: Vec<String> },
@@ -210,20 +252,45 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
+async fn open_spec(s: Spec) -> Result<()> {
+    spec::run(s.file, s.batch, s.sync, s.export, s.build, s.lower).await
+}
+
+// @arch node: Choose providers in a dialog, or from flags without a terminal
+async fn setup(inference: Option<String>, lean: Option<String>) -> Result<()> {
+    if inference.is_none() && lean.is_none() {
+        ensure!(
+            io::stdin().is_terminal() && io::stdout().is_terminal(),
+            "without a terminal, use --inference and --lean"
+        );
+        println!("{}", tui::setup::run().await?);
+        return Ok(());
+    }
+    let choice = backend::choose(inference.as_deref(), lean.as_deref())?;
+    backend::save(choice)?;
+    println!(
+        "Saved. Models: {}. Lean: {}.",
+        choice.inference.name(),
+        choice.lean.name()
+    );
+    if choice.lean == backend::Lean::Local {
+        let dir = lean::local::prepare().await?;
+        println!("Lean and Mathlib are ready in {}", dir.display());
+    }
+    if choice.account() && !Gateway::open(false)?.signed_in()? {
+        println!("Run `endo auth login` to sign in to Functorial.");
+    }
+    Ok(())
+}
+
 // @arch node: Dispatch Spec editing, checking, native builds and export with the same document format
 // @arch external user: Person · Types in the terminal, or pipes text into Endo
 // @arch io user: Arguments and stdin in, the answer on stdout and progress on stderr
 async fn run_once(cli: Cli) -> Result<()> {
     match cli.command {
         Some(Command::Package { package, args }) => toolchain::package(package, args).await,
-        Some(Command::Spec {
-            file,
-            batch,
-            sync,
-            export,
-            build,
-            lower,
-        }) => spec::run(file, batch, sync, export, build, lower).await,
+        Some(Command::Setup { inference, lean }) => setup(inference, lean).await,
+        None if cli.spec.requested() => open_spec(cli.spec).await,
         Some(Command::Auth(cmd)) => match cmd {
             Auth::Login {
                 staging,
@@ -236,7 +303,7 @@ async fn run_once(cli: Cli) -> Result<()> {
                         println!("Open this address to sign in\n{url}")
                     })
                     .await?;
-                println!("{message}");
+                println!("{}", tui::setup::switched(&message));
                 Ok(())
             }
             Auth::Status => Gateway::open(false)?.status().await,
@@ -252,7 +319,7 @@ async fn run_once(cli: Cli) -> Result<()> {
             Ok(())
         }
         None if cli.resume.is_none() && io::stdin().is_terminal() && io::stdout().is_terminal() => {
-            spec::run(None, false, false, None, false, false).await
+            open_spec(Spec::default()).await
         }
         None | Some(Command::Agent) if io::stdin().is_terminal() && io::stdout().is_terminal() => {
             tui::run(Agent::new()?, cli.resume).await
@@ -311,6 +378,9 @@ fn failed(e: anyhow::Error) -> ExitCode {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Err(e) = backend::validate() {
+        return failed(e);
+    }
     // Ctrl-C in the REPL stops the running input, and the REPL ends its session itself.
     let repl = matches!(
         cli.command,
@@ -329,4 +399,35 @@ async fn main() -> ExitCode {
     };
     auth::finish_refresh().await;
     exit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_spec_file_opens_without_a_subcommand_and_a_typo_does_not() {
+        let parse = |args: &[&str]| Cli::try_parse_from([&["endo"], args].concat());
+        let cli = parse(&["dir/filename.spec.json"]).unwrap();
+        assert!(cli.command.is_none() && cli.spec.requested());
+        assert_eq!(
+            cli.spec.file.unwrap(),
+            PathBuf::from("dir/filename.spec.json")
+        );
+        assert!(parse(&["a.spec.json", "--build"]).unwrap().spec.build);
+        assert!(parse(&["--batch"]).unwrap().spec.batch);
+        assert!(!parse(&[]).unwrap().spec.requested());
+        assert!(matches!(
+            parse(&["agent"]).unwrap().command,
+            Some(Command::Agent)
+        ));
+        for bad in [
+            &["spec"][..],
+            &["lena"],
+            &["a.spec.json", "--batch"],
+            &["a.spec.json", "agent"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
 }

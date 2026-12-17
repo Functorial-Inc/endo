@@ -1,8 +1,11 @@
-// @arch module remote: Check one Lean file on the cluster and read its diagnostics
-//! Both the agent and `endo lean` send a complete file to Functorial.
+// @arch module core: Check one Lean file, here or on the cluster, and read its diagnostics
+//! Both the agent and `endo lean` check a complete file. `backend.rs` says where.
 //! `endo lean repl` keeps a session instead (`session.rs`, `repl.rs`), and `endo lean build`
 //! builds a whole Lake project on the cluster (`build.rs`).
+pub mod local;
+
 use crate::auth::{checked, clean, read_capped, retry_after, Gateway};
+use crate::backend::{self, Lean};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::json;
@@ -20,13 +23,25 @@ pub fn env_key(flag: Option<String>) -> String {
         .unwrap_or_else(|| DEFAULT_ENV.into())
 }
 
+// @arch node: The label that ties evidence to the environment that produced it
+/// A verdict from this machine does not count as one from the cluster, or the reverse.
+pub fn environment() -> String {
+    match backend::current().lean {
+        Lean::Local => local::ENV.into(),
+        Lean::Functorial => env_key(None),
+    }
+}
+
 // @arch node: Compile one file. A failure or a `sorry` is an error
 // @arch sequence lean-check: Checking one Lean file
 pub async fn check(id: &Gateway, code: &str) -> Result<String> {
     ensure!(!code.trim().is_empty(), "empty Lean input");
-    let output = tokio::time::timeout(Duration::from_secs(130), evaluate(id, code))
-        .await
-        .context("Lean timed out")??;
+    let output = match backend::current().lean {
+        Lean::Local => local::check(code).await?,
+        Lean::Functorial => tokio::time::timeout(Duration::from_secs(130), evaluate(id, code))
+            .await
+            .context("Lean timed out")??,
+    };
     Ok(if output.is_empty() {
         "Lean compiled successfully.".into()
     } else {
@@ -75,9 +90,28 @@ struct Message {
     text: String,
 }
 
-// @arch node: Distinguish a remote memory stop from an error in the Lean source
+// @arch node: Distinguish running out of memory from an error in the Lean source
 #[derive(Debug)]
 pub struct MemoryStop(pub String);
+
+/// The last time this machine ran out, until a screen shows it.
+static STOPPED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+impl MemoryStop {
+    // @arch node: Explain a local memory stop, and leave it for the screen to offer Functorial
+    pub fn local(reason: String) -> Self {
+        *STOPPED.lock().unwrap() = Some(reason.clone());
+        Self(format!(
+            "{reason} There is no verdict on the code. Check smaller declarations separately, \
+             or run `endo auth login` to check Lean on Functorial's servers."
+        ))
+    }
+
+    // @arch node: Take the memory stop that no screen has shown yet
+    pub fn take() -> Option<String> {
+        STOPPED.lock().unwrap().take()
+    }
+}
 impl std::fmt::Display for MemoryStop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Lean ended early (memory)\n{}", self.0)
@@ -85,9 +119,12 @@ impl std::fmt::Display for MemoryStop {
 }
 impl std::error::Error for MemoryStop {}
 
-// @arch node: Render diagnostics and retain the worker's memory stop as a typed error
 fn diagnostics(body: &str) -> Result<String> {
-    let report: Report = serde_json::from_str(body).context("invalid Lean response")?;
+    render(serde_json::from_str(body).context("invalid Lean response")?)
+}
+
+// @arch node: Render diagnostics and retain the worker's memory stop as a typed error
+fn render(report: Report) -> Result<String> {
     let mut failed = report.failed;
     let mut lines = Vec::new();
     for m in report.messages {

@@ -10,7 +10,7 @@ README.md describes what Endo does. This file describes how to keep its architec
 
 It is built in one direction. Change the first stage that is wrong and let the rest follow.
 
-1. `// @arch` comments in `src/**/*.rs` and `services/nix/main.rs` say what the code is for and what it talks to.
+1. `// @arch` comments in `src/**/*.rs` say what the code is for and what it talks to.
 2. `docs/architecture/**/*.md` is generated from them, with prose written by hand around the generated blocks.
 3. `docs/architecture.html` is compiled from those pages. Never edit it.
 

@@ -158,6 +158,55 @@ pub(super) fn outline(doc: &Document) -> Value {
         .collect()
 }
 
+// @arch node: Tie each Lean failure to its declaration, its source line and the phrases it serves
+/// `output` is a failed check of exactly this document. The first entries matter most: a later
+/// declaration often fails only because it uses an earlier one, which `after` names.
+pub(super) fn failures(doc: &Document, output: &str) -> Vec<Value> {
+    const SHOWN: usize = 8;
+    let ds = doc.declarations();
+    let lines: Vec<_> = doc.lean.split('\n').collect();
+    let code = code(&doc.lean);
+    let bodies: Vec<_> = code.split('\n').collect();
+    let mut broken: Vec<&Decl> = vec![];
+    let all = lean::failures(output);
+    let mut out: Vec<Value> = all
+        .iter()
+        .take(SHOWN)
+        .map(|(pos, message)| {
+            let message: String = message.chars().take(800).collect();
+            let Some((line, col, _)) = lean::position(&format!("{pos}{message}")) else {
+                return json!({"message":message});
+            };
+            let mut v = json!({"line":line,"col":col,"message":message});
+            if let Some(text) = line.checked_sub(1).and_then(|l| lines.get(l)) {
+                v["source"] = json!(text.trim_end());
+            }
+            let home = ds.iter().find(|d| (d.line + 1..=d.end).contains(&line));
+            if let Some(d) = home {
+                v["declaration"] = json!(d.name);
+                v["starts_at"] = json!(d.line + 1);
+                v["intent"] = json!(phrases(doc, d));
+                let body = bodies[d.line..d.end].join("\n");
+                let used = words(&body);
+                let cause = broken
+                    .iter()
+                    .find(|b| b.line != d.line && used.contains(short(&b.name)));
+                if let Some(cause) = cause {
+                    v["after"] = json!(cause.name);
+                }
+                if !broken.iter().any(|b| b.line == d.line) {
+                    broken.push(d);
+                }
+            }
+            v
+        })
+        .collect();
+    if all.len() > SHOWN {
+        out.push(json!({"more":all.len() - SHOWN}));
+    }
+    out
+}
+
 // @arch node: Compare two documents, and list linked phrases to review
 /// Describe every linked phrase whose Lean meaning, or whose link, changed.
 /// `settled` is a phrase the user has just reinterpreted themselves.
@@ -373,6 +422,24 @@ mod tests {
             "\"--\" ++ r\"\\\" \n'\"' "
         );
         assert_eq!(code("a /- b /- c -/\n d -/ e"), "a  \n  e");
+    }
+
+    #[test]
+    fn failures_name_the_declaration_the_phrase_and_the_first_cause() {
+        let out = "Lean failed\n2:28: error: type mismatch\n  n + 1\n5:2: error: unknown tactic\n99:0: error: gone\n4:0: warning: lint";
+        let v = failures(&doc(&LEAN.replace("run n = n", "step n = n")), out);
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0]["declaration"], "step");
+        assert!(v[0]["message"].as_str().unwrap().contains("n + 1"));
+        assert_eq!(v[1]["intent"], json!(["0 status"]));
+        assert_eq!(
+            (&v[1]["source"], &v[1]["starts_at"]),
+            (&json!("  decideq"), &json!(4))
+        );
+        assert_eq!(v[1]["after"], "step");
+        assert!(v[2].get("declaration").is_none());
+        let many = "1:0: error: x\n".repeat(20);
+        assert_eq!(failures(&doc(LEAN), &many).last().unwrap()["more"], 12);
     }
 
     #[test]

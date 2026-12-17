@@ -3,18 +3,21 @@
 set timeout 5
 set stty_init "rows 26 columns 110"
 log_user 0
-set path target/endo-smoke-[pid].json
+set path target/endo-smoke-[pid].spec.json
 close [open $path {WRONLY CREAT EXCL} 0600]
 set env(ENDO_PROJECTS_DIR) "$path.projects"
 if {[file exists $env(ENDO_PROJECTS_DIR)]} {error "test directory in use"}
 set env(FUNCTORIAL_ID_URL) http://127.0.0.1:1
 set env(ENDO_CREDENTIALS_FILE) [file join $env(ENDO_PROJECTS_DIR) creds.json]
 set env(ENDO_KEYMAP) emacs
+# A choice of providers keeps the first-run dialog closed until the last check.
+set env(ENDO_INFERENCE) functorial
+set env(ENDO_LEAN) functorial
 set failed [catch {
     set env(ENDO_HISTORY) ""
     spawn target/debug/endo
     expect {
-        "spec editor" {}
+        "untitled" {}
         timeout {error "default launch did not show the spec editor"}
         eof {error "default launch failed"}
     }
@@ -31,7 +34,7 @@ set failed [catch {
     expect eof
     if {[lrange [wait] 2 3] ne "0 0"} {error "standalone chat failed"}
     file copy -force examples/double.spec.json $path
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
     expect {
         INTENT {}
         timeout {error "editor did not open"}
@@ -69,19 +72,27 @@ set failed [catch {
     set saved [read $f]
     close $f
     if {![regexp {"spec":\s*"XDouble} $saved]} {error "edit was not saved"}
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
+    # It reopens on the Lean tab, where it was left.
+    expect "INTENT"
+    send -- "\012"
     expect {
         -exact "ask about your spec" {}
         timeout {error "missing chatbox"}
     }
-    send -- "\017"
+    send -- "\010"
     expect {
         "PROJECT HISTORY" {}
         timeout {error "history modal missing"}
     }
-    send -- "\020\016\017\014"
+    send -- "\020\016\033"
+    # Read what was drawn so far, or the arrows in the modal match below.
+    set timeout 1
+    expect "\001"
+    set timeout 5
+    send -- "\014"
     expect {
-        "Join" {}
+        "◀" {}
         timeout {error "split view missing"}
     }
     send -- "\014\012question42\r"
@@ -96,7 +107,7 @@ set failed [catch {
         timeout {error "chat editor did not exit"}
     }
     if {[lrange [wait] 2 3] ne "0 0"} {error "chat editor failed"}
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
     expect {
         "question42" {}
         timeout {error "reopening lost the question"}
@@ -108,7 +119,7 @@ set failed [catch {
     set f [open $path w]
     puts $f {{"spec":"Always return exit code 0","lean":"def status := 0"}}
     close $f
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
     expect {
         "SUGGESTIONS" {}
         timeout {error "missing suggestions"}
@@ -129,7 +140,7 @@ set failed [catch {
     set f [open $path w]
     puts $f {{"spec":"Always double","lean":"def twice := 2 -- @spec double"}}
     close $f
-    exec target/debug/endo spec $path --sync
+    exec target/debug/endo $path --sync
     set f [open $path]
     set saved [read $f]
     close $f
@@ -139,22 +150,22 @@ set failed [catch {
     set f [open $path w]
     puts $f {{"spec":"exit with 0 status","lean":"def a := 0 -- @spec 0 status"}}
     close $f
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
     expect "INTENT"
-    # Type over the 0 in the intent. The comment in Lean follows.
+    # Type over the 0 in the intent. The link in Lean waits for a review.
     send -- "\001[string repeat \006 10]\033\[3~1\023\021"
     expect eof
     if {[lrange [wait] 2 3] ne "0 0"} {error "rewording failed"}
     set f [open $path]
     set saved [read $f]
     close $f
-    if {![regexp {"spec":\s*"exit with 1 status"} $saved] || ![regexp {@spec 1 status} $saved] || ![regexp {"exact":\s*"1 status"} $saved]} {
-        error "the comment did not follow the intent"
+    if {![regexp {"spec":\s*"exit with 1 status"} $saved] || ![regexp {@spec 0 status} $saved] || ![regexp {"review":\s*true} $saved]} {
+        error "the reworded link was not flagged for review"
     }
     set f [open $path w]
     puts $f {{"spec":"one two three","lean":""}}
     close $f
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
     expect "INTENT"
     send -- "\033f\033f\033bX\023\021"
     expect eof
@@ -169,7 +180,7 @@ set failed [catch {
     set f [open "$env(HOME)/.endo/keymap" w]
     puts $f "vim"
     close $f
-    spawn target/debug/endo spec $path
+    spawn target/debug/endo $path
     expect {
         "INSERT" {}
         timeout {error "Vim config not loaded"}
@@ -186,10 +197,82 @@ set failed [catch {
     set saved [read $f]
     close $f
     if {![regexp {"spec":\s*"one TWO three"} $saved]} {error "wrong Vim edit"}
-    puts "Terminal links, folds, editing, save, chat, restart, binding, Alt word motions and Vim passed."
+    # Suggestions while typing, a saved /agents choice, and an agent from agents.json.
+    set env(ENDO_KEYMAP) emacs
+    set f [open $path w]
+    puts $f {{"spec":"","lean":""}}
+    close $f
+    set f [open "$env(HOME)/.endo/agents.json" w]
+    puts $f {{"parrot":{"command":["sh","-c","cat >/dev/null; echo squawk"],"about":"A test bird"}}}
+    close $f
+    set f [open "$env(HOME)/.endo/backend.json" w]
+    puts $f {{"inference":"functorial","lean":"local"}}
+    close $f
+    unset env(ENDO_INFERENCE)
+    unset env(ENDO_LEAN)
+    spawn target/debug/endo $path
+    expect "INTENT"
+    send -- "Reverse a l"
+    expect {
+        "Reverse a list" {}
+        timeout {error "typing suggested nothing"}
+    }
+    send -- "\025"
+    expect {
+        "replaces this line" {}
+        timeout {error "Ctrl+U did not pick the suggestion"}
+    }
+    send -- "\t\023\012"
+    # Cut the wrong word, then cut the line and put it back.
+    send -- "/agents wrong\033\177par\001\013\031"
+    expect {
+        "A test bird" {}
+        timeout {error "the agent menu did not open"}
+    }
+    send -- "\r"
+    expect {
+        -re "Agent.*parrot" {}
+        timeout {error "/agents did not switch"}
+    }
+    send -- "hello\r"
+    expect {
+        "squawk" {}
+        timeout {error "the added agent did not answer"}
+    }
+    send -- "/quit\r"
+    expect {
+        eof {}
+        timeout {error "/quit did not leave"}
+    }
+    if {[lrange [wait] 2 3] ne "0 0"} {error "the agent editor failed"}
+    set f [open $path]
+    set saved [read $f]
+    close $f
+    if {![regexp {"spec":\s*"Reverse a list\."} $saved]} {error "Tab did not write the suggestion"}
+    set f [open "$env(HOME)/.endo/backend.json"]
+    set saved [read $f]
+    close $f
+    if {![regexp {"inference":\s*"parrot"} $saved] || ![regexp {"lean":\s*"local"} $saved]} {
+        error "/agents did not keep the choice"
+    }
+    file delete "$env(HOME)/.endo/backend.json"
+    spawn target/debug/endo $path
+    expect {
+        "Set up Endo" {}
+        timeout {error "the first run did not offer a choice"}
+    }
+    # Esc decides later and leaves the editor open.
+    send -- "\033"
+    set timeout 1
+    expect "\001"
+    set timeout 5
+    send -- "\021"
+    expect eof
+    if {[lrange [wait] 2 3] ne "0 0"} {error "the first run failed"}
+    puts "Terminal links, folds, editing, save, chat, restart, binding, Alt word motions, Vim, suggestions, agents and first run passed."
 } message]
 file delete $path
-file delete -force $env(ENDO_PROJECTS_DIR)
+file delete -force $env(ENDO_PROJECTS_DIR) $path.artifacts
 if {$failed} {
     error $message
 }

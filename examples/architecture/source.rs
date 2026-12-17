@@ -186,11 +186,8 @@ fn raw_string(c: &[char], i: usize) -> Option<(usize, usize)> {
     (c.get(r + 1 + hashes) == Some(&'"')).then_some((r + 2 + hashes - i, hashes))
 }
 
-/// `src/auth/creds.rs` is `auth::creds`. The gateway's Nix worker is a program of its own.
+/// `src/auth/creds.rs` is `auth::creds`.
 pub fn module(path: &str) -> String {
-    if path == "services/nix/main.rs" {
-        return "nix_service".into();
-    }
     path.trim_start_matches("src/")
         .trim_end_matches(".rs")
         .trim_end_matches("/mod")

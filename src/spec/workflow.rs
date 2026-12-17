@@ -63,7 +63,7 @@ impl Document {
                     self.lean,
                     self.bindings,
                     self.progress,
-                    lean::env_key(None)
+                    lean::environment()
                 ])
                 .to_string()
             )
@@ -90,6 +90,7 @@ impl Workflow {
             // @arch state workflow: Review -> Prepare: edit intent
             // @arch state workflow: Prepare -> Properties: new intent
             // @arch state workflow: Properties -> Inspect: compare existing Lean
+            // @arch state workflow: Prepare -> Inspect: revisit an older review without computed bindings
             // @arch state workflow: Inspect -> Bindings: inspect exact phrases and declarations
             // @arch state workflow: Bindings -> Preflight: check existing program
             // @arch state workflow: Audit -> Inspect: local compiler rejected source
@@ -113,6 +114,7 @@ impl Workflow {
             // @arch state workflow: Proof -> Lean: check file
             // @arch state workflow: Properties -> Lean: no eligible goal
             // @arch state workflow: Prepare -> Lean: check only
+            // @arch state workflow: Lean -> Proof: repair the new proof from its diagnostics
             // @arch state workflow: Lean -> Isolate: try subsets
             // @arch state workflow: Lean -> Review: inspect statements
             // @arch state workflow: Prepare -> Audit: explicit native build
@@ -245,7 +247,7 @@ impl Document {
     }
     pub fn guidance(&self) -> String {
         match self.action() {
-            Action::Repair => "Repair the first diagnostic or blocker with the agent".into(),
+            Action::Repair => "Repair the first failure or blocker with the agent (/fix)".into(),
             action @ (Action::Lower | Action::Build) => action.label().into(),
             _ => self.next_step(),
         }

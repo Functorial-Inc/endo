@@ -3,7 +3,7 @@
 <!-- arch:begin files -->
 | File | Layer | Role |
 | --- | --- | --- |
-| [`nix`](../../../src/nix.rs) | remote | Ask the gateway for a Z3, Rocq or Dafny check |
+| [`nix`](../../../src/nix.rs) | core | Check with Z3, Rocq or Dafny, on the gateway or on this machine |
 <!-- arch:end files -->
 
 ## Calls
@@ -15,14 +15,30 @@ Annotated functions, the modules that call them and what they reach. A dashed ar
 flowchart LR
   auth__Gateway__send["auth::Gateway::send"]:::remote
   auth__checked["auth::checked"]:::remote
+  backend__current["backend::current"]:::core
   ext_gateway(["Functorial gateway"]):::external
-  nix__check["check"]:::remote
-  nix__definition["definition"]:::remote
+  ext_packages(["Binary cache"]):::external
+  lean__local__budget["lean::local::budget"]:::local
+  nix__check["check"]:::core
+  nix__definition["definition"]:::core
+  nix__local["local"]:::core
   spec["spec"]:::core
+  toolchain__command["toolchain::command"]:::local
+  toolchain__finish["toolchain::finish"]:::local
+  toolchain__require["toolchain::require"]:::local
+  toolchain__say["toolchain::say"]:::local
   tools["tools"]:::local
   nix__check -.-> auth__Gateway__send
   nix__check --> auth__checked
+  nix__check --> backend__current
   nix__check -.-> ext_gateway
+  nix__check --> nix__local
+  nix__local -.-> ext_packages
+  nix__local --> lean__local__budget
+  nix__local --> toolchain__command
+  nix__local --> toolchain__finish
+  nix__local --> toolchain__require
+  nix__local --> toolchain__say
   spec --> nix__check
   spec --> nix__definition
   tools --> nix__check
@@ -41,4 +57,5 @@ flowchart LR
 | --- | --- |
 | [`nix::definition`](../../../src/nix.rs) | The `nix_check` tool schema |
 | [`nix::check`](../../../src/nix.rs) | Run an auxiliary checker, waiting while its package is prepared |
+| [`nix::local`](../../../src/nix.rs) | Run a checker from pinned nixpkgs in an empty folder |
 <!-- arch:end items -->

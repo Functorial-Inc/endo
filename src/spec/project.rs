@@ -31,6 +31,9 @@ pub(super) struct Snapshot {
     pub logs: Vec<String>,
     pub checked: Option<bool>,
     pub sample: Option<(Document, Outcome)>,
+    /// Wordings the agent offered. They belong to the history, not to the spec file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proposals: Vec<suggest::Proposal>,
     pub edits: usize,
     pub folds: usize,
     pub cursor: [usize; 2],
@@ -47,6 +50,23 @@ impl Snapshot {
         // Preserve the most recent diagnostics when the transcript grows.
         let text = logs.join("\n");
         text[text.ceil_char_boundary(text.len().saturating_sub(16384))..].to_owned()
+    }
+    // @arch node: The last Lean failure in the transcript, unless a later check passed
+    pub fn last_failure(logs: &[String]) -> Option<&str> {
+        let mut discarded = false;
+        logs.iter().rev().find_map(|m| {
+            // A stopped chat checked a working copy that nobody kept.
+            discarded |= m.ends_with("edits discarded");
+            if discarded {
+                discarded = !m.starts_with("› ");
+                return None;
+            }
+            if m.starts_with("✓ Lean passed") {
+                return Some(None);
+            }
+            let failed = m.starts_with("× Lean failed") || m.starts_with("No new Lean errors");
+            failed.then(|| m.find("Lean failed").map(|i| &m[i..]))
+        })?
     }
 }
 
@@ -111,7 +131,7 @@ impl Project {
             .map(|(path, _)| path)
             .collect())
     }
-    // @arch node: The spec path and last export of every history, ignoring unrelated or unreadable files
+    // @arch node: The spec path and last export of every history, ignoring unrelated, unreadable or blank ones
     // @arch io projects: Opens existing histories read-only
     fn histories(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>> {
         let mut found = vec![];
@@ -135,6 +155,9 @@ impl Project {
                 continue;
             };
             let path = PathBuf::from(path);
+            if Self::blank(&db, &path).unwrap_or(false) {
+                continue;
+            }
             if path.is_absolute() && file == Self::database(dir, &path) {
                 found.push((
                     std::cmp::Reverse(entry.metadata().and_then(|m| m.modified()).ok()),
@@ -170,6 +193,56 @@ impl Project {
         }
         Ok(())
     }
+    /// Was this opened without a file, and never written in?
+    fn blank(db: &Connection, path: &Path) -> Result<bool> {
+        let (revisions, disk) = db.query_row(
+            "SELECT (SELECT count(*) FROM revision),disk FROM project WHERE id=1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)),
+        )?;
+        Ok(revisions == 1 && same(&disk, &Document::default()) && !path.try_exists()?)
+    }
+    // @arch node: Claim an unused name for a new draft, so that it never opens another project's history
+    pub fn draft(root: &Path) -> Result<PathBuf> {
+        Self::draft_in(&Self::directory()?, root)
+    }
+    // @arch node: Take the first name with neither a file nor a history, even when two windows ask at once
+    // @arch io projects: Creates the empty history that reserves the name
+    // @arch io worktree: Checks which names are taken
+    fn draft_in(dir: &Path, root: &Path) -> Result<PathBuf> {
+        let root = root.canonicalize()?;
+        let mut options = Self::private(dir)?;
+        options.create_new(true);
+        let mut n = 1;
+        loop {
+            let path = root.join(match n {
+                1 => "untitled.spec.json".to_owned(),
+                n => format!("untitled-{n}.spec.json"),
+            });
+            n += 1;
+            if path.is_symlink() || path.try_exists()? {
+                continue;
+            }
+            match options.open(Self::database(dir, &path)) {
+                Ok(_) => return Ok(path),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    // @arch node: Forget a draft that was closed before anything was written in it
+    // @arch io projects: Deletes a history that holds only the blank revision
+    pub fn discard_blank(self, path: &Path) -> Result<()> {
+        if !Self::blank(&self.db, path)? {
+            return Ok(());
+        }
+        let file = self.db.path().map(PathBuf::from);
+        self.db.close().map_err(|(_, e)| e)?;
+        if let Some(file) = file {
+            std::fs::remove_file(file)?;
+        }
+        Ok(())
+    }
     fn database(dir: &Path, path: &Path) -> PathBuf {
         use sha2::{Digest, Sha256};
         let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
@@ -180,13 +253,13 @@ impl Project {
     pub fn open(path: &Path, initial: &Snapshot) -> Result<Self> {
         Self::open_in(&Self::directory()?, path, initial)
     }
-    // @arch node: Create the private folder and file, and open them
-    // @arch io projects: Opens the database, mode 0600
-    fn open_in(dir: &Path, path: &Path, initial: &Snapshot) -> Result<Self> {
+    // @arch node: Create the folder, and say how to open a file in it that only its owner can read
+    // @arch io projects: Creates the folder, mode 0700
+    fn private(dir: &Path) -> Result<std::fs::OpenOptions> {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         let mut options = std::fs::OpenOptions::new();
-        options.create(true).write(true).truncate(false);
+        options.write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -194,6 +267,13 @@ impl Project {
             options.mode(0o600);
         }
         builder.create(dir)?;
+        Ok(options)
+    }
+    // @arch node: Create the private folder and file, and open them
+    // @arch io projects: Opens the database, mode 0600
+    fn open_in(dir: &Path, path: &Path, initial: &Snapshot) -> Result<Self> {
+        let mut options = Self::private(dir)?;
+        options.create(true).truncate(false);
         let path = std::path::absolute(path)?;
         let path = if path.exists() {
             path.canonicalize()?
@@ -483,7 +563,7 @@ impl Project {
     // @arch io projects: Reads the chat result and optional review from a child revision
     pub fn chat_reply(&self, question: i64) -> Result<Vec<String>> {
         let bytes:Option<Vec<u8>>=self.db.query_row(
-            "SELECT state FROM revision WHERE parent=? AND (label LIKE 'Ergo · %' OR label='Chat · error') ORDER BY id LIMIT 1",
+            "SELECT state FROM revision WHERE parent=? AND (label LIKE '◆ %' OR label LIKE 'Ergo · %' OR label='Chat · error') ORDER BY id LIMIT 1",
             [question],|r|r.get(0)
         ).optional()?;
         let Some(bytes) = bytes else {
@@ -499,7 +579,7 @@ impl Project {
         };
         Ok(logs[start + 1..]
             .iter()
-            .filter(|m| m.starts_with("Ergo\n") || m.starts_with("× Chat ·") || m.starts_with('⚠'))
+            .filter(|m| reply(m).is_some() || m.starts_with("× Chat ·") || m.starts_with('⚠'))
             .map(|m| clean(m))
             .collect())
     }
@@ -848,6 +928,41 @@ fn recent_projects_include_unexported_drafts_without_mixing_heads() -> Result<()
 }
 
 #[test]
+fn a_new_draft_never_opens_another_history() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let db = root.join("projects");
+    let blank = Snapshot::default();
+    let new = || -> Result<(PathBuf, Project)> {
+        let path = Project::draft_in(&db, &root)?;
+        let p = Project::open_in(&db, &path, &blank)?;
+        Ok((path, p))
+    };
+    // Two windows at once.
+    let (a, mut first) = new()?;
+    let (b, second) = new()?;
+    assert_eq!(a, root.join("untitled.spec.json"));
+    assert_eq!(b, root.join("untitled-2.spec.json"));
+    assert!(Project::recent_in(&db)?.is_empty());
+    // Work that was never saved keeps its name. An unused draft gives it back.
+    let mut draft = blank.clone();
+    draft.doc.spec = "Sort a list".into();
+    draft.logs.push("› a question".into());
+    first.record(first.head, "You · chat", &draft, true)?;
+    first.discard_blank(&a)?;
+    second.discard_blank(&b)?;
+    assert_eq!(Project::recent_in(&db)?, [a]);
+    let (again, p) = new()?;
+    assert_eq!(again, b);
+    assert!(p.chat_prompts()?.is_empty() && p.graph()?.len() == 1);
+    p.discard_blank(&again)?;
+    // A saved file keeps its name too.
+    std::fs::write(&b, "{}")?;
+    assert_eq!(new()?.0, root.join("untitled-3.spec.json"));
+    Ok(())
+}
+
+#[test]
 fn a_missing_spec_is_hidden_and_a_moved_one_keeps_its_history() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
@@ -863,7 +978,8 @@ fn a_missing_spec_is_hidden_and_a_moved_one_keeps_its_history() -> Result<()> {
     }
     let open = |path: &Path, s: &Snapshot| Project::open_in(&root, path, s);
     let draft = root.join("draft.spec.json");
-    open(&draft, &blank)?;
+    let mut p = open(&draft, &blank)?;
+    p.record(p.head, "edit", &state("draft"), true)?;
     let mut p = open(&a, &blank)?;
     p.record(p.head, "edit", &state("saved"), true)?;
     p.export(&state("saved").doc, &a)?;
@@ -879,7 +995,7 @@ fn a_missing_spec_is_hidden_and_a_moved_one_keeps_its_history() -> Result<()> {
     // Hidden while missing, and back when the file returns.
     let away = root.join("away");
     std::fs::rename(&a, &away)?;
-    assert_eq!(Project::recent_in(&root)?, [draft.clone()]);
+    assert_eq!(Project::recent_in(&root)?, std::slice::from_ref(&draft));
     std::fs::rename(&away, &a)?;
     assert_eq!(Project::recent_in(&root)?.len(), 2);
 

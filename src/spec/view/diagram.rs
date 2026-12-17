@@ -267,6 +267,15 @@ exit 0"#,
         {
             details.push(clean(&doc.next_step()).fg(t.lean).into());
         }
+        if let Some(review) = doc
+            .progress
+            .inspection(&doc.lean)
+            .filter(|_| doc.progress.matches(&doc.spec))
+        {
+            details.push(Line::default());
+            details.push("Source and bindings".bold().fg(t.neural).into());
+            screen::answer(&mut details, &clean(review), t, width, false);
+        }
         for row in doc.rows() {
             use progress::State;
             let local = flow
@@ -292,7 +301,7 @@ exit 0"#,
                 details.push(heading);
             } else {
                 details.push(heading);
-                screen::answer(&mut details, &clean(name), &t, width, false);
+                screen::answer(&mut details, &clean(name), t, width, false);
             }
             details.push(
                 format!("“{}”", clean(&row.goal.phrase))
@@ -300,16 +309,7 @@ exit 0"#,
                     .italic()
                     .into(),
             );
-            screen::answer(&mut details, &clean(&row.goal.property), &t, width, false);
-        }
-        if let Some(review) = doc
-            .progress
-            .inspection(&doc.lean)
-            .filter(|_| doc.progress.matches(&doc.spec))
-        {
-            details.push(Line::default());
-            details.push("Source and bindings".bold().fg(t.neural).into());
-            screen::answer(&mut details, &clean(review), &t, width, false);
+            screen::answer(&mut details, &clean(&row.goal.property), t, width, false);
         }
         if let Some(w) = flow {
             for c in &w.claims {
@@ -465,6 +465,9 @@ impl Desk {
         if tab == 0 {
             self.focus = 2;
             self.manual[2] = false;
+            if self.editors[2].is_empty() {
+                self.editors[2].set("/fix");
+            }
         }
         None
     }
@@ -689,6 +692,7 @@ mod tests {
         flow.enter(Properties);
         flow.enter(Synthesis);
         let job = Work {
+            agent: "Endo",
             base: 1,
             kind: Job::Generate,
             state: desk.snapshot(""),

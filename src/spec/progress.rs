@@ -15,6 +15,31 @@ pub(super) struct Goal {
     pub question: String,
 }
 
+// @arch node: What would unblock a property: wordings that can be proved, and the Lean line that shows why
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub(super) struct Remedy {
+    /// Each can replace the goal's phrase in the intent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wordings: Vec<String>,
+    /// Text that occurs once in the Lean source, and what it shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<(String, String)>,
+}
+
+// @arch node: A phrase that needs the author: a question to answer or a property that cannot be proved
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Issue {
+    /// Where the phrase is in the intent, in characters.
+    pub span: std::ops::Range<usize>,
+    pub phrase: String,
+    /// The blocker or the question.
+    pub reason: String,
+    pub blocked: bool,
+    pub wordings: Vec<String>,
+    /// A zero-based Lean line and what it shows.
+    pub note: Option<(usize, String)>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub(super) struct Progress {
     #[serde(default)]
@@ -25,8 +50,12 @@ pub(super) struct Progress {
     evidence: Option<Evidence>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub blockers: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub remedies: BTreeMap<String, Remedy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     inspection: Option<(String, String)>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bindings_reviewed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -89,7 +118,7 @@ impl Row<'_> {
 fn digest(s: &str) -> String {
     format!("{:x}", Sha256::digest(s))
 }
-fn name_ok(s: &str) -> bool {
+pub(super) fn name_ok(s: &str) -> bool {
     s.starts_with(|c: char| c.is_alphabetic())
         && s.chars()
             .all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
@@ -103,10 +132,78 @@ impl Progress {
     pub fn invalidate(&mut self) {
         self.evidence = None;
         self.inspection = None;
+        self.bindings_reviewed = false;
         self.blockers.clear();
+        self.remedies.clear();
+    }
+    // @arch node: Keep the reason a property is blocked, and only the wordings and evidence that fit this draft
+    /// `reply` is what the model wrote after OPEN. Returns the reason.
+    pub fn block(&mut self, goal: &Goal, lean: &str, reply: &str) -> String {
+        let mut reason = vec![];
+        let mut remedy = Remedy::default();
+        let (mut quote, mut shows) = (String::new(), String::new());
+        let mut tagged = false;
+        for line in clean(reply).lines() {
+            let line = line.trim();
+            let tag = |name: &str| {
+                line.strip_prefix(name)
+                    .filter(|s| s.starts_with([' ', ':']))
+                    .map(|s| s.trim_start_matches(':').trim().to_owned())
+            };
+            if let Some(s) = tag("REWORD") {
+                let s = s.trim_matches(['"', '“', '”']).trim().to_owned();
+                if !s.is_empty() && s != goal.phrase && !remedy.wordings.contains(&s) {
+                    remedy.wordings.push(s);
+                }
+            } else if let Some(s) = tag("SEE") {
+                quote = s.trim_matches('`').trim().to_owned();
+            } else if let Some(s) = tag("SHOWS") {
+                shows = s;
+            } else {
+                if !tagged {
+                    reason.push(line.to_owned());
+                }
+                continue;
+            }
+            tagged = true;
+        }
+        remedy.wordings.truncate(3);
+        if !quote.is_empty() && !shows.is_empty() && lean.matches(&quote).count() == 1 {
+            remedy.evidence = Some((quote, shows));
+        }
+        let mut reason = reason.join("\n").trim().to_owned();
+        if reason.is_empty() {
+            reason = "No reason was given".into();
+        }
+        self.blockers.insert(goal.theorem.clone(), reason.clone());
+        self.remedies.remove(&goal.theorem);
+        if remedy != Remedy::default() {
+            self.remedies.insert(goal.theorem.clone(), remedy);
+        }
+        reason
+    }
+    pub fn unblock(&mut self, theorem: &str) {
+        self.blockers.remove(theorem);
+        self.remedies.remove(theorem);
+    }
+    /// Forget the wordings for which `drop` holds. True if there were any.
+    pub fn drop_wordings(&mut self, drop: impl Fn(&str) -> bool) -> bool {
+        let mut changed = false;
+        for r in self.remedies.values_mut() {
+            let n = r.wordings.len();
+            r.wordings.retain(|w| !drop(w));
+            changed |= r.wordings.len() != n;
+        }
+        self.remedies.retain(|_, r| *r != Remedy::default());
+        changed
     }
     pub fn inspect(&mut self, lean: &str, notes: String) {
+        self.bindings_reviewed = true;
         self.inspection = Some((digest(lean), notes));
+    }
+    // Older saved inspections only described missing bindings.
+    pub fn needs_binding_review(&self) -> bool {
+        self.inspection.is_some() && !self.bindings_reviewed
     }
     pub fn inspection(&self, lean: &str) -> Option<&str> {
         self.inspection
@@ -160,7 +257,7 @@ impl Progress {
         }
         self.evidence = compiled.map(|compiled| Evidence {
             lean_hash: digest(lean),
-            env: lean::env_key(None),
+            env: lean::environment(),
             compiled: Some(compiled),
             end: None,
             subset,
@@ -179,7 +276,7 @@ impl Progress {
             Err(e) if e.is::<lean::MemoryStop>() && !self.goals.is_empty() => {
                 self.evidence = Some(Evidence {
                     lean_hash: digest(lean),
-                    env: lean::env_key(None),
+                    env: lean::environment(),
                     compiled: None,
                     end: Some("memory".into()),
                     subset: vec![],
@@ -198,7 +295,7 @@ impl Progress {
     fn current(&self, lean: &str) -> Option<&Evidence> {
         self.evidence
             .as_ref()
-            .filter(|e| e.env == lean::env_key(None) && e.lean_hash == digest(lean))
+            .filter(|e| e.env == lean::environment() && e.lean_hash == digest(lean))
     }
     pub fn checked(&self, lean: &str) -> Option<bool> {
         self.current(lean).and_then(|e| e.compiled)
@@ -206,6 +303,43 @@ impl Progress {
 }
 
 impl Document {
+    // @arch node: Place every blocker and open question on its phrase, blockers first
+    pub fn issues(&self) -> Vec<Issue> {
+        let mut issues: Vec<_> = self
+            .rows()
+            .into_iter()
+            .filter_map(|r| {
+                let blocked = match r.state {
+                    State::Blocked => true,
+                    State::Clarify => false,
+                    _ => return None,
+                };
+                let at = self.spec.find(&r.goal.phrase)?;
+                let start = self.spec[..at].chars().count();
+                let remedy = blocked
+                    .then(|| self.progress.remedies.get(&r.goal.theorem))
+                    .flatten();
+                // The source may have changed since. Show evidence only where it still is.
+                let note = remedy
+                    .and_then(|r| r.evidence.as_ref())
+                    .and_then(|(quote, shows)| {
+                        let at = self.lean.find(quote)?;
+                        (self.lean.rfind(quote) == Some(at))
+                            .then(|| (self.lean[..at].matches('\n').count(), shows.clone()))
+                    });
+                Some(Issue {
+                    span: start..start + r.goal.phrase.chars().count(),
+                    phrase: r.goal.phrase.clone(),
+                    reason: r.detail().to_owned(),
+                    blocked,
+                    wordings: remedy.map(|r| r.wordings.clone()).unwrap_or_default(),
+                    note,
+                })
+            })
+            .collect();
+        issues.sort_by_key(|i| !i.blocked);
+        issues
+    }
     // @arch node: Match an obligation to one named theorem and its exact intent link
     pub fn rows(&self) -> Vec<Row<'_>> {
         if self.progress.goals.is_empty() {
@@ -297,11 +431,10 @@ impl Document {
             return "Intent changed · ^R revisit properties".into();
         }
         if self.progress.memory_stop(&self.lean) {
-            return "Remote Lean ran out of memory · ^J simplify the proof before checking again"
-                .into();
+            return "Lean ran out of memory · ^J simplify the proof before checking again".into();
         }
         if self.progress.checked(&self.lean) == Some(false) {
-            return "Lean failed · ^J repair the first error".into();
+            return "Lean failed · /fix repairs the first error".into();
         }
         if let Some(row) = rows.iter().find(|r| r.state == State::Review) {
             return format!("Review link · {}", row.goal.theorem);
@@ -316,7 +449,7 @@ impl Document {
             return format!("Clarify · {}", row.goal.question);
         }
         if let Some(reason) = rows.iter().find_map(|r| r.blocker) {
-            return format!("^J discuss · {reason}");
+            return format!("^U reword or ^J discuss · {reason}");
         }
         "Review theorem statements against the intent".into()
     }
@@ -463,6 +596,35 @@ mod tests {
         assert_eq!(d.rows()[0].state, State::Unchecked);
         d.spec.push('.');
         assert!(d.rows().iter().all(|r| r.state == State::Stale));
+    }
+    #[test]
+    fn a_blocker_keeps_only_wordings_and_evidence_that_fit() {
+        let mut d = draft();
+        let goal = d.progress.goals[1].clone();
+        let reply = "No IO model.\nOutput is an effect.\nREWORD print\nREWORD: “return”\n\
+            REWORD return\nREWORD a\nREWORD b\nREWORD c\nSEE `zero : Nat`\nSHOWS only a number\nBye";
+        let reason = d.progress.block(&goal, &d.lean, reply);
+        assert_eq!(reason, "No IO model.\nOutput is an effect.");
+        d.lean.insert_str(0, "-- moved\n");
+        let v = d.issues();
+        assert_eq!((v.len(), v[0].blocked, v[1].blocked), (2, true, false));
+        assert_eq!((v[0].span.clone(), &v[0].reason), (0..5, &reason));
+        assert_eq!(v[0].wordings, ["return", "a", "b"]);
+        assert_eq!(v[0].note, Some((1, "only a number".into())));
+        // It survives a save, and goes when its line or the intent does.
+        d.sync();
+        let mut d = Document::parse(&serde_json::to_vec(&d).unwrap()).unwrap();
+        assert_eq!(d.issues(), v);
+        d.lean = "def one := 1".into();
+        assert_eq!(d.issues()[0].note, None);
+        d.revise_intent("return zero".into());
+        assert!(d.issues().is_empty() && d.progress.remedies.is_empty());
+        // A plain reason still works, and replaces what was there.
+        let mut d = draft();
+        d.progress.block(&goal, "", "REWORD x");
+        d.progress.block(&goal, "", "Why");
+        assert_eq!(d.progress.blockers["printed"], "Why");
+        assert!(d.progress.remedies.is_empty());
     }
     #[test]
     fn memory_stop_guides_repair_only_for_the_exact_source() {

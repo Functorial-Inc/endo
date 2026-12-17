@@ -32,7 +32,7 @@ pub(super) fn directory(path: &Path) -> Result<()> {
 
 impl Document {
     pub(super) fn revision(&self) -> Result<String> {
-        Ok(hash(serde_json::to_vec(&(self, lean::env_key(None)))?))
+        Ok(hash(serde_json::to_vec(&(self, lean::environment()))?))
     }
 
     // @arch node: Publish source, obligations and evidence together before saving their spec
@@ -60,7 +60,7 @@ impl Document {
             }))?,
         )?;
         let manifest =
-            json!({"revision":self.revision()?,"files":files,"environment":lean::env_key(None)});
+            json!({"revision":self.revision()?,"files":files,"environment":lean::environment()});
         fs::write(
             tmp.path().join("manifest.json"),
             serde_json::to_vec_pretty(&manifest)?,

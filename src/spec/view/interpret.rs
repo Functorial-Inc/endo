@@ -140,6 +140,9 @@ impl Desk {
                     self.dialog = None;
                     return None;
                 }
+                if e.readline(&k) {
+                    return None;
+                }
                 let k = e.map_key(controls::normalize(k))?;
                 match k.code {
                     KeyCode::Enter => {
@@ -209,6 +212,7 @@ mod tests {
         let (target, instruction) = d.dialog_event(key(KeyCode::Enter)).unwrap();
         assert_eq!(instruction, "Return 0");
         let mut task = Work {
+            agent: "Endo",
             base: initial,
             kind: Job::Rebind(target),
             state: d.snapshot(""),
