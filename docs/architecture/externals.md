@@ -80,6 +80,15 @@ Input history, the keymap and local reviews.
 | [`lean::local::install`](../../src/lean/local.rs) | Keeps Lean toolchains in elan/ |
 | [`lean::local::lock`](../../src/lean/local.rs) | Creates elan.lock and mathlib.lock |
 | [`lean::local::prepare`](../../src/lean/local.rs) | Creates lean/ with a Lake project that requires Mathlib |
+| [`lean::project::Build::lock`](../../src/lean/project.rs) | Creates and locks builds/ID/lock |
+| [`lean::project::Build::running`](../../src/lean/project.rs) | Tries the lock |
+| [`lean::project::Build::saved`](../../src/lean/project.rs) | Reads builds/ID/build.json |
+| [`lean::project::Build::tail`](../../src/lean/project.rs) | Reads builds/ID/log |
+| [`lean::project::create`](../../src/lean/project.rs) | Creates builds/ID with its state, log and lock |
+| [`lean::project::list`](../../src/lean/project.rs) | Reads builds/ |
+| [`lean::project::modules`](../../src/lean/project.rs) | Lists the compiled modules |
+| [`lean::project::steps`](../../src/lean/project.rs) | Reads the checkout for its toolchain and lakefile |
+| [`lean::project::uses_mathlib`](../../src/lean/project.rs) | Reads the checkout's lake-manifest.json |
 | [`spec::view::feedback`](../../src/spec/view.rs) | Writes reviews/endo-review-*.json |
 | [`toolchain::Binary::get`](../../src/toolchain.rs) | Reads and populates the local tool cache |
 | [`toolchain::keep`](../../src/toolchain.rs) | Links the roots in tools/roots |
@@ -94,6 +103,7 @@ The installed binary on disk.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`lean::project::create`](../../src/lean/project.rs) | Starts Endo again, detached, with the lock as its standard input |
 | [`tui::restart::exec`](../../src/tui/restart.rs) | exec with --resume NAME |
 | [`tui::run`](../../src/tui.rs) | /spec and /lean repl run Endo again in this terminal |
 | [`update::install`](../../src/update.rs) | Unpacks beside it, tests it and renames it over the old one |
@@ -109,12 +119,11 @@ One origin for OAuth, inference, Lean and feedback: id.functorial.inc or its sta
 | [`auth::Gateway::logout`](../../src/auth.rs) | POST /oauth/revoke |
 | [`auth::Gateway::userinfo`](../../src/auth.rs) | GET /oauth/userinfo |
 | [`auth::loopback::authorize_url`](../../src/auth/loopback.rs) | Builds the /oauth/authorize URL |
+| [`build::Builder::status`](../../src/build.rs) | GET /lean/v1/builds/{id} |
 | [`build::cancel`](../../src/build.rs) | DELETE /lean/v1/builds/{id} |
 | [`build::list`](../../src/build.rs) | GET /lean/v1/builds |
 | [`build::log`](../../src/build.rs) | GET /lean/v1/builds/{id}/log |
 | [`build::start`](../../src/build.rs) | POST /lean/v1/builds |
-| [`build::status`](../../src/build.rs) | GET /lean/v1/builds/{id} |
-| [`build::watch`](../../src/build.rs) | GET /lean/v1/builds/{id}, every 15 s |
 | [`inference::Model::complete`](../../src/inference.rs) | POST /infer/v1/messages, answered as server-sent events |
 | [`inference::models`](../../src/inference.rs) | GET /infer/v1/models |
 | [`lean::evaluate`](../../src/lean.rs) | POST /lean/v1/eval |
@@ -169,6 +178,8 @@ Local Lean compiler and leanc, from the PATH or from elan.
 | --- | --- |
 | [`lean::local::check`](../../src/lean/local.rs) | Writes the file to a temporary folder and starts Lean there |
 | [`lean::local::finish`](../../src/lean/local.rs) | Starts Lean and reads its output |
+| [`lean::project::step`](../../src/lean/project.rs) | Starts Git and Lake in the checkout |
+| [`lean::repl::Worker::start`](../../src/lean/repl.rs) | Starts Lean with the REPL program and keeps it running |
 | [`spec::native::build`](../../src/spec/native.rs) | Checks linked theorems before compiling the executable without running it |
 | [`spec::native::invoke`](../../src/spec/native.rs) | Invokes Lean or leanc in a fresh directory and reads diagnostics |
 

@@ -140,7 +140,8 @@ pub fn run(text: &str, style: Style, colors: Colors) -> String {
 pub fn line(l: &Line<'_>, colors: Colors) -> String {
     l.spans
         .iter()
-        .map(|s| run(&s.content, s.style.patch(l.style), colors))
+        .filter(|s| !s.content.is_empty())
+        .map(|s| run(&s.content, l.style.patch(s.style), colors))
         .collect()
 }
 
@@ -166,6 +167,12 @@ mod tests {
         assert_eq!(run("x", Style::default(), Colors::True), "x");
         let l = Line::from(vec![Span::raw("a "), Span::styled("b", s)]);
         assert_eq!(line(&l, Colors::None), "a b");
+        // A word keeps its own color on a styled line.
+        let l = l.style(Style::default().fg(Color::Red));
+        assert_eq!(
+            line(&l, Colors::True),
+            "\x1b[31ma \x1b[0m\x1b[1;38;2;247;207;74mb\x1b[0m"
+        );
     }
 
     #[test]

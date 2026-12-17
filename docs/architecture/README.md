@@ -69,6 +69,7 @@ flowchart LR
   inference --> ext_codex
   inference --> ext_gateway
   lean --> ext_dot_endo
+  lean --> ext_executable
   lean --> ext_gateway
   lean --> ext_lean_tools
   lean --> ext_mathlib
@@ -148,6 +149,8 @@ flowchart LR
   backend --> auth
   backend --> toolchain
   build --> auth
+  build --> backend
+  build --> lean
   inference --> accounting
   inference --> auth
   inference --> backend
@@ -180,6 +183,8 @@ flowchart LR
   repl --> session
   repl --> tui
   session --> auth
+  session --> backend
+  session --> lean
   shell --> auth
   shell --> tools
   spec --> accounting
@@ -206,6 +211,7 @@ flowchart LR
   tui --> inference
   tui --> lean
   tui --> mention
+  tui --> repl
   tui --> shell
   tui --> toolchain
   update --> auth
@@ -256,6 +262,7 @@ Draws the terminal and turns keys into actions.
 | [`tui::input`](../../src/tui/input.rs) | Keys, commands and completion in the chat |
 | [`tui::latex`](../../src/tui/latex.rs) | TeX math as Unicode |
 | [`tui::pointer`](../../src/tui/pointer.rs) | Mouse input in the chat |
+| [`tui::print`](../../src/tui/print.rs) | Print the answer of `endo run` as it streams |
 | [`tui::screen`](../../src/tui/screen.rs) | Render Markdown in chat and specification reviews and distinguish local shell commands from agent prompts |
 | [`tui::setup`](../../src/tui/setup.rs) | The first-run choice of providers, the Lean download and the offer after a memory stop |
 | [`tui::symbols`](../../src/tui/symbols.rs) | The Lean `\name` abbreviation table |
@@ -295,7 +302,7 @@ Talks to a network service.
 | --- | --- |
 | [`auth`](../../src/auth.rs) | Browser sign-in and every authenticated request to the gateway |
 | [`auth::loopback`](../../src/auth/loopback.rs) | PKCE values, and the local listener that receives the redirect |
-| [`build`](../../src/build.rs) | Build a Lake project on the cluster |
+| [`build`](../../src/build.rs) | Build a Lake project, on the cluster or on this machine |
 | [`inference`](../../src/inference.rs) | Model catalog and the streamed messages API |
 | [`session`](../../src/session.rs) | A Lean session that survives being lost |
 | [`update`](../../src/update.rs) | Replace this executable with a published release |
@@ -310,6 +317,8 @@ Touches this machine: files, processes, the ledger.
 | [`auth::creds`](../../src/auth/creds.rs) | Keep one credential per gateway, in the Keychain or a private file |
 | [`inference::local`](../../src/inference/local.rs) | Answer model calls with Claude Code, Codex or a command from agents.json |
 | [`lean::local`](../../src/lean/local.rs) | Check Lean on this machine, with a toolchain and Mathlib that Nix helps fetch |
+| [`lean::project`](../../src/lean/project.rs) | Build a Lake project on this machine, in the background |
+| [`lean::repl`](../../src/lean/repl.rs) | A Lean process on this machine that keeps its environments between inputs |
 | [`memory`](../../src/memory.rs) | Read how much memory is free, and how much a program holds |
 | [`mention`](../../src/mention.rs) | Complete @paths and attach their contents |
 | [`shell`](../../src/shell.rs) | Run a command in the project, and stop all of it on cancel |
@@ -337,7 +346,7 @@ Every environment variable the code reads, found by scanning for `std::env::var`
 | --- | --- |
 | `COLORFGBG` | [`tui::theme::theme`](../../src/tui/theme.rs) |
 | `COLORTERM` | [`repl::paint::Colors::detect`](../../src/repl/paint.rs) |
-| `ENDO_BUILD_POLL_S` | [`build::poll`](../../src/build.rs) |
+| `ENDO_BUILD_POLL_S` | [`build::Builder::poll`](../../src/build.rs) |
 | `ENDO_CREDENTIALS_FILE` | [`auth::creds::Store::from_env`](../../src/auth/creds.rs) |
 | `ENDO_FEEDBACK` | [`spec::view::session`](../../src/spec/view.rs), [`tui::feedback::Feedback::from_env`](../../src/tui/feedback.rs) |
 | `ENDO_HISTORY` | [`tui::Chat::start`](../../src/tui.rs) |

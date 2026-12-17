@@ -23,7 +23,7 @@ use agent::{Agent, Update};
 use anyhow::{ensure, Result};
 use auth::Gateway;
 use clap::{Args, Parser, Subcommand};
-use std::io::{self, IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -119,7 +119,7 @@ enum Command {
         #[arg(long)]
         staging: bool,
     },
-    /// Check Lean code from an argument or stdin without asking the model
+    /// Check Lean code from an argument or stdin, where `endo setup` put Lean
     #[command(args_conflicts_with_subcommands = true)]
     Lean {
         #[command(subcommand)]
@@ -136,7 +136,7 @@ enum LeanCommand {
         #[arg(long)]
         env: Option<String>,
     },
-    /// Build a Lake project from a git repository on the cluster
+    /// Build a Lake project from a git repository, where `endo setup` put Lean
     Build(BuildArgs),
 }
 
@@ -153,7 +153,7 @@ struct BuildArgs {
     /// A Lake target to build. Repeat for more; the lakefile's defaults when omitted
     #[arg(long = "target", value_name = "TARGET")]
     targets: Vec<String>,
-    /// A build size your account may use
+    /// A build size your account may use. Only for builds on Functorial
     #[arg(long)]
     size: Option<String>,
     /// Follow the build until it ends
@@ -174,8 +174,11 @@ enum BuildCommand {
     Log { id: String },
     /// List your builds
     List,
-    /// Stop a running build. Its volume is kept, so the same build resumes
+    /// Stop a running build. Its files are kept, so the same build resumes
     Cancel { id: String },
+    /// Run a local build inside the process that `endo lean build` detached
+    #[command(hide = true)]
+    Run { id: String },
 }
 
 #[derive(Subcommand)]
@@ -208,16 +211,19 @@ fn input(mut s: String) -> Result<String> {
 
 // @arch node: Route `endo lean build` and its subcommands
 async fn lean_build(args: BuildArgs) -> Result<ExitCode> {
-    let gw = Gateway::open(false)?;
+    let on = build::Builder::current()?;
     match (args.command, args.git) {
-        (Some(BuildCommand::Status { id, watch }), _) => build::status(&gw, &id, watch).await,
-        (Some(BuildCommand::Log { id }), _) => build::log(&gw, &id).await,
-        (Some(BuildCommand::List), _) => build::list(&gw).await,
-        (Some(BuildCommand::Cancel { id }), _) => build::cancel(&gw, &id).await,
+        (Some(BuildCommand::Status { id, watch }), _) => build::status(&on, &id, watch).await,
+        (Some(BuildCommand::Log { id }), _) => build::log(&on, &id).await,
+        (Some(BuildCommand::List), _) => build::list(&on).await,
+        (Some(BuildCommand::Cancel { id }), _) => build::cancel(&on, &id).await,
+        (Some(BuildCommand::Run { id }), _) => {
+            lean::project::run(&id).await.map(|()| ExitCode::SUCCESS)
+        }
         (None, Some(git)) => {
             // @arch step lean-build 10: main -> build: start(git, rev, targets)
             build::start(
-                &gw,
+                &on,
                 build::Start {
                     git,
                     rev: args.rev,
@@ -330,30 +336,24 @@ async fn run_once(cli: Cli) -> Result<()> {
                 _ => String::new(),
             };
             let mut agent = Agent::new()?;
-            let mut printing = false;
+            let mut answer = tui::print::Printer::new();
             let result = agent
                 .turn(input(prompt)?, "", |event| match event {
                     Update::Meter(..) => (),
-                    Update::Notice(s) | Update::Login(s) => eprintln!("{s}"),
-                    Update::Text(s) => {
-                        print!("{s}");
-                        let _ = io::stdout().flush();
-                        printing = true;
+                    Update::Notice(s) | Update::Login(s) => {
+                        answer.finish();
+                        eprintln!("{s}");
                     }
+                    Update::Text(s) => answer.push(&s),
                     Update::Tool(name) => {
-                        if printing {
-                            println!();
-                            printing = false;
-                        }
+                        answer.finish();
                         eprint!("{name} … ");
                     }
                     Update::Result { ok: true, .. } => eprintln!("ok"),
                     Update::Result { text, .. } => eprintln!("{text}"),
                 })
                 .await;
-            if printing {
-                println!();
-            }
+            answer.finish();
             let meter = agent.session.meter;
             if meter.total.output > 0 || meter.total.input > 0 {
                 eprintln!(

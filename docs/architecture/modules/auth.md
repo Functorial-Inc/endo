@@ -101,6 +101,7 @@ flowchart LR
   auth__loopback__handle -.-> ext_browser
   auth__loopback__wait_for_callback --> auth__loopback__handle
   backend --> auth__creds__Store__load
+  build --> auth__Gateway__open
   build --> auth__Gateway__send
   inference --> auth__Gateway__send
   inference --> auth__checked

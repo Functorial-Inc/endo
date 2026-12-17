@@ -23,7 +23,7 @@ fn human(n: u64) -> String {
 }
 
 /// How to color the lines of a fenced block.
-enum Fence {
+pub(super) enum Fence {
     Plain,
     Lean(highlight::LeanState),
     Diff(Diff),
@@ -32,7 +32,7 @@ enum Fence {
 /// Colors a unified diff. The old and new text are tokenized separately, so a removed
 /// block comment does not change the colors of the code that replaced it.
 #[derive(Default)]
-struct Diff {
+pub(super) struct Diff {
     lean: bool,
     old: highlight::LeanState,
     new: highlight::LeanState,
@@ -83,15 +83,32 @@ pub(crate) fn answer(
     width: usize,
     lean_diff: bool,
 ) {
+    rows(lines, text, th, width, lean_diff, &mut None);
+}
+
+/// Draw whole lines of an answer. `block` is the fence they start in, and then the one they end in.
+pub(super) fn rows(
+    lines: &mut Vec<Line<'_>>,
+    text: &str,
+    th: &Theme,
+    width: usize,
+    lean_diff: bool,
+    block: &mut Option<Fence>,
+) {
     let mut line = Line::raw(" ");
-    let mut block = None;
-    for (s, math) in latex::segments(text) {
+    let segments = if block.is_some() {
+        // Code holds no math, and the fence that says so is not in `text`.
+        vec![(text.to_owned(), false)]
+    } else {
+        latex::segments(text)
+    };
+    for (s, math) in segments {
         let mut parts = s.split('\n').peekable();
         while let Some(part) = parts.next() {
             if math {
                 line.push_span(Span::styled(part.to_owned(), th.math()));
             } else if let Some(lang) = part.trim_start().strip_prefix("```") {
-                block = if block.is_some() {
+                *block = if block.is_some() {
                     None
                 } else {
                     Some(if lang.trim().eq_ignore_ascii_case("diff") {
@@ -112,7 +129,7 @@ pub(crate) fn answer(
                 };
                 let rule = "─".repeat(width.saturating_sub(2 + name.chars().count()));
                 line.push_span(Span::styled(format!("{name}{rule}"), th.dim()));
-            } else if let Some(fence) = &mut block {
+            } else if let Some(fence) = block.as_mut() {
                 let st = th.base().bg(th.panel);
                 line.style = st;
                 match fence {

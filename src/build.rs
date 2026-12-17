@@ -1,12 +1,15 @@
-// @arch module remote: Build a Lake project on the cluster
-//! `endo lean build`: a whole Lake project built from a git repository on the cluster
-//! (`/lean/v1/builds`). The service runs the build and keeps its state; endo starts it, shows it,
-//! and stops it. A finished build is a Lean environment of its own, and its key opens a REPL on it.
+// @arch module remote: Build a Lake project, on the cluster or on this machine
+//! `endo lean build`: a whole Lake project built from a git repository, on the cluster
+//! (`/lean/v1/builds`) or here (`lean/project.rs`). Either keeps the build's state; this starts it,
+//! shows it and stops it. A finished build is a Lean environment of its own, and its key opens a
+//! REPL on it.
 //!
 //! The service needs a commit, not a branch: it has no way out to the internet to ask, so endo
 //! resolves the name with `git ls-remote` first.
 
 use crate::auth::{clean, read_capped, Gateway};
+use crate::backend::{self, Lean};
+use crate::lean::project;
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{Method, Response};
 use serde_json::{json, Value};
@@ -89,6 +92,44 @@ async fn answer(gw: &Gateway, r: Response) -> Result<Value> {
 async fn get(gw: &Gateway, path: &str) -> Result<Value> {
     let r = gw.request(Method::GET, path, None, TIMEOUT).await?;
     answer(gw, r).await
+}
+
+// @arch node: Who builds: the cluster, or this machine
+pub enum Builder {
+    Cluster(Gateway),
+    Here,
+}
+
+impl Builder {
+    // @arch node: Build where `endo setup` put Lean
+    pub fn current() -> Result<Self> {
+        Ok(match backend::current().lean {
+            Lean::Local => Self::Here,
+            Lean::Functorial => Self::Cluster(Gateway::open(false)?),
+        })
+    }
+
+    // @arch node: Ask for one build, wherever it runs
+    // @arch io gateway: GET /lean/v1/builds/{id}
+    async fn status(&self, id: &str) -> Result<Value> {
+        match self {
+            Self::Cluster(gw) => get(gw, &format!("/lean/v1/builds/{id}")).await,
+            Self::Here => project::get(id),
+        }
+    }
+
+    fn poll(&self) -> Duration {
+        let usual = match self {
+            Self::Cluster(_) => 15,
+            Self::Here => 1,
+        };
+        Duration::from_secs(
+            std::env::var("ENDO_BUILD_POLL_S")
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(usual),
+        )
+    }
 }
 
 /// `https://` only, with no credentials, query or fragment: it goes to `git` here and to the
@@ -341,15 +382,6 @@ fn exit(v: &Value) -> ExitCode {
     }
 }
 
-fn poll() -> Duration {
-    Duration::from_secs(
-        std::env::var("ENDO_BUILD_POLL_S")
-            .ok()
-            .and_then(|s| s.trim().parse().ok())
-            .unwrap_or(15),
-    )
-}
-
 /// The summary less the time, which alone is no change worth a line.
 fn change(v: &Value) -> String {
     let mut quiet = v.clone();
@@ -362,18 +394,17 @@ fn change(v: &Value) -> String {
 }
 
 // @arch node: Print each change until the build ends
-// @arch io gateway: GET /lean/v1/builds/{id}, every 15 s
 /// Print a line whenever the build changes, and the whole status once it ends.
-async fn watch(gw: &Gateway, id: &str, mut v: Value) -> Result<ExitCode> {
+async fn watch(on: &Builder, id: &str, mut v: Value) -> Result<ExitCode> {
     eprintln!(
         "Watching. Ctrl-C stops watching, not the build; `endo lean build cancel {id}` stops it."
     );
     let mut last = change(&v);
     // @arch step lean-build 60: loop with --watch, until it is ok, failed or canceled
     while !finished(&v) {
-        tokio::time::sleep(poll()).await;
+        tokio::time::sleep(on.poll()).await;
         // @arch step lean-build 70: build -> gateway: GET /lean/v1/builds/{id}
-        v = get(gw, &format!("/lean/v1/builds/{id}")).await?;
+        v = on.status(id).await?;
         let now_line = change(&v);
         if now_line != last {
             println!("{}", summary(&v, now()));
@@ -389,27 +420,42 @@ async fn watch(gw: &Gateway, id: &str, mut v: Value) -> Result<ExitCode> {
 // @arch node: Start a build, and perhaps follow it
 // @arch sequence lean-build: Building a Lake project
 // @arch io gateway: POST /lean/v1/builds
-pub async fn start(gw: &Gateway, s: Start) -> Result<ExitCode> {
+pub async fn start(on: &Builder, s: Start) -> Result<ExitCode> {
     let git = git_url(&s.git)?;
     let rev = resolve(&git, s.rev.as_deref()).await?;
-    let mut body = json!({ "git": git, "rev": rev });
-    if !s.targets.is_empty() {
-        body["targets"] = json!(s.targets);
-    }
-    if let Some(size) = s.size.filter(|s| !s.trim().is_empty()) {
-        body["size"] = json!(size.trim());
-    }
-    // @arch step lean-build 40: build -> gateway: POST /lean/v1/builds with git and commit
-    // @arch step lean-build 50: gateway --> build: build ID and state
-    let r = gw
-        .request(Method::POST, "/lean/v1/builds", Some(&body), TIMEOUT)
-        .await?;
-    let v = answer(gw, r).await?;
+    let size = s.size.filter(|s| !s.trim().is_empty());
+    let v = match on {
+        Builder::Cluster(gw) => {
+            let mut body = json!({ "git": git, "rev": rev });
+            if !s.targets.is_empty() {
+                body["targets"] = json!(s.targets);
+            }
+            if let Some(size) = size {
+                body["size"] = json!(size.trim());
+            }
+            // @arch step lean-build 40: build -> gateway: POST /lean/v1/builds with git and commit
+            // @arch step lean-build 50: gateway --> build: build ID and state
+            let r = gw
+                .request(Method::POST, "/lean/v1/builds", Some(&body), TIMEOUT)
+                .await?;
+            answer(gw, r).await?
+        }
+        Builder::Here => {
+            ensure!(
+                size.is_none(),
+                "--size chooses a machine on Functorial. This build runs on this computer."
+            );
+            eprintln!(
+                "Building on this computer. The project's build code runs with your permissions."
+            );
+            project::create(&git, &rev, &s.targets).await?
+        }
+    };
     println!("{}", render(&v, now()));
     let id = one(&v["build"]);
     let id = path_id(&id)?.to_owned();
     if s.watch {
-        return watch(gw, &id, v).await;
+        return watch(on, &id, v).await;
     }
     if !finished(&v) {
         eprintln!("`endo lean build status {id} --watch` follows it.");
@@ -418,13 +464,12 @@ pub async fn start(gw: &Gateway, s: Start) -> Result<ExitCode> {
 }
 
 // @arch node: Show one build
-// @arch io gateway: GET /lean/v1/builds/{id}
-pub async fn status(gw: &Gateway, id: &str, follow: bool) -> Result<ExitCode> {
+pub async fn status(on: &Builder, id: &str, follow: bool) -> Result<ExitCode> {
     let id = path_id(id)?;
-    let v = get(gw, &format!("/lean/v1/builds/{id}")).await?;
+    let v = on.status(id).await?;
     if follow && !finished(&v) {
         println!("{}", render(&v, now()));
-        return watch(gw, id, v).await;
+        return watch(on, id, v).await;
     }
     println!("{}", render(&v, now()));
     Ok(ExitCode::SUCCESS)
@@ -432,10 +477,16 @@ pub async fn status(gw: &Gateway, id: &str, follow: bool) -> Result<ExitCode> {
 
 // @arch node: Print the end of a log
 // @arch io gateway: GET /lean/v1/builds/{id}/log
-pub async fn log(gw: &Gateway, id: &str) -> Result<ExitCode> {
+pub async fn log(on: &Builder, id: &str) -> Result<ExitCode> {
     let id = path_id(id)?;
-    let v = get(gw, &format!("/lean/v1/builds/{id}/log?tail={LOG_TAIL}")).await?;
-    let log = clean(v["log"].as_str().unwrap_or_default());
+    let log = match on {
+        Builder::Cluster(gw) => {
+            let v = get(gw, &format!("/lean/v1/builds/{id}/log?tail={LOG_TAIL}")).await?;
+            v["log"].as_str().unwrap_or_default().to_owned()
+        }
+        Builder::Here => project::log(id, LOG_TAIL as u64)?,
+    };
+    let log = clean(&log);
     print!("{log}");
     if !log.is_empty() && !log.ends_with('\n') {
         println!();
@@ -445,9 +496,14 @@ pub async fn log(gw: &Gateway, id: &str) -> Result<ExitCode> {
 
 // @arch node: List builds
 // @arch io gateway: GET /lean/v1/builds
-pub async fn list(gw: &Gateway) -> Result<ExitCode> {
-    let v = get(gw, "/lean/v1/builds").await?;
-    let builds = v["builds"].as_array().cloned().unwrap_or_default();
+pub async fn list(on: &Builder) -> Result<ExitCode> {
+    let builds = match on {
+        Builder::Cluster(gw) => {
+            let v = get(gw, "/lean/v1/builds").await?;
+            v["builds"].as_array().cloned().unwrap_or_default()
+        }
+        Builder::Here => project::list()?,
+    };
     if builds.is_empty() {
         println!("No builds.");
     }
@@ -467,18 +523,21 @@ pub async fn list(gw: &Gateway) -> Result<ExitCode> {
 
 // @arch node: Stop a build and keep its volume
 // @arch io gateway: DELETE /lean/v1/builds/{id}
-pub async fn cancel(gw: &Gateway, id: &str) -> Result<ExitCode> {
+pub async fn cancel(on: &Builder, id: &str) -> Result<ExitCode> {
     let id = path_id(id)?;
-    let r = gw
-        .request(
-            Method::DELETE,
-            &format!("/lean/v1/builds/{id}"),
-            None,
-            TIMEOUT,
-        )
-        .await?;
-    answer(gw, r).await?;
-    println!("Stopped build {id}. Its volume is kept: starting the same build again resumes it.");
+    let kept = match on {
+        Builder::Cluster(gw) => {
+            let path = format!("/lean/v1/builds/{id}");
+            let r = gw.request(Method::DELETE, &path, None, TIMEOUT).await?;
+            answer(gw, r).await?;
+            "volume is"
+        }
+        Builder::Here => {
+            project::cancel(id).await?;
+            "files are"
+        }
+    };
+    println!("Stopped build {id}. Its {kept} kept: starting the same build again resumes it.");
     Ok(ExitCode::SUCCESS)
 }
 

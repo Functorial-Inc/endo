@@ -5,6 +5,8 @@
 | --- | --- | --- |
 | [`lean`](../../../src/lean.rs) | core | Check one Lean file, here or on the cluster, and read its diagnostics |
 | [`lean::local`](../../../src/lean/local.rs) | local | Check Lean on this machine, with a toolchain and Mathlib that Nix helps fetch |
+| [`lean::project`](../../../src/lean/project.rs) | local | Build a Lake project on this machine, in the background |
+| [`lean::repl`](../../../src/lean/repl.rs) | local | A Lean process on this machine that keeps its environments between inputs |
 <!-- arch:end files -->
 
 ## Calls
@@ -17,7 +19,9 @@ flowchart LR
   auth__Gateway__send["auth::Gateway::send"]:::remote
   auth__checked["auth::checked"]:::remote
   backend__current["backend::current"]:::core
+  build["build"]:::remote
   ext_dot_endo(["~/.endo"]):::external
+  ext_executable(["Endo executable"]):::external
   ext_gateway(["Functorial gateway"]):::external
   ext_lean_tools(["Lean toolchain"]):::external
   ext_mathlib(["Lean and Mathlib releases"]):::external
@@ -30,17 +34,39 @@ flowchart LR
   lean__local__budget["local::budget"]:::local
   lean__local__check["local::check"]:::local
   lean__local__finish["local::finish"]:::local
+  lean__local__imports["local::imports"]:::local
   lean__local__install["local::install"]:::local
+  lean__local__lake["local::lake"]:::local
   lean__local__lock["local::lock"]:::local
   lean__local__prepare["local::prepare"]:::local
   lean__local__ready["local::ready"]:::local
+  lean__local__room["local::room"]:::local
   lean__local__tool["local::tool"]:::local
   lean__new_failures["new_failures"]:::core
+  lean__project__Build__lock["project::Build::lock"]:::local
+  lean__project__Build__running["project::Build::running"]:::local
+  lean__project__Build__saved["project::Build::saved"]:::local
+  lean__project__Build__state["project::Build::state"]:::local
+  lean__project__Build__tail["project::Build::tail"]:::local
+  lean__project__cancel["project::cancel"]:::local
+  lean__project__create["project::create"]:::local
+  lean__project__environment["project::environment"]:::local
+  lean__project__list["project::list"]:::local
+  lean__project__modules["project::modules"]:::local
+  lean__project__run["project::run"]:::local
+  lean__project__step["project::step"]:::local
+  lean__project__steps["project::steps"]:::local
+  lean__project__uses_mathlib["project::uses_mathlib"]:::local
   lean__render["render"]:::core
+  lean__repl__Worker__run["repl::Worker::run"]:::local
+  lean__repl__Worker__start["repl::Worker::start"]:::local
+  lean__session_key["session_key"]:::core
   main["main"]:::entry
   memory__available["memory::available"]:::local
+  memory__held["memory::held"]:::local
   nix["nix"]:::core
   repl["repl"]:::ui
+  session["session"]:::remote
   spec["spec"]:::core
   toolchain__command["toolchain::command"]:::local
   toolchain__finish["toolchain::finish"]:::local
@@ -49,6 +75,11 @@ flowchart LR
   toolchain__say["toolchain::say"]:::local
   tools["tools"]:::local
   tui["tui"]:::ui
+  build --> lean__project__Build__state
+  build --> lean__project__Build__tail
+  build --> lean__project__cancel
+  build --> lean__project__create
+  build --> lean__project__list
   lean__check --> backend__current
   lean__check --> lean__evaluate
   lean__check --> lean__local__check
@@ -70,6 +101,10 @@ flowchart LR
   lean__local__finish --> lean__MemoryStop__local
   lean__local__finish --> lean__local__budget
   lean__local__finish --> toolchain__finish
+  lean__local__imports --> lean__local__lake
+  lean__local__imports --> lean__local__prepare
+  lean__local__imports --> lean__local__tool
+  lean__local__imports --> lean__project__environment
   lean__local__install -.-> ext_dot_endo
   lean__local__install -.-> ext_mathlib
   lean__local__install --> lean__local__lock
@@ -78,20 +113,64 @@ flowchart LR
   lean__local__install --> toolchain__keep
   lean__local__install --> toolchain__require
   lean__local__install --> toolchain__say
+  lean__local__lake --> toolchain__command
+  lean__local__lake --> toolchain__keep
+  lean__local__lake --> toolchain__require
   lean__local__lock -.-> ext_dot_endo
   lean__local__prepare -.-> ext_dot_endo
   lean__local__prepare -.-> ext_mathlib
   lean__local__prepare --> lean__local__install
   lean__local__prepare --> lean__local__lock
   lean__local__prepare --> lean__local__ready
+  lean__local__prepare --> lean__local__room
   lean__local__prepare --> toolchain__command
   lean__local__prepare --> toolchain__say
   lean__local__tool --> lean__local__install
   lean__local__tool --> toolchain__command
+  lean__project__Build__lock -.-> ext_dot_endo
+  lean__project__Build__running -.-> ext_dot_endo
+  lean__project__Build__saved -.-> ext_dot_endo
+  lean__project__Build__state --> lean__project__Build__running
+  lean__project__Build__state --> lean__project__Build__saved
+  lean__project__Build__state --> lean__project__Build__tail
+  lean__project__Build__tail -.-> ext_dot_endo
+  lean__project__cancel --> lean__project__Build__running
+  lean__project__cancel --> lean__project__Build__saved
+  lean__project__create -.-> ext_dot_endo
+  lean__project__create -.-> ext_executable
+  lean__project__create --> lean__project__Build__lock
+  lean__project__create --> lean__project__Build__saved
+  lean__project__create --> lean__project__Build__state
+  lean__project__environment --> lean__project__Build__saved
+  lean__project__environment --> lean__project__modules
+  lean__project__list -.-> ext_dot_endo
+  lean__project__modules -.-> ext_dot_endo
+  lean__project__run --> lean__local__budget
+  lean__project__run --> lean__project__Build__running
+  lean__project__run -.-> lean__project__Build__saved
+  lean__project__run --> lean__project__steps
+  lean__project__run --> memory__held
+  lean__project__step -.-> ext_lean_tools
+  lean__project__steps -.-> ext_dot_endo
+  lean__project__steps --> lean__local__lake
+  lean__project__steps --> lean__local__room
+  lean__project__steps --> lean__project__Build__saved
+  lean__project__steps --> lean__project__step
+  lean__project__steps --> lean__project__uses_mathlib
+  lean__project__uses_mathlib -.-> ext_dot_endo
+  lean__repl__Worker__run -.-> memory__held
+  lean__repl__Worker__start -.-> ext_lean_tools
+  lean__repl__Worker__start --> lean__local__budget
+  lean__repl__Worker__start --> lean__local__imports
+  lean__repl__Worker__start -.-> memory__held
+  lean__session_key --> backend__current
+  lean__session_key --> lean__env_key
   main --> lean__check
   main --> lean__local__prepare
+  main --> lean__project__run
   nix --> lean__local__budget
-  repl --> lean__env_key
+  repl --> lean__session_key
+  session --> lean__repl__Worker__start
   spec --> lean__check
   spec --> lean__environment
   spec --> lean__local__finish
@@ -116,6 +195,7 @@ flowchart LR
 | Item | Purpose |
 | --- | --- |
 | [`lean::env_key`](../../../src/lean.rs) | The Lean environment: flag, LEAN_ENV or the default |
+| [`lean::session_key`](../../../src/lean.rs) | The environment a REPL starts on, where Lean runs now |
 | [`lean::environment`](../../../src/lean.rs) | The label that ties evidence to the environment that produced it |
 | [`lean::check`](../../../src/lean.rs) | Compile one file. A failure or a `sorry` is an error |
 | [`lean::evaluate`](../../../src/lean.rs) | Post the file, waiting while every worker is busy |
@@ -128,8 +208,30 @@ flowchart LR
 | [`lean::local::lock`](../../../src/lean/local.rs) | Take a lock that other Endo processes respect |
 | [`lean::local::install`](../../../src/lean/local.rs) | Install the pinned Lean release with elan, without Mathlib |
 | [`lean::local::tool`](../../../src/lean/local.rs) | A command on the pinned toolchain, which is installed on first use |
+| [`lean::local::Imports`](../../../src/lean/local.rs) | Lean on an environment, and the modules to import there |
+| [`lean::local::imports`](../../../src/lean/local.rs) | Find the environment for a REPL: Mathlib, or a project built here |
+| [`lean::local::lake`](../../../src/lean/local.rs) | A command in a project, with elan, Git and the toolchain that the project names |
 | [`lean::local::prepare`](../../../src/lean/local.rs) | Fetch Lean and Mathlib once, whichever Endo process asks first |
+| [`lean::local::room`](../../../src/lean/local.rs) | Refuse a copy of Mathlib that the disk cannot hold |
 | [`lean::local::budget`](../../../src/lean/local.rs) | How much private memory a check may take, or why it would run out |
 | [`lean::local::finish`](../../../src/lean/local.rs) | Run a compiler within the memory budget, and say plainly when it runs out |
 | [`lean::local::check`](../../../src/lean/local.rs) | Compile one file with Mathlib imported, as the cluster does |
+| [`lean::project::Build`](../../../src/lean/project.rs) | One build's folder |
+| [`lean::project::Build::lock`](../../../src/lean/project.rs) | Claim a build, so that one process runs it |
+| [`lean::project::Build::running`](../../../src/lean/project.rs) | Is the process that runs the build still alive |
+| [`lean::project::Build::saved`](../../../src/lean/project.rs) | The state as the build last saved it |
+| [`lean::project::Build::tail`](../../../src/lean/project.rs) | The end of the log |
+| [`lean::project::Build::state`](../../../src/lean/project.rs) | The saved state, corrected when the process that wrote it is gone |
+| [`lean::project::create`](../../../src/lean/project.rs) | Start a build in a process that outlives this one |
+| [`lean::project::list`](../../../src/lean/project.rs) | Every build on this machine, newest first |
+| [`lean::project::cancel`](../../../src/lean/project.rs) | Stop a build and everything it started |
+| [`lean::project::run`](../../../src/lean/project.rs) | Run a build to its end inside the detached process |
+| [`lean::project::steps`](../../../src/lean/project.rs) | Fetch the commit, get Mathlib compiled if it is used, and build |
+| [`lean::project::step`](../../../src/lean/project.rs) | Run one program of a build, with its output in the log |
+| [`lean::project::uses_mathlib`](../../../src/lean/project.rs) | Does the project depend on Mathlib |
+| [`lean::project::environment`](../../../src/lean/project.rs) | Where a finished build is, and the modules that a REPL on it imports |
+| [`lean::project::modules`](../../../src/lean/project.rs) | Find what a REPL on a build imports |
+| [`lean::repl::Worker`](../../../src/lean/repl.rs) | The process, its pipes and the memory it may use |
+| [`lean::repl::Worker::start`](../../../src/lean/repl.rs) | Start Lean on an environment and wait until its imports are loaded |
+| [`lean::repl::Worker::run`](../../../src/lean/repl.rs) | Run one input on an environment. `false` means that the process is gone |
 <!-- arch:end items -->

@@ -1,8 +1,10 @@
 // @arch module core: Check one Lean file, here or on the cluster, and read its diagnostics
 //! Both the agent and `endo lean` check a complete file. `backend.rs` says where.
 //! `endo lean repl` keeps a session instead (`session.rs`, `repl.rs`), and `endo lean build`
-//! builds a whole Lake project on the cluster (`build.rs`).
+//! builds a whole Lake project (`build.rs`). Both run in the same place as a check.
 pub mod local;
+pub mod project;
+pub mod repl;
 
 use crate::auth::{checked, clean, read_capped, retry_after, Gateway};
 use crate::backend::{self, Lean};
@@ -21,6 +23,17 @@ pub fn env_key(flag: Option<String>) -> String {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| DEFAULT_ENV.into())
+}
+
+// @arch node: The environment a REPL starts on, where Lean runs now
+pub fn session_key(flag: Option<String>) -> String {
+    let key = env_key(flag);
+    // The default names the same toolchain and Mathlib in both places.
+    if backend::current().lean == Lean::Local && key == DEFAULT_ENV {
+        local::ENV.into()
+    } else {
+        key
+    }
 }
 
 // @arch node: The label that ties evidence to the environment that produced it

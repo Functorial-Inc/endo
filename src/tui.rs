@@ -7,6 +7,7 @@ pub(crate) mod highlight;
 pub(crate) mod input;
 mod latex;
 mod pointer;
+pub(crate) mod print;
 mod restart;
 pub(crate) mod screen;
 pub(crate) mod setup;

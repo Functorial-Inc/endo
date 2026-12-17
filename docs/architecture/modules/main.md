@@ -24,6 +24,7 @@ flowchart LR
   backend__choose["backend::choose"]:::core
   backend__save["backend::save"]:::core
   backend__validate["backend::validate"]:::core
+  build__Builder__current["build::Builder::current"]:::remote
   build__cancel["build::cancel"]:::remote
   build__list["build::list"]:::remote
   build__log["build::log"]:::remote
@@ -33,24 +34,28 @@ flowchart LR
   inference__label["inference::label"]:::remote
   lean__check["lean::check"]:::core
   lean__local__prepare["lean::local::prepare"]:::local
+  lean__project__run["lean::project::run"]:::local
   main__lean_build["lean_build"]:::entry
   main__main["main"]:::entry
   main__run["run"]:::entry
   main__run_once["run_once"]:::entry
   main__setup["setup"]:::entry
+  repl__paint__Colors__detect["repl::paint::Colors::detect"]:::ui
   repl__run["repl::run"]:::ui
   spec__run["spec::run"]:::core
   toolchain__package["toolchain::package"]:::local
   tui__run["tui::run"]:::ui
   tui__setup__run["tui::setup::run"]:::ui
   tui__setup__switched["tui::setup::switched"]:::ui
+  tui__theme__system_is_light["tui::theme::system_is_light"]:::ui
   update__run["update::run"]:::remote
-  main__lean_build --> auth__Gateway__open
+  main__lean_build --> build__Builder__current
   main__lean_build --> build__cancel
   main__lean_build --> build__list
   main__lean_build --> build__log
   main__lean_build --> build__start
   main__lean_build --> build__status
+  main__lean_build --> lean__project__run
   main__main --> auth__finish_refresh
   main__main --> backend__validate
   main__main --> main__run
@@ -68,10 +73,12 @@ flowchart LR
   main__run_once -.-> inference__label
   main__run_once --> lean__check
   main__run_once --> main__setup
+  main__run_once -.-> repl__paint__Colors__detect
   main__run_once -.-> spec__run
   main__run_once --> toolchain__package
   main__run_once --> tui__run
   main__run_once --> tui__setup__switched
+  main__run_once -.-> tui__theme__system_is_light
   main__run_once --> update__run
   main__setup --> auth__Gateway__open
   main__setup -.-> auth__creds__Store__load

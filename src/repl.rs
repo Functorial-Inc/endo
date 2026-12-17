@@ -1,5 +1,6 @@
 // @arch module ui: The Lean REPL: prompts, commands and printed answers
-//! `endo lean repl`: Lean inputs, one after another, in a session on the cluster (`session.rs`).
+//! `endo lean repl`: Lean inputs, one after another, in a session on the
+//! cluster or this machine (`session.rs`).
 //! Each input runs on the environment the last input that succeeded left; a failed one changes
 //! nothing. On a terminal the input is edited inline (`line.rs`) with Lean's `\name` abbreviations
 //! and highlighting; from a pipe each line is an input, with no prompts and no colour, and the exit
@@ -163,7 +164,7 @@ pub fn render(a: &Answer, elapsed: Duration, th: &Theme) -> Vec<Line<'static>> {
             Span::styled(position(s.line, s.col), muted),
             Span::styled("sorry", Style::default().fg(th.lean)),
         ]));
-        out.extend(lean_lines(&clean(s.goal.trim_end()), "  ", th));
+        out.extend(lean_lines(&clean(s.goal.trim()), "  ", th));
     }
     let (word, style) = match a.end.as_deref().filter(|e| *e != "done") {
         Some(e) => (format!("ended: {}", clean(e)), Style::default().fg(th.bad)),
@@ -351,7 +352,7 @@ async fn unless_interrupted<T>(
 // @arch calls: Repl::input, Repl::close · `repl` is bound through a match on Ctrl-C
 // @arch io user: Inputs from a terminal or stdin, answers on stdout
 pub async fn run(gw: &Gateway, key: Option<String>) -> Result<ExitCode> {
-    let key = crate::lean::env_key(key);
+    let key = crate::lean::session_key(key);
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     let out = Out::new(if interactive {
         Colors::detect()

@@ -13,8 +13,8 @@ stateDiagram-v2
   Download --> [*]: Lean and Mathlib are ready
   SignIn --> Failed: denied, timed out or offline
   Download --> Failed: no space, no network or no Nix
-  Choose --> SignIn: either part runs on Functorial
-  Choose --> Download: both parts are local
+  Choose --> SignIn: Functorial Lean, or Start with any part on Functorial
+  Choose --> Download: Lean is local and not here yet
   Choose --> [*]: nothing to fetch
   Upgrade --> SignIn: accept
   Failed --> Choose: try again
@@ -33,8 +33,8 @@ stateDiagram-v2
 | 5 | Download → [*]: Lean and Mathlib are ready | [`tui::setup::Modal::advance`](../../../src/tui/setup.rs) |
 | 6 | SignIn → Failed: denied, timed out or offline | [`tui::setup::Modal::advance`](../../../src/tui/setup.rs) |
 | 7 | Download → Failed: no space, no network or no Nix | [`tui::setup::Modal::advance`](../../../src/tui/setup.rs) |
-| 8 | Choose → SignIn: either part runs on Functorial | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |
-| 9 | Choose → Download: both parts are local | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |
+| 8 | Choose → SignIn: Functorial Lean, or Start with any part on Functorial | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |
+| 9 | Choose → Download: Lean is local and not here yet | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |
 | 10 | Choose → [*]: nothing to fetch | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |
 | 11 | Upgrade → SignIn: accept | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |
 | 12 | Failed → Choose: try again | [`tui::setup::Modal::apply`](../../../src/tui/setup.rs) |

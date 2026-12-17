@@ -88,6 +88,8 @@ enum Page {
 #[derive(Debug, PartialEq)]
 enum Do {
     Save,
+    /// Save from the local Lean row, which never opens a browser.
+    SaveLocal,
     Upgrade,
     Retry,
     Close,
@@ -243,20 +245,30 @@ impl Modal {
     // @arch node: Save the choice and start what it needs
     fn apply(&mut self, what: Do) -> Option<String> {
         match what {
-            Do::Save => {
+            Do::Save | Do::SaveLocal => {
                 if let Err(e) = backend::save(self.choice) {
                     self.note = clean(&format!("{e:#}"));
                     return None;
                 }
-                if self.choice.account() && !self.found.signed_in {
-                    // @arch state setup: Choose -> SignIn: either part runs on Functorial
+                let needs_account = self.choice.account() && !self.found.signed_in;
+                if needs_account && what == Do::Save {
+                    // @arch state setup: Choose -> SignIn: Functorial Lean, or Start with any part on Functorial
                     self.sign_in();
                 } else if self.choice.lean == Lean::Local && !self.found.ready {
-                    // @arch state setup: Choose -> Download: both parts are local
+                    // @arch state setup: Choose -> Download: Lean is local and not here yet
                     self.download();
                 } else {
                     // @arch state setup: Choose -> [*]: nothing to fetch
-                    return Some("Saved".into());
+                    return Some(format!(
+                        "Saved. Models: {}. Lean: {}.{}",
+                        self.choice.inference.name(),
+                        self.choice.lean.name(),
+                        if needs_account {
+                            " Run `endo auth login` before you use Functorial's models."
+                        } else {
+                            ""
+                        }
+                    ));
                 }
                 None
             }
@@ -307,7 +319,8 @@ impl Modal {
                 let hit = modal.buttons.iter().find(|(r, _)| r.contains(at));
                 let row = hit.map(|(_, row)| *row)?;
                 modal.row = row;
-                modal.key(KeyCode::Enter)
+                // A click on a choice only chooses it. Start is there to finish with the mouse.
+                modal.key(KeyCode::Char(' '))
             }
             _ => None,
         }?;
@@ -331,21 +344,26 @@ impl Modal {
             KeyCode::Enter | KeyCode::Char(' ') => {
                 return match (&self.page, self.row) {
                     (Page::Choose, START) => Some(Do::Save),
+                    // Lean is the last choice, so Enter there also finishes. Space only chooses.
                     (Page::Choose, row) => {
-                        self.pick(row);
-                        None
+                        let last = row >= PROVIDERS.len() && code == KeyCode::Enter;
+                        (self.pick(row) && last).then_some(match self.choice.lean {
+                            Lean::Local => Do::SaveLocal,
+                            Lean::Functorial => Do::Save,
+                        })
                     }
                     (Page::Upgrade(_), 0) => Some(Do::Upgrade),
                     (Page::Failed(_), 0) => Some(Do::Retry),
                     _ => Some(Do::Close),
-                }
+                };
             }
             _ => (),
         }
         None
     }
 
-    fn pick(&mut self, row: usize) {
+    /// False when the row cannot be chosen. The note then says why.
+    fn pick(&mut self, row: usize) -> bool {
         self.note.clear();
         match row {
             0..=2 => {
@@ -362,6 +380,7 @@ impl Modal {
             3 => self.choice.lean = Lean::Local,
             _ => self.choice.lean = Lean::Functorial,
         }
+        self.note.is_empty()
     }
 
     // @arch node: Draw the dialog over whatever is on screen
@@ -418,7 +437,10 @@ impl Modal {
         let (labels, keys): (&[&str], _) = match self.page.clone() {
             Page::Choose => {
                 self.options(f, body);
-                (&[" Start "], "↑↓ move · Enter choose · Esc decide later")
+                (
+                    &[" Start "],
+                    "↑↓ move · Space choose · Enter on Lean saves and closes · Esc decide later",
+                )
             }
             Page::SignIn => {
                 let url = self.url.lock().unwrap().clone();
@@ -710,6 +732,31 @@ mod tests {
         let esc = Event::Key(KeyCode::Esc.into());
         assert_eq!(Modal::input(&mut slot, &esc).as_deref(), Some(""));
         assert!(slot.is_none());
+    }
+
+    #[test]
+    fn enter_on_lean_finishes_and_space_only_chooses() {
+        let mut m = Modal::new(Page::Choose, ALL);
+        m.choice.lean = Lean::Functorial;
+        m.row = 3;
+        assert_eq!(m.key(KeyCode::Char(' ')), None);
+        assert_eq!(m.choice.lean, Lean::Local);
+        m.choice.lean = Lean::Functorial;
+        assert_eq!(m.key(KeyCode::Enter), Some(Do::SaveLocal));
+        assert_eq!(m.choice.lean, Lean::Local);
+        m.row = 4;
+        assert_eq!(m.key(KeyCode::Enter), Some(Do::Save));
+        assert_eq!(m.choice.lean, Lean::Functorial);
+        // A model is not the last choice.
+        m.row = 1;
+        assert_eq!(m.key(KeyCode::Enter), None);
+        assert_eq!(m.choice.inference, Inference::Codex);
+        // What cannot be installed is not saved.
+        m.found.lean = false;
+        m.row = 3;
+        assert_eq!(m.key(KeyCode::Enter), None);
+        assert_eq!(m.choice.lean, Lean::Functorial);
+        assert!(screen(&mut m, 100, 30).contains("Install Nix first"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # One agent turn
 
-`endo run` follows the same path and prints to the terminal. Tools run one at a time, in order, so a Lean check sees the edit before it. A stream that closes early is an error even if its last tool call looks complete.
+`endo run` follows the same path and prints to the terminal through `tui::print::Printer`, which holds a line back while later text could still change how it reads. Tools run one at a time, in order, so a Lean check sees the edit before it. A stream that closes early is an error even if its last tool call looks complete.
 
 If the gateway reports an output limit, the next round requests smaller
 steps. This retry is available once per turn and counts toward the round

@@ -28,11 +28,13 @@ flowchart LR
   backend__switch["switch"]:::core
   backend__upgrade_lean["upgrade_lean"]:::core
   backend__validate["validate"]:::core
+  build["build"]:::remote
   ext_dot_endo(["~/.endo"]):::external
   inference["inference"]:::remote
   lean["lean"]:::core
   main["main"]:::entry
   nix["nix"]:::core
+  session["session"]:::remote
   spec["spec"]:::core
   tui["tui"]:::ui
   agent --> backend__current
@@ -57,6 +59,7 @@ flowchart LR
   backend__upgrade_lean --> backend__saved
   backend__validate -.-> backend__agents
   backend__validate -.-> backend__programs
+  build --> backend__current
   inference --> backend__current
   inference --> backend__find
   inference --> backend__programs
@@ -65,6 +68,7 @@ flowchart LR
   main --> backend__save
   main --> backend__validate
   nix --> backend__current
+  session --> backend__current
   spec --> backend__agents
   spec --> backend__current
   spec --> backend__find

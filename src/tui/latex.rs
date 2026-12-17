@@ -513,7 +513,17 @@ fn to_unicode(src: &str) -> String {
 }
 
 /// Only transform delimited math in prose. Keep Lean code and unfinished expressions literal.
-pub fn segments(mut src: &str) -> Vec<(String, bool)> {
+pub fn segments(src: &str) -> Vec<(String, bool)> {
+    scan(src).0
+}
+
+/// Whether more text could still close a delimiter, and so change how `src` reads.
+pub fn unfinished(src: &str) -> bool {
+    scan(src).1
+}
+
+fn scan(mut src: &str) -> (Vec<(String, bool)>, bool) {
+    let mut open_end = false;
     let mut pieces = Vec::new();
     let mut out = String::new();
     while !src.is_empty() {
@@ -536,6 +546,7 @@ pub fn segments(mut src: &str) -> Vec<(String, bool)> {
             let rest = &src[open.len()..];
             let Some((body, after)) = rest.split_once(close) else {
                 out.push_str(src);
+                open_end = true;
                 break;
             };
             if open.starts_with('`') {
@@ -564,7 +575,7 @@ pub fn segments(mut src: &str) -> Vec<(String, bool)> {
     if !out.is_empty() {
         pieces.push((out, false));
     }
-    pieces
+    (pieces, open_end)
 }
 
 #[cfg(test)]

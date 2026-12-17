@@ -1,7 +1,7 @@
 // @arch module remote: A Lean session that survives being lost
-//! A Lean session on the cluster (`/lean/v1/sessions`): a warm REPL held for one user, where each
-//! command runs on an environment an earlier one left. `endo lean repl` runs each input on the
-//! environment of the last one that succeeded.
+//! A Lean session, on the cluster (`/lean/v1/sessions`) or in a process here (`lean/repl.rs`): a
+//! warm REPL held for one user, where each command runs on an environment an earlier one left.
+//! `endo lean repl` runs each input on the environment of the last one that succeeded.
 //!
 //! A session can be lost: idle too long, evicted for another, its worker gone, or ended by a
 //! command that ran out of time or memory. The service then answers 410 (404 or 409 when it no
@@ -10,6 +10,8 @@
 //! and the caller goes on from the same place.
 
 use crate::auth::{clean, read_capped, retry_after, Gateway};
+use crate::backend::{self, Lean};
+use crate::lean::repl::Worker;
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::Method;
 use serde::Deserialize;
@@ -175,10 +177,17 @@ fn valid_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))
 }
 
+// @arch node: Who runs the inputs: the cluster, or a Lean process on this machine
+enum Host {
+    Cluster(Gateway),
+    /// Empty when the process is gone: an input that is cancelled drops it.
+    Here(Option<Box<Worker>>),
+}
+
 // @arch node: A session ID and the journal of inputs that can rebuild it
 // @arch states lean-session: Lean session
 pub struct Session {
-    gw: Gateway,
+    host: Host,
     key: String,
     id: Option<String>,
     /// The service's id for the session's base environment, the header's import.
@@ -197,7 +206,10 @@ impl Session {
     pub fn new(gw: &Gateway, key: &str) -> Result<Session> {
         // @arch state lean-session: [*] -> Unopened: new
         Ok(Session {
-            gw: gw.patient(COMMAND_TIMEOUT)?,
+            host: match backend::current().lean {
+                Lean::Local => Host::Here(None),
+                Lean::Functorial => Host::Cluster(gw.patient(COMMAND_TIMEOUT)?),
+            },
             key: key.to_owned(),
             id: None,
             base: 0,
@@ -227,6 +239,14 @@ impl Session {
         self.journal.clear();
     }
 
+    /// Who refused a request. Only the cluster does.
+    fn origin(&self) -> &str {
+        match &self.host {
+            Host::Cluster(gw) => gw.origin(),
+            Host::Here(_) => "this computer",
+        }
+    }
+
     fn tip(&self) -> u64 {
         self.journal.last().map_or(self.base, |(_, e)| *e)
     }
@@ -243,9 +263,18 @@ impl Session {
     // @arch node: Ask for a session on an environment
     // @arch io gateway: POST /lean/v1/sessions
     async fn create(&mut self) -> Result<()> {
+        let gw = match &mut self.host {
+            Host::Cluster(gw) => gw,
+            Host::Here(slot) => {
+                *slot = Some(Box::new(Worker::start(&self.key).await?));
+                self.id = Some("local".into());
+                self.base = 0;
+                return Ok(());
+            }
+        };
         // @arch step lean-repl 40: session -> gateway: POST /lean/v1/sessions
         let r = call(
-            &self.gw,
+            gw,
             Method::POST,
             "/lean/v1/sessions",
             Some(&json!({ "env": self.key })),
@@ -253,7 +282,7 @@ impl Session {
         )
         .await?;
         if r.status != 200 {
-            return Err(r.refusal(self.gw.origin()));
+            return Err(r.refusal(gw.origin()));
         }
         match (
             r.body["session"].as_str().filter(|s| valid_id(s)),
@@ -288,15 +317,15 @@ impl Session {
             } else {
                 self.journal[i - 1].1
             };
-            let (cmd, _) = &self.journal[i];
+            let cmd = self.journal[i].0.clone();
             // @arch step lean-repl 70: session -> gateway: run it again
-            let r = self.command(cmd, on).await?;
+            let r = self.command(&cmd, on).await?;
             let answer = match r.status {
                 200 => serde_json::from_value::<Answer>(r.body).ok(),
                 _ if r.gone().is_some() => bail!(
                     "The Lean session was lost, and the new one was lost too while endo ran the earlier inputs again. Try again, or :reset."
                 ),
-                _ => return Err(r.refusal(self.gw.origin())),
+                _ => return Err(r.refusal(self.origin())),
             };
             match answer.filter(Answer::ok).and_then(|a| a.env) {
                 Some(e) => self.journal[i].1 = e,
@@ -322,10 +351,27 @@ impl Session {
 
     // @arch node: Run Lean on an environment
     // @arch io gateway: POST /lean/v1/sessions/{id}/commands
-    async fn command(&self, cmd: &str, env: u64) -> Result<Reply> {
+    async fn command(&mut self, cmd: &str, env: u64) -> Result<Reply> {
         let id = self.id.as_deref().context("no Lean session")?;
+        let gw = match &mut self.host {
+            Host::Cluster(gw) => gw,
+            Host::Here(slot) => {
+                // Ctrl-C drops this future, and the worker in it: its answer would come too late.
+                let Some(mut worker) = slot.take() else {
+                    return Ok(Reply {
+                        status: 410,
+                        body: json!({"error":{"reason":"the last input was stopped"}}),
+                    });
+                };
+                let (body, alive) = worker.run(cmd, env, COMMAND_TIMEOUT).await?;
+                if alive {
+                    *slot = Some(worker);
+                }
+                return Ok(Reply { status: 200, body });
+            }
+        };
         call(
-            &self.gw,
+            gw,
             Method::POST,
             &format!("/lean/v1/sessions/{id}/commands"),
             Some(&json!({ "cmd": cmd, "env": env })),
@@ -359,7 +405,7 @@ impl Session {
                 continue;
             }
             if r.status != 200 {
-                return Err(r.refusal(self.gw.origin()));
+                return Err(r.refusal(self.origin()));
             }
             let answer: Answer =
                 serde_json::from_value(r.body).context("invalid Lean session answer")?;
@@ -382,10 +428,16 @@ impl Session {
 
     // @arch node: Give the slot back. Failure is fine
     // @arch io gateway: DELETE /lean/v1/sessions/{id}
-    async fn delete(&self, id: &str) {
+    async fn delete(&mut self, id: &str) {
+        let gw = match &mut self.host {
+            Host::Cluster(gw) => gw,
+            Host::Here(slot) => {
+                *slot = None;
+                return;
+            }
+        };
         // @arch step lean-repl 140: session -> gateway: DELETE the session
-        let _ = self
-            .gw
+        let _ = gw
             .request(
                 Method::DELETE,
                 &format!("/lean/v1/sessions/{id}"),

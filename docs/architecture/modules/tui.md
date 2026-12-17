@@ -11,6 +11,7 @@
 | [`tui::input`](../../../src/tui/input.rs) | ui | Keys, commands and completion in the chat |
 | [`tui::latex`](../../../src/tui/latex.rs) | ui | TeX math as Unicode |
 | [`tui::pointer`](../../../src/tui/pointer.rs) | ui | Mouse input in the chat |
+| [`tui::print`](../../../src/tui/print.rs) | ui | Print the answer of `endo run` as it streams |
 | [`tui::restart`](../../../src/tui/restart.rs) | local | Hand the conversation to a new executable |
 | [`tui::screen`](../../../src/tui/screen.rs) | ui | Render Markdown in chat and specification reviews and distinguish local shell commands from agent prompts |
 | [`tui::setup`](../../../src/tui/setup.rs) | ui | The first-run choice of providers, the Lean download and the offer after a memory stop |
@@ -102,6 +103,7 @@ flowchart LR
   main --> tui__run
   main --> tui__setup__run
   main --> tui__setup__switched
+  main --> tui__theme__system_is_light
   repl --> tui__editor__Editor__load_history
   repl --> tui__editor__Editor__save_history
   repl --> tui__editor__keymap__Editor__map_key
@@ -271,6 +273,7 @@ flowchart LR
 | [`tui::input::Chat::submit`](../../../src/tui/input.rs) | Sort a submission into a command, a shell command or a prompt |
 | [`tui::input::Chat::input`](../../../src/tui/input.rs) | Turn one terminal event into an edit or an action |
 | [`tui::input::clipboard`](../../../src/tui/input.rs) | Paste from the system clipboard |
+| [`tui::print::Printer`](../../../src/tui/print.rs) | Format Markdown for a terminal, and leave it as written for a pipe or NO_COLOR |
 | [`tui::restart::Saved`](../../../src/tui/restart.rs) | What survives a restart. No credentials |
 | [`tui::restart::prepare`](../../../src/tui/restart.rs) | Write the conversation to a private file |
 | [`tui::restart::exec`](../../../src/tui/restart.rs) | Become the executable now on disk |

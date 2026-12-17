@@ -1,5 +1,7 @@
 # Lean REPL input and session recovery
 
+The diagram shows the cluster. With a local Lean the same session drives a `lean::repl::Worker` instead: one Lean process that runs `src/lean/repl.lean`. Cancelling an input or running out of memory ends that process, which counts as a loss.
+
 The service keeps no journal, so Endo does. A failed input is not added to it. After a loss, `session::Session::reopen` runs the earlier inputs again, and the new one goes on from the same place.
 
 <!-- arch:begin diagram -->

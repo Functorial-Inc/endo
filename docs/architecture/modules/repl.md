@@ -17,7 +17,7 @@ Annotated functions, the modules that call them and what they reach. A dashed ar
 flowchart LR
   ext_user(["Person"]):::external
   ext_worktree(["Working directory"]):::external
-  lean__env_key["lean::env_key"]:::core
+  lean__session_key["lean::session_key"]:::core
   main["main"]:::entry
   repl__Repl__close["Repl::close"]:::ui
   repl__Repl__command["Repl::command"]:::ui
@@ -40,6 +40,7 @@ flowchart LR
   tui__editor__keymap__Editor__readline["tui::editor::keymap::Editor::readline"]:::ui
   tui__editor__keymap__Keys__configured["tui::editor::keymap::Keys::configured"]:::ui
   tui__theme__system_is_light["tui::theme::system_is_light"]:::ui
+  main --> repl__paint__Colors__detect
   main --> repl__run
   repl__Repl__close --> session__Session__close
   repl__Repl__command -.-> ext_worktree
@@ -60,7 +61,7 @@ flowchart LR
   repl__line__key --> tui__editor__keymap__Editor__map_key
   repl__line__key --> tui__editor__keymap__Editor__readline
   repl__run -.-> ext_user
-  repl__run --> lean__env_key
+  repl__run --> lean__session_key
   repl__run --> repl__Repl__close
   repl__run --> repl__Repl__input
   repl__run --> repl__line__Reader__new

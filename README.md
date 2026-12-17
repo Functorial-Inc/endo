@@ -1,6 +1,9 @@
 # Endo
 
-Endo is a terminal editor for specifications, with a built-in agent. It links plain-English intent to Lean and checks the Lean.
+Endo is a specification engineering tool, it bundles an intent editor with an agent and a Lean checker, and applies a 
+partial co-specification process where you work with the agent to refine your natural language specification into 
+properties, then formalize those properties in Lean, and then use that to formally verify the properties. You can 
+use that to "lower the Lean to C" and generate correct, running code.
 
 It runs on your machine with [Claude Code](https://code.claude.com) or [Codex](https://developers.openai.com/codex) and a local Lean, or on [Functorial](https://functorial.inc) with nothing to install. You choose each part separately.
 
@@ -15,6 +18,8 @@ endo setup                  # choose models and where Lean runs
 endo package hello          # run a pinned nixpkgs tool
 endo accounting             # local usage totals
 ```
+
+In a terminal, `endo run` formats the answer: headings, bold text, math and highlighted code, one paragraph at a time. Into a pipe, or with `NO_COLOR` set, it prints the Markdown as the model wrote it.
 
 **The agent can run shell commands with your permissions**, so start in a project you trust.
 
@@ -32,7 +37,8 @@ The first start asks what to use. `endo setup` changes it later, and `endo setup
 - **Switch at any time.** `/agents` lists the agents in the chat and in the spec editor, and `/agents claude`, `/agents codex` or `/agents endo` switches. The next message goes to the new agent with the same conversation, document and tools. Endo remembers the choice, except while `ENDO_INFERENCE` is set. Each reply is signed, so you can see who wrote what.
 - **Local Lean.** Nix supplies elan, Git and curl. elan installs the official Lean release and Mathlib arrives compiled. Z3, Rocq and Dafny come from Nix when the agent first needs them. Nothing is built from source. **Lean runs a file with your permissions and without a sandbox**, so check only code you trust.
 - **Memory.** Endo watches how much private memory Lean holds and stops it before your machine runs out. It then offers to check on Functorial instead. A memory stop is never reported as a failed proof. `ENDO_LEAN_MEMORY` sets the limit in MiB.
-- **Functorial only.** `endo lean repl` and `endo lean build URL` use sessions and builds on Functorial's cluster, and need an account.
+- **`endo lean` follows the same choice.** `endo lean repl` keeps Lean and its environments in memory between inputs, here or in a session on Functorial. `endo lean build URL` builds a Lake project from a Git repository and prints a key for `endo lean repl --env KEY`.
+- **Local builds.** They run in the background in `~/.endo/builds`, with the Lean version that the project names. `endo lean build` has `status`, `log`, `list` and `cancel` for them. **A build runs the project's own code with your permissions.** Each project that uses Mathlib downloads its own copy, about 7 GB. `--size` is for builds on Functorial. `ENDO_LEAN=functorial endo lean build list` shows the builds there.
 
 ### Add your own agent
 

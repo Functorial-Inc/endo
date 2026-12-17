@@ -1,5 +1,7 @@
 # Building a Lake project
 
+The diagram shows the cluster. With a local Lean, `lean::project::create` starts a detached Endo that fetches, builds and saves its state in `~/.endo/builds`. It holds a lock for as long as it lives, so `status` can tell a running build from one that was killed.
+
 The build service has no route to the internet to look up a branch, so Endo resolves it first. Ctrl+C stops watching and leaves the build running.
 
 <!-- arch:begin diagram -->

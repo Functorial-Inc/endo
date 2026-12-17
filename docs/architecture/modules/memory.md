@@ -14,6 +14,7 @@ flowchart LR
   memory__held["held"]:::local
   toolchain["toolchain"]:::local
   lean --> memory__available
+  lean --> memory__held
   toolchain --> memory__held
   classDef core stroke:#1d6b45,stroke-width:2px
   classDef local stroke:#8a5a00,stroke-width:2px

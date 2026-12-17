@@ -14,7 +14,9 @@ Annotated functions, the modules that call them and what they reach. A dashed ar
 ```mermaid
 flowchart LR
   auth__Gateway__send["auth::Gateway::send"]:::remote
+  backend__current["backend::current"]:::core
   ext_gateway(["Functorial gateway"]):::external
+  lean__repl__Worker__start["lean::repl::Worker::start"]:::local
   repl["repl"]:::ui
   session__Reply__gone["Reply::gone"]:::remote
   session__Session__close["Session::close"]:::remote
@@ -34,9 +36,10 @@ flowchart LR
   session__Session__command -.-> ext_gateway
   session__Session__command --> session__call
   session__Session__create -.-> ext_gateway
+  session__Session__create --> lean__repl__Worker__start
   session__Session__create --> session__call
-  session__Session__delete -.-> auth__Gateway__send
   session__Session__delete -.-> ext_gateway
+  session__Session__new --> backend__current
   session__Session__open --> session__Session__reopen
   session__Session__reopen --> session__Reply__gone
   session__Session__reopen --> session__Session__command
@@ -48,7 +51,9 @@ flowchart LR
   session__call -.-> auth__Gateway__send
   session__call -.-> ext_gateway
   classDef ui stroke:#2f6bff,stroke-width:2px
+  classDef core stroke:#1d6b45,stroke-width:2px
   classDef remote stroke:#c4742b,stroke-width:2px
+  classDef local stroke:#8a5a00,stroke-width:2px
   classDef external stroke:#7b7f8c,stroke-width:2px
 ```
 <!-- arch:end calls -->
@@ -61,6 +66,7 @@ flowchart LR
 | [`session::Answer`](../../../src/session.rs) | What Lean said about one input |
 | [`session::Reply::gone`](../../../src/session.rs) | Tell a lost session from any other failure |
 | [`session::call`](../../../src/session.rs) | Send a request, and ask again while Lean is busy |
+| [`session::Host`](../../../src/session.rs) | Who runs the inputs: the cluster, or a Lean process on this machine |
 | [`session::Session`](../../../src/session.rs) | A session ID and the journal of inputs that can rebuild it |
 | [`session::Session::new`](../../../src/session.rs) | Remember the environment. Nothing is opened yet |
 | [`session::Session::open`](../../../src/session.rs) | Make sure there is a live session |

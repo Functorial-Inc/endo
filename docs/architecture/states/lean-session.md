@@ -1,6 +1,6 @@
 # Lean session
 
-The states are implied by two fields of `session::Session`: whether it has an ID, and whether it knows the session is lost.
+A session is lost in the same way on the cluster and on this machine, where losing it means that the Lean process ended. The states are implied by two fields of `session::Session`: whether it has an ID, and whether it knows the session is lost.
 
 <!-- arch:begin diagram -->
 ```mermaid

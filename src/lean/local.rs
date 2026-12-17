@@ -101,6 +101,43 @@ pub async fn tool(name: &str) -> Result<Command> {
     Ok(cmd)
 }
 
+// @arch node: Lean on an environment, and the modules to import there
+pub struct Imports {
+    /// Expects a program of the toolchain and its arguments.
+    pub command: Command,
+    pub modules: Vec<String>,
+}
+
+// @arch node: Find the environment for a REPL: Mathlib, or a project built here
+pub async fn imports(key: &str) -> Result<Imports> {
+    if key == ENV || key == super::DEFAULT_ENV {
+        let dir = prepare().await?;
+        let mut command = tool("lake").await?;
+        command.arg("-d").arg(dir).arg("env");
+        return Ok(Imports {
+            command,
+            modules: vec!["Mathlib".into()],
+        });
+    }
+    let (src, modules) = super::project::environment(key)?;
+    let mut command = lake(&src).await?;
+    command.args(["lake", "env"]);
+    Ok(Imports { command, modules })
+}
+
+// @arch node: A command in a project, with elan, Git and the toolchain that the project names
+pub async fn lake(dir: &Path) -> Result<Command> {
+    toolchain::require("elan").await?;
+    toolchain::keep(&PACKAGES).await?;
+    let mut cmd = toolchain::command(&PACKAGES).await?;
+    cmd.current_dir(dir).env("ELAN_HOME", elan_home()?);
+    let named = dir.join("lean-toolchain").is_file();
+    if !named {
+        cmd.env("ELAN_TOOLCHAIN", TOOLCHAIN);
+    }
+    Ok(cmd)
+}
+
 async fn show(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<String> {
     let mut tail = String::new();
     let mut buf = [0; 4096];
@@ -154,13 +191,7 @@ pub async fn prepare() -> Result<PathBuf> {
     if ready() {
         return Ok(dir);
     }
-    let free = free_disk(&dir).unwrap_or(u64::MAX);
-    ensure!(
-        free >= DISK,
-        "Local Lean and Mathlib need about 11 GB of disk space. {} has {} GB free.",
-        dir.display(),
-        free >> 30
-    );
+    room(&dir)?;
     fs::write(dir.join("lean-toolchain"), format!("{TOOLCHAIN}\n"))?;
     fs::write(
         dir.join("lakefile.toml"),
@@ -201,6 +232,18 @@ pub async fn prepare() -> Result<PathBuf> {
     let _ = fs::remove_dir_all(archives);
     fs::write(dir.join(".ready"), "")?;
     Ok(dir)
+}
+
+// @arch node: Refuse a copy of Mathlib that the disk cannot hold
+pub fn room(dir: &Path) -> Result<()> {
+    let free = free_disk(dir).unwrap_or(u64::MAX);
+    ensure!(
+        free >= DISK,
+        "Local Lean and Mathlib need about 11 GB of disk space. {} has {} GB free.",
+        dir.display(),
+        free >> 30
+    );
+    Ok(())
 }
 
 // Never compile Mathlib here: the check at the end fails if a compiled file is missing.
