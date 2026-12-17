@@ -88,6 +88,20 @@ fn origin(s: &str) -> Result<String> {
     Ok(base)
 }
 
+/// Production unless something asks for staging: the flag, `ENDO_STAGING`, or the URL itself.
+fn choose(staging: bool, url: &str, variable: &str) -> Result<String> {
+    if staging {
+        return Ok(STAGING.to_owned());
+    }
+    if !url.trim().is_empty() {
+        return origin(url);
+    }
+    Ok(match variable.trim() {
+        "" | "0" => PRODUCTION.to_owned(),
+        _ => STAGING.to_owned(),
+    })
+}
+
 pub fn http() -> Result<Client> {
     client(Duration::from_secs(180))
 }
@@ -104,20 +118,14 @@ fn client(read: Duration) -> Result<Client> {
 
 impl Gateway {
     // @arch node: Choose the origin from the flag and the environment
-    // Only staging currently serves both Endo routes. Keep credentials keyed
-    // by the exact ID origin, including when switching between environments.
+    // Credentials are keyed by the exact ID origin, so the two environments never share one.
     pub fn open(staging: bool) -> Result<Self> {
-        let base = std::env::var("FUNCTORIAL_ID_URL").unwrap_or_default();
-        let production = std::env::var("ENDO_STAGING").is_ok_and(|v| v == "0");
-        let origin = if staging {
-            STAGING.to_owned()
-        } else if !base.trim().is_empty() {
-            origin(&base)?
-        } else if production {
-            PRODUCTION.to_owned()
-        } else {
-            STAGING.to_owned()
-        };
+        let variable = |name| std::env::var(name).unwrap_or_default();
+        let origin = choose(
+            staging,
+            &variable("FUNCTORIAL_ID_URL"),
+            &variable("ENDO_STAGING"),
+        )?;
         Ok(Self {
             origin,
             store: Store::from_env()?,
@@ -371,8 +379,13 @@ impl Gateway {
         self.store.save(&self.origin, &tokens.entry(email))?;
         let user = user.context("sign-in stored, but the account could not be read")?;
         // @arch step login 130: auth --> main: Signed in as EMAIL
+        let next = if self.origin == STAGING && Self::open(false)?.origin != STAGING {
+            " Set ENDO_STAGING=1 to use it. Endo uses production otherwise."
+        } else {
+            ""
+        };
         Ok(format!(
-            "Signed in as {} at {}.",
+            "Signed in as {} at {}.{next}",
             clean(&user.email),
             self.origin
         ))
@@ -489,10 +502,6 @@ pub async fn checked(r: Response) -> Result<Response> {
         401 => "Run `endo auth login` to sign in.".to_owned(),
         402 => format!("Check your subscription or allowance at {site}/billing/endo"),
         403 => "This account does not have access.".to_owned(),
-        404 if site == PRODUCTION => {
-            "This service runs on staging. Use `endo auth login --staging` and ENDO_STAGING=1."
-                .to_owned()
-        }
         _ => String::new(),
     };
     bail!(
@@ -583,6 +592,16 @@ mod tests {
         ] {
             assert!(origin(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn production_is_the_default_and_staging_is_asked_for() {
+        assert_eq!(choose(false, "", "").unwrap(), PRODUCTION);
+        assert_eq!(choose(false, " ", "0").unwrap(), PRODUCTION);
+        assert_eq!(choose(false, "", "1").unwrap(), STAGING);
+        assert_eq!(choose(true, "", "0").unwrap(), STAGING);
+        assert_eq!(choose(false, STAGING, "").unwrap(), STAGING);
+        assert_eq!(choose(false, PRODUCTION, "1").unwrap(), PRODUCTION);
     }
 
     #[test]
