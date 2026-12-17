@@ -58,6 +58,7 @@ flowchart LR
   auth__Gateway__exchange -.-> auth__creds__keychain_delete
   auth__Gateway__exchange -.-> ext_gateway
   auth__Gateway__login --> auth__Gateway__exchange
+  auth__Gateway__login --> auth__Gateway__open
   auth__Gateway__login --> auth__Gateway__userinfo
   auth__Gateway__login -.-> auth__checked
   auth__Gateway__login -.-> auth__creds__Store__lock
