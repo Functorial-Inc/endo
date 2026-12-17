@@ -1,4 +1,5 @@
-# Endo
+# [⟳ Endo](https://endo.sh)
+## by [Functorial ⥤](https://functorial.inc)
 
 Endo is a specification engineering tool, it bundles an intent editor with an agent and a Lean checker, and applies a 
 partial co-specification process where you work with the agent to refine your natural language specification into 
