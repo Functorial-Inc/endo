@@ -11,6 +11,8 @@ pub(super) enum Typed {
     Press(KeyEvent),
     /// A command whose result belongs in the history.
     Record(&'static str),
+    /// Update Endo, from staging or not.
+    Update(bool),
 }
 
 impl Desk {
@@ -123,6 +125,9 @@ impl Desk {
     // @arch node: Run a command the editor can do alone. Questions for the agent pass through
     fn run_command(&mut self) -> Typed {
         let line = self.editors[2].string().trim().to_owned();
+        if let Some(staging) = crate::update::request(&line) {
+            return Typed::Update(staging);
+        }
         let (name, rest) = line
             .split_once(char::is_whitespace)
             .map_or((line.as_str(), ""), |(c, r)| (c, r.trim()));
@@ -182,12 +187,35 @@ impl Desk {
                 self.notice = "New conversation · ^Z brings the old one back".into();
                 Typed::Record("New conversation")
             }
+            "/update" => {
+                self.notice = format!("× {}", crate::update::USAGE);
+                Typed::Done
+            }
+            "/changelog" => {
+                match crate::changelog::show(rest) {
+                    Ok(text) => self.show_card(text),
+                    Err(e) => self.notice = format!("× {e}"),
+                }
+                Typed::Done
+            }
             _ => {
-                self.help = true;
-                self.scroll = 0;
+                let rows: Vec<_> = commands::COMMANDS
+                    .iter()
+                    .map(|(c, about)| format!("{c:<11}{about}"))
+                    .collect();
+                self.show_card(format!(
+                    "Help\n```\n{}\n\n{}\n```",
+                    rows.join("\n"),
+                    commands::KEYS
+                ));
                 Typed::Done
             }
         }
+    }
+
+    fn show_card(&mut self, text: String) {
+        self.card = Some(text);
+        self.scroll = 0;
     }
 }
 
@@ -256,6 +284,19 @@ mod tests {
             ),
             ("/nope", true)
         );
+        for (line, staging) in [("/up", false), ("endo update --staging", true)] {
+            d.editors[2].set(line);
+            let typed = d.compose(key(KeyCode::Enter), true);
+            assert!(matches!(typed, Typed::Update(s) if s == staging));
+            // The session takes it once no other job is in the way.
+            assert!(!d.editors[2].is_empty());
+        }
+        d.editors[2].set("/changelog");
+        assert!(matches!(d.compose(key(KeyCode::Enter), true), Typed::Done));
+        assert!(d.card.take().unwrap().starts_with("Changelog\n"));
+        d.editors[2].set("/changelog 9");
+        d.compose(key(KeyCode::Enter), true);
+        assert!(d.card.is_none() && d.notice.contains("/changelog all"));
         // The agent answers these.
         for line in ["/fix only L3", "/usr/bin is a path", "why?"] {
             d.editors[2].set(line);

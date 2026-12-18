@@ -22,6 +22,8 @@ pub(super) const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Start a new conversation on this revision"),
     ("/open", "Open or start a project · Ctrl+O"),
     ("/save", "Write the spec file · Ctrl+S"),
+    ("/update", "Install the latest release of Endo"),
+    ("/changelog", "Show what the recent releases changed"),
     ("/quit", "Leave the editor · Ctrl+Q"),
     ("/help", "Show commands and keys"),
 ];

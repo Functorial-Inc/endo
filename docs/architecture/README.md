@@ -122,6 +122,7 @@ flowchart LR
   auth["auth"]:::remote
   backend["backend"]:::core
   build["build"]:::remote
+  changelog["changelog"]:::core
   inference["inference"]:::remote
   kernel["kernel"]:::core
   lean["lean"]:::core
@@ -190,6 +191,7 @@ flowchart LR
   spec --> accounting
   spec --> auth
   spec --> backend
+  spec --> changelog
   spec --> inference
   spec --> lean
   spec --> nix
@@ -197,6 +199,7 @@ flowchart LR
   spec --> toolchain
   spec --> tools
   spec --> tui
+  spec --> update
   toolchain --> auth
   toolchain --> memory
   toolchain --> shell
@@ -208,12 +211,14 @@ flowchart LR
   tui --> agent
   tui --> auth
   tui --> backend
+  tui --> changelog
   tui --> inference
   tui --> lean
   tui --> mention
   tui --> repl
   tui --> shell
   tui --> toolchain
+  tui --> update
   update --> auth
   classDef entry stroke:#6b4bd6,stroke-width:2px
   classDef ui stroke:#2f6bff,stroke-width:2px
@@ -276,6 +281,7 @@ Decides what happens: turns, specs, revisions, limits.
 | --- | --- |
 | [`agent`](../../src/agent.rs) | Run a turn: a request, its tool rounds and the final answer |
 | [`backend`](../../src/backend.rs) | Which agent answers the model calls, and where Lean checks run |
+| [`changelog`](../../src/changelog.rs) | What each release changed, compiled in from CHANGELOG.md |
 | [`kernel`](../../src/kernel.rs) | Conversation protocol and context planning, with no I/O |
 | [`lean`](../../src/lean.rs) | Check one Lean file, here or on the cluster, and read its diagnostics |
 | [`nix`](../../src/nix.rs) | Check with Z3, Rocq or Dafny, on the gateway or on this machine |
@@ -425,6 +431,7 @@ The pages are compiled into [one interactive file](../architecture.html). `AGENT
 - [auth](modules/auth.md)
 - [backend](modules/backend.md)
 - [build](modules/build.md)
+- [changelog](modules/changelog.md)
 - [inference](modules/inference.md)
 - [kernel](modules/kernel.md)
 - [lean](modules/lean.md)

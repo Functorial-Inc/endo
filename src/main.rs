@@ -4,6 +4,7 @@ mod agent;
 mod auth;
 mod backend;
 mod build;
+mod changelog;
 mod inference;
 mod kernel;
 mod lean;
@@ -316,7 +317,9 @@ async fn run_once(cli: Cli) -> Result<()> {
             Auth::Logout => Gateway::open(false)?.logout().await,
         },
         Some(Command::Accounting) => accounting::report(),
-        Some(Command::Update { staging }) => update::run(staging).await,
+        Some(Command::Update { staging }) => {
+            update::run(staging, |s| println!("{s}")).await.map(|_| ())
+        }
         Some(Command::Lean { code, .. }) => {
             println!(
                 "{}",

@@ -93,7 +93,8 @@ struct Desk {
     command: usize,
     /// Ctrl+Y has something to paste, and is not needed as redo.
     cut: bool,
-    help: bool,
+    /// What /help or /changelog shows until the next key. Not part of the conversation.
+    card: Option<String>,
     suggestion_start: usize,
     /// Only the user's own. `doc` derives the rest.
     bindings: Vec<Binding>,
@@ -948,6 +949,8 @@ enum Job {
     Chat(PathBuf),
     Shell(PathBuf),
     Rebind(Target),
+    /// Whether to update from staging.
+    Update(bool),
 }
 enum Response {
     Built(native::Receipt),
@@ -956,6 +959,8 @@ enum Response {
     Shell(String),
     // The flag is whether the whole file passed Lean.
     Bound(Document, bool),
+    // Whether the executable was replaced.
+    Updated(bool),
 }
 enum EventMsg {
     Stage(Stage),
@@ -1109,6 +1114,9 @@ impl Work {
                 Job::Shell(root) => crate::shell::run(&root, &instruction)
                     .await
                     .map(Response::Shell),
+                Job::Update(staging) => crate::update::run(staging, log)
+                    .await
+                    .map(Response::Updated),
                 // @arch step rebind 20: spec::view -> spec::rebind: run in a task, on a snapshot
                 Job::Rebind(target) => target
                     .run(input, instruction, context, log, delta)
@@ -1196,6 +1204,18 @@ impl Work {
                 d.notice = format!("× Binding unchanged · {}", summary.join(" · "));
                 return Ok(());
             }
+        }
+        if matches!(self.kind, Job::Update(_)) {
+            // It changes Endo and not the project, so there is no revision to record.
+            d.logs.append(&mut self.log);
+            match result {
+                Ok(Response::Updated(true)) => {
+                    d.notice = "✓ Updated · quit and start Endo again to use it".into();
+                }
+                Ok(_) => {}
+                Err(e) => d.log(format!("× Update · {e:#}")),
+            }
+            return Ok(());
         }
         if matches!(self.kind, Job::Chat(_)) {
             self.flow = None;
@@ -1291,6 +1311,7 @@ impl Work {
             Job::Chat(_) => "Chat",
             Job::Shell(_) => "Shell",
             Job::Rebind(_) => "Rebind",
+            Job::Update(_) => "Update",
         };
         match result {
             Err(e) => {
@@ -1323,6 +1344,7 @@ impl Work {
                 s.logs.push(format!("Shell output\n{output}"));
                 label.into()
             }
+            Ok(Response::Updated(_)) => label.into(),
             Ok(Response::Bound(doc, compiled)) => {
                 let label = doc
                     .user_bindings()
@@ -1537,17 +1559,7 @@ async fn session(
             last_view = None;
         }
         d.live.clear();
-        if d.help {
-            let rows = commands::COMMANDS
-                .iter()
-                .map(|(c, about)| format!("{c:<11}{about}"));
-            let rows: Vec<_> = rows.collect();
-            d.live.push(format!(
-                "Help\n```\n{}\n\n{}\n```",
-                rows.join("\n"),
-                commands::KEYS
-            ));
-        }
+        d.live.extend(d.card.clone());
         let mut i = 0;
         while i < jobs.len() {
             if let Some(result) = jobs[i].poll() {
@@ -1742,8 +1754,11 @@ async fn session(
         }
         let mut event = event;
         let mut keyboard = keyboard;
-        if matches!(event, Event::Key(_) | Event::Paste(_)) {
-            d.help = false;
+        // Paging reads a long card. Any other key puts it away.
+        if matches!(event, Event::Paste(_))
+            || matches!(event, Event::Key(k) if !matches!(k.code, KeyCode::PageUp | KeyCode::PageDown))
+        {
+            d.card = None;
         }
         if let Event::Key(k) = event {
             let typed = if d.quit {
@@ -1761,6 +1776,22 @@ async fn session(
                 compose::Typed::Record(label) => {
                     typing = None;
                     project.record(project.head, label, &d.snapshot(&id), true)?;
+                    continue;
+                }
+                compose::Typed::Update(staging) => {
+                    typing = None;
+                    if jobs.iter().any(|j| j.kind != Job::Check) {
+                        d.notice = "Busy · draft kept".into();
+                        continue;
+                    }
+                    d.editors[2].take();
+                    d.notice.clear();
+                    d.scroll = 0;
+                    jobs.push(Work::start(
+                        project.head,
+                        Job::Update(staging),
+                        d.snapshot(&id),
+                    ));
                     continue;
                 }
             }
@@ -2287,6 +2318,37 @@ mod interaction {
         d.restore(project.checkout(second)?, &saved);
         assert!(d.snapshot("").context().contains("Shell output\nx"));
         assert_eq!(std::fs::read_to_string(dir.path().join("marker"))?, "x");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_update_reports_in_agent_without_a_revision() -> Result<()> {
+        let mut d = Desk::default();
+        let saved = d.doc("");
+        let mut project = Project::new(Path::new("update"), &d.snapshot(""))?;
+        let head = project.head;
+        for (result, log, notice) in [
+            (Ok(Response::Updated(true)), "⟳ step", "start Endo again"),
+            (Ok(Response::Updated(false)), "⟳ step", ""),
+            (Err(anyhow::anyhow!("offline")), "× Update · offline", ""),
+        ] {
+            d.notice.clear();
+            let mut work = Work {
+                base: head,
+                kind: Job::Update(true),
+                state: d.snapshot(""),
+                log: vec!["⟳ step".into()],
+                partial: String::new(),
+                flow: None,
+                agent: "Endo",
+                rx: mpsc::unbounded_channel().1,
+                task: tokio::spawn(std::future::pending()),
+            };
+            work.commit(result, false, &mut project, &mut d, &saved)?;
+            assert_eq!(d.logs.last().unwrap(), log);
+            assert!(d.notice.contains(notice) && d.notice.is_empty() == notice.is_empty());
+        }
+        assert!(project.head == head && d.doc("") == saved);
         Ok(())
     }
 

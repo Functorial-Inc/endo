@@ -6,6 +6,16 @@ README.md describes what Endo does. This file describes how to keep its architec
 
 `proofs/` proves that the write order in `src/spec/commit.rs` is atomic. After changing that file, run `proofs/check --update`. After changing how `src/spec/project.rs` performs a step, compare it with `exec` in `proofs/SpecCommit/Atomic.lean`, which the proof assumes. `proofs/check` fails if the Lean model is out of date, a proof breaks, or a theorem uses an axiom beyond Lean's standard three.
 
+## Changelog
+
+When a change is something a user will notice, add a line under `## Unreleased` at the top of `CHANGELOG.md`, and add that heading if it is missing. Say what a person can do now. The file is compiled into Endo for `/changelog`, and the release script refuses a version without notes. It replaces the heading with the version and the date.
+
+## Documentation on the web
+
+`cargo run --example architecture -- --site DIR` writes one version's web pages: the guide from `README.md`, `docs/spec-format.md`, the architecture and `CHANGELOG.md`. A release regenerates `docs/architecture`, and publishing uploads the pages beside that version's downloads, at `/releases/vX.Y.Z/docs/`. The page `/docs/` in `../endo.sh` lists the versions. The release scripts are in `../infra`, in `docs/sites.md`.
+
+Links in those Markdown files must lead to a file in this repository. The compiler rejects the others.
+
 ## Architecture documentation
 
 It is built in one direction. Change the first stage that is wrong and let the rest follow.
@@ -22,7 +32,7 @@ It is built in one direction. Change the first stage that is wrong and let the r
 4. Read the diff of `docs/architecture/`. If the behavior changed, update the prose around the blocks too.
 5. Before you finish, run `cargo run --example architecture -- --check`. It changes nothing, and fails if any stage is out of date.
 
-Line numbers in the HTML move with the code, so step 2 is needed even when no comment changed.
+Line numbers in the HTML move with the code, and it names the version in `Cargo.toml`, so step 2 is needed even when no comment changed.
 
 ### What to annotate
 
@@ -88,6 +98,7 @@ Write a purpose as one short sentence with no final period. Say what the code is
 - `notes.rs` parses and validates the annotations.
 - `pages.rs` writes the generated blocks.
 - `html.rs` turns the pages into HTML and links the code spans.
+- `site.rs` builds the pages for the web, with `site.html` and the version menu in `versions.html`.
 - `code.rs` colours Rust and Lean. Lean goes through Endo's own `src/tui/highlight.rs`, and both use the palette in `src/tui/theme.rs`, which `tui.rs` compiles in. Change a colour or a Lean keyword there and the pages follow.
 - `template.html` holds the styles and draws the diagrams. It reads only the Mermaid that `pages.rs` writes, so extend both together.
 

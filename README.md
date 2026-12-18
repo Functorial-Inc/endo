@@ -34,11 +34,11 @@ The first start asks what to use. `endo setup` changes it later, and `endo setup
 | Lean | Lean 4.35.0 and Mathlib in `~/.endo`, about 11 GB | The same versions, with more memory |
 | Account | None | A subscription. Sign in with `endo auth login` |
 
-- **Local models.** Endo starts `claude -p` or `codex exec` for each message, without its tools, settings or project files. Endo runs its own tools and keeps the conversation. Your subscription's limits and terms apply. `ENDO_MODEL` names a model, such as `opus`. `/models` lists the choices in the chat.
-- **Switch at any time.** `/agents` lists the agents in the chat and in the spec editor, and `/agents claude`, `/agents codex` or `/agents endo` switches. The next message goes to the new agent with the same conversation, document and tools. Endo remembers the choice, except while `ENDO_INFERENCE` is set. Each reply is signed, so you can see who wrote what.
+- **Local agents.** Endo starts `claude -p` or `codex exec` for each message, without its tools, settings or project files. Endo runs its own tools and keeps the conversation. Your subscription's limits and terms apply. `ENDO_MODEL` names a model, such as `opus`. `/models` lists the choices in the chat.
+- **Option to use our agent.** `/agents` lists the agents in the chat and in the spec editor, and `/agents claude`, `/agents codex` or `/agents endo` switches. The next message goes to the new agent with the same conversation, document and tools. Endo remembers the choice, except while `ENDO_INFERENCE` is set. Each reply is signed, so you can see who wrote what.
 - **Local Lean.** Nix supplies elan, Git and curl. elan installs the official Lean release and Mathlib arrives compiled. Z3, Rocq and Dafny come from Nix when the agent first needs them. Nothing is built from source. **Lean runs a file with your permissions and without a sandbox**, so check only code you trust.
 - **Memory.** Endo watches how much private memory Lean holds and stops it before your machine runs out. It then offers to check on Functorial instead. A memory stop is never reported as a failed proof. `ENDO_LEAN_MEMORY` sets the limit in MiB.
-- **`endo lean` follows the same choice.** `endo lean repl` keeps Lean and its environments in memory between inputs, here or in a session on Functorial. `endo lean build URL` builds a Lake project from a Git repository and prints a key for `endo lean repl --env KEY`.
+- **`endo lean` is a shortcut to evaluate Lean code.** `endo lean repl` keeps Lean and its environments in memory between inputs, here or in a session on Functorial, if you pay for a subscription. `endo lean build URL` builds a Lake project from a Git repository and prints a key for `endo lean repl --env KEY`.
 - **Local builds.** They run in the background in `~/.endo/builds`, with the Lean version that the project names. `endo lean build` has `status`, `log`, `list` and `cancel` for them. **A build runs the project's own code with your permissions.** Each project that uses Mathlib downloads its own copy, about 7 GB. `--size` is for builds on Functorial. `ENDO_LEAN=functorial endo lean build list` shows the builds there.
 
 ### Add your own agent
@@ -107,6 +107,7 @@ Type `/` in the Agent input for the commands:
 | `/agents NAME` | Switch the agent |
 | `/refine`, `/check`, `/undo`, `/redo`, `/history`, `/chats`, `/workflow`, `/open`, `/save`, `/quit` | The same as their keys |
 | `/dismiss`, `/clear`, `/help` | Drop the agent's proposals, start a new conversation, show commands and keys |
+| `/update`, `/changelog` | Install the latest release of Endo, or show what the recent ones changed. `endo update` typed here is the same as `/update` |
 
 The inputs edit like a shell prompt: Ctrl+A/E, Alt+B/F, Alt+Backspace and Alt+D work everywhere. While the Agent input holds text, Ctrl+U, Ctrl+K and Ctrl+W cut and Ctrl+Y puts the cut back. When it is empty they are the editor's shortcuts. In Intent and Lean, Ctrl+K always links.
 
@@ -167,6 +168,7 @@ In **Ctrl+J** Agent chat, type `!pwd` or `!git status` and press Enter to run a 
 - Every spec revision and chat message stays in `~/.endo/projects/` in plaintext until you delete it. Deleting a saved `.spec.json` file hides its project but keeps the history. Move the file and open it from its new place, and the history follows.
 - Chat ratings go to the gateway with no automatic expiry. Your prompt and the answer are included only if you press **Tab**, then **y**. Spec editor ratings stay in `~/.endo/reviews/`. `ENDO_FEEDBACK=off` disables both.
 
-- `endo update --staging` replaces the executable with the latest published release.
+- `endo update --staging` replaces the executable with the latest published release. In the chat and in the spec editor's Agent input, `/update --staging` does the same. The chat then switches to it with `/restart`. The editor has to be quit and started again.
+- `/changelog` shows what the recent releases changed, and `/changelog all` shows every one.
 
-[Architecture](docs/architecture/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache License 2.0](LICENSE)
+[Changelog](CHANGELOG.md) · [Architecture](docs/architecture/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache License 2.0](LICENSE)

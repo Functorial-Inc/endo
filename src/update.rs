@@ -15,15 +15,31 @@ use std::time::Duration;
 const METADATA_LIMIT: usize = 64 * 1024;
 const ARCHIVE_LIMIT: usize = 64 * 1024 * 1024;
 
-// @arch node: Pick the release site and find this executable
-pub async fn run(staging: bool) -> Result<()> {
+/// What a person types to update inside Endo, and whether it asks for staging.
+pub const USAGE: &str = "Use /update or /update --staging.";
+
+// @arch node: Recognize an update typed in a chat, as a command or as the shell would take it
+pub fn request(line: &str) -> Option<bool> {
+    let words: Vec<_> = line.split_whitespace().collect();
+    match words[..] {
+        ["/update"] | ["endo", "update"] => Some(false),
+        ["/update", "--staging"] | ["endo", "update", "--staging"] => Some(true),
+        _ => None,
+    }
+}
+
+// @arch node: Pick the release site and find this executable. Says whether it was replaced
+pub async fn run(staging: bool, say: impl Fn(String)) -> Result<bool> {
     let site = if staging {
         "https://staging.endo.sh"
     } else {
         "https://endo.sh"
     };
-    let exe = std::env::current_exe()?.canonicalize()?;
-    install(site, &exe).await
+    let exe = std::env::current_exe()?;
+    // Linux names a running executable this way once an earlier update has replaced it.
+    let path = exe.to_string_lossy();
+    let exe = Path::new(path.strip_suffix(" (deleted)").unwrap_or(&path)).canonicalize()?;
+    install(site, &exe, say).await
 }
 
 // @arch node: Download with a size limit
@@ -81,8 +97,9 @@ fn checksum<'a>(sums: &'a str, file: &str) -> Result<&'a str> {
 // @arch external executable: Endo executable · The installed binary on disk
 // @arch io releases: latest, SHA256SUMS and the archive for this platform
 // @arch io executable: Unpacks beside it, tests it and renames it over the old one
-async fn install(site: &str, exe: &Path) -> Result<()> {
+async fn install(site: &str, exe: &Path, say: impl Fn(String)) -> Result<bool> {
     let http = auth::http()?;
+    // @arch step update 5: note update: Started by endo update, or by /update in the chat or the spec editor
     // @arch step update 10: update -> releases: GET /releases/latest
     // @arch step update 20: releases --> update: vX.Y.Z
     let latest =
@@ -95,12 +112,14 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
         .with_context(|| format!("{site}/releases/latest must contain vX.Y.Z"))?;
     let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
     if current == version {
-        println!("⟳ endo {current} is up to date on {site}");
-        return Ok(());
+        say(format!("⟳ endo {current} is up to date on {site}"));
+        return Ok(false);
     }
     if current > version {
-        println!("⟳ Keeping endo {current}. The latest release on {site} is {version}.");
-        return Ok(());
+        say(format!(
+            "⟳ Keeping endo {current}. The latest release on {site} is {version}."
+        ));
+        return Ok(false);
     }
 
     let release = format!("{site}/releases/v{version}");
@@ -110,7 +129,7 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
     let sums =
         String::from_utf8(fetch(&http, format!("{release}/SHA256SUMS"), METADATA_LIMIT).await?)?;
     let expected = checksum(&sums, &file)?;
-    println!("⟳ Downloading endo {version} from {site}");
+    say(format!("⟳ Downloading endo {version} from {site}"));
     // @arch step update 50: update -> releases: GET endo-TARGET.tar.gz
     let archive = fetch(&http, format!("{release}/{file}"), ARCHIVE_LIMIT).await?;
     // @arch step update 60: update -> update: compare SHA-256
@@ -128,15 +147,20 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
     let binary = temp.path().join("endo");
     fs::write(&tgz, archive)?;
     // @arch step update 70: update -> executable: unpack beside it and run --version
-    let status = Command::new("tar")
+    // Captured, because a chat may own the terminal.
+    let unpacked = Command::new("tar")
         .arg("-xzOf")
         .arg(&tgz)
         .arg("endo")
         .env_remove("TAR_OPTIONS")
         .stdout(File::create_new(&binary)?)
-        .status()
+        .output()
         .context("could not run tar")?;
-    ensure!(status.success(), "could not unpack {file}");
+    ensure!(
+        unpacked.status.success(),
+        "could not unpack {file}: {}",
+        String::from_utf8_lossy(&unpacked.stderr).trim()
+    );
     fs::set_permissions(&binary, Permissions::from_mode(0o755))?;
     let check = Command::new(&binary)
         .arg("--version")
@@ -150,8 +174,11 @@ async fn install(site: &str, exe: &Path) -> Result<()> {
     // @arch step update 80: update -> executable: rename over it
     // @arch step update 90: end
     fs::rename(&binary, exe).with_context(|| format!("cannot replace {}", exe.display()))?;
-    println!("⟳ Updated endo {current} → {version} at {}", exe.display());
-    Ok(())
+    say(format!(
+        "⟳ Updated endo {current} → {version} at {}",
+        exe.display()
+    ));
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -211,9 +238,12 @@ mod tests {
         let exe = dir.path().join("endo");
         fs::write(&exe, b"old").unwrap();
         let mut original = File::open(&exe).unwrap();
-        install(&release("99.2.0", false).await, &exe)
-            .await
-            .unwrap();
+        let said = std::cell::RefCell::new(vec![]);
+        let site = release("99.2.0", false).await;
+        let replaced = install(&site, &exe, |s| said.borrow_mut().push(s)).await;
+        assert!(replaced.unwrap());
+        let said = said.into_inner();
+        assert!(said.len() == 2 && said[1].contains("→ 99.2.0"), "{said:?}");
         let result = Command::new(&exe).arg("--version").output().unwrap();
         assert_eq!(result.stdout, b"endo 99.2.0\n");
         let mut bytes = vec![];
@@ -235,7 +265,7 @@ mod tests {
                 "must contain vX.Y.Z",
             ),
         ] {
-            let err = install(&site, &exe).await.unwrap_err();
+            let err = install(&site, &exe, |_| ()).await.unwrap_err();
             assert!(err.to_string().contains(reason), "{err:#}");
             assert_eq!(fs::read(&exe).unwrap(), b"original");
             assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -248,8 +278,19 @@ mod tests {
         let exe = dir.path().join("endo");
         for tag in [concat!("v", env!("CARGO_PKG_VERSION")), "v0.0.1"] {
             let site = serve(latest(tag.into())).await;
-            install(&site, &exe).await.unwrap();
+            assert!(!install(&site, &exe, |_| ()).await.unwrap());
             assert!(!exe.exists());
+        }
+    }
+
+    #[test]
+    fn only_a_whole_update_command_is_an_update() {
+        assert_eq!(request("/update"), Some(false));
+        assert_eq!(request("  endo  update "), Some(false));
+        assert_eq!(request("/update --staging"), Some(true));
+        assert_eq!(request("endo update --staging"), Some(true));
+        for line in ["/updates", "endo update please", "/update now", "update"] {
+            assert_eq!(request(line), None);
         }
     }
 

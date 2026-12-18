@@ -30,6 +30,8 @@ a.src { text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(-
 a.src:hover { border-bottom-color: currentColor; }
 nav { position: sticky; top: 0; height: 100vh; overflow: auto; padding: 20px 16px 32px; border-right: 1px solid var(--rule); background: var(--panel); font-size: 14px; }
 nav .home { font-weight: 650; font-size: 17px; color: var(--fg); text-decoration: none; display: block; margin-bottom: 12px; }
+nav .home small { font-weight: 400; color: var(--muted); }
+nav .versions { display: block; margin: 8px 8px 20px; color: var(--muted); }
 nav a { display: block; padding: 3px 8px; border-radius: 5px; color: var(--fg); text-decoration: none; overflow-wrap: anywhere; }
 nav a:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 nav a[aria-current] { background: color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 600; }
@@ -107,7 +109,8 @@ marker path { fill: var(--muted); }
 </head>
 <body>
 <nav aria-label="Architecture">
-  <a class="home" href="#overview">Endo architecture</a>
+  <!--SITE-->
+  <a class="home" href="#overview">Endo architecture <small><!--VERSION--></small></a>
   <input id="find" type="search" placeholder="Find a function or page" aria-label="Find a function or page" autocomplete="off">
   <div id="hits"></div>
   <a href="#overview">Overview</a>
@@ -138,7 +141,8 @@ marker path { fill: var(--muted); }
 <script>
 'use strict';
 const D = JSON.parse(document.getElementById('data').textContent);
-const REPO = 'https://github.com/functorial-inc/endo/blob/main/';
+const REF = "REF", published = REF !== 'main';
+const REPO = `https://github.com/functorial-inc/endo/blob/${REF}/`;
 const $ = (id) => document.getElementById(id);
 const S = D.symbols.map(([path, kind, file, line, sig, why, node], i) => ({ i, path, kind, file: D.files[file][0], layer: D.files[file][2], line, sig, why, node }));
 const byKey = new Map(S.map((s) => [s.path.replaceAll('::', '__'), s]).reverse());
@@ -154,7 +158,8 @@ document.documentElement.classList.add('js');
 
 // Where source links go. A browser cannot jump to a line of a local file, but an editor can.
 const local = location.protocol === 'file:';
-const places = local ? [['file', 'This checkout'], ['vscode', 'VS Code'], ['github', 'GitHub, main branch']] : [['github', 'GitHub, main branch'], ['file', 'This checkout']];
+const github = ['github', published ? `GitHub, ${REF}` : 'GitHub, main branch'];
+const places = published ? [github] : local ? [['file', 'This checkout'], ['vscode', 'VS Code'], github] : [github, ['file', 'This checkout']];
 const store = { get: () => { try { return localStorage.getItem('endo-links'); } catch { return null; } }, set: (v) => { try { localStorage.setItem('endo-links', v); } catch {} } };
 $('links').innerHTML = places.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
 $('links').value = places.some(([v]) => v === store.get()) ? store.get() : places[0][0];

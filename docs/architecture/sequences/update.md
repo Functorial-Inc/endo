@@ -9,6 +9,7 @@ sequenceDiagram
   participant update as update
   participant ext_releases as Release site
   participant ext_executable as Endo executable
+  Note over update: Started by endo update, or by /update in the chat or the spec editor
   %% update::install
   update->>ext_releases: GET /releases/latest
   %% update::install

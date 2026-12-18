@@ -5,24 +5,50 @@ use crate::notes::Notes;
 use crate::source::Source;
 use serde_json::json;
 use std::fmt::Write;
+use std::path::{Path, PathBuf};
 
+pub const GITHUB: &str = "https://github.com/functorial-inc/endo/blob/";
 const TEMPLATE: &str = include_str!("template.html");
 
 pub struct Html<'a> {
     src: &'a Source,
     notes: &'a Notes,
     pages: &'a [(String, String)],
+    /// The release tag this is published under, or nothing for the copy in the repository.
+    tag: Option<&'a str>,
+    /// Set for a page that is not about the source. Its links start at the repository root.
+    alone: Option<PathBuf>,
     pub errors: Vec<String>,
+}
+
+/// The sections of a compiled page, as (id, plain title). Headings that are links are titles of
+/// something else.
+pub fn headings(html: &str) -> impl Iterator<Item = (&str, String)> {
+    html.lines().filter_map(|l| {
+        let (id, rest) = l.strip_prefix("<h2 id=\"")?.split_once("\">")?;
+        let title = rest.strip_suffix("</h2>")?;
+        (!title.contains("<a ")).then(|| (id, plain(title)))
+    })
+}
+
+fn plain(html: &str) -> String {
+    let mut tag = false;
+    html.chars()
+        .filter(|c| {
+            let was = tag;
+            tag = *c == '<' || (tag && *c != '>');
+            !tag && !was
+        })
+        .collect()
 }
 
 fn slug(path: &str) -> String {
     path.trim_end_matches(".md").replace("README", "overview")
 }
 
-/// `../../src/a.rs` written in `modules/x.md`, from the repository root.
+/// `../src/a.rs` written in `docs/x.md`, from the repository root.
 fn join(page: &str, href: &str) -> String {
-    let mut at = vec!["docs", "architecture"];
-    at.extend(page.split('/'));
+    let mut at: Vec<_> = page.split('/').collect();
     at.pop();
     for part in href.split('/') {
         match part {
@@ -42,8 +68,26 @@ impl<'a> Html<'a> {
             src,
             notes,
             pages,
+            tag: None,
+            alone: None,
             errors: Vec::new(),
         }
+    }
+
+    pub fn at(mut self, tag: &'a str) -> Self {
+        self.tag = Some(tag);
+        self
+    }
+
+    pub fn alone(mut self, root: &Path) -> Self {
+        self.alone = Some(root.to_owned());
+        self
+    }
+
+    /// Where a file that is not one of these pages can be read.
+    fn elsewhere(&self, target: &str) -> String {
+        self.tag
+            .map_or_else(|| format!("../{target}"), |t| crate::site::link(target, t))
     }
 
     pub fn build(&mut self) -> String {
@@ -89,7 +133,18 @@ impl<'a> Html<'a> {
             .to_string()
             .replace("</", "<\\/")
             .replace("<!", "\\u003c!");
+        let page = "architecture.html";
+        let site = self.tag.map_or(String::new(), |t| {
+            format!(
+                "<a class=\"home\" href=\"/docs/\">⟳ Endo docs</a>\n{}{}",
+                crate::site::nav(page),
+                crate::site::versions(t, page)
+            )
+        });
         TEMPLATE
+            .replace("<!--SITE-->", &site)
+            .replace("<!--VERSION-->", env!("CARGO_PKG_VERSION"))
+            .replace("\"REF\"", &format!("'{}'", self.tag.unwrap_or("main")))
             .replace("/*LIGHT*/", &code::light())
             .replace("/*DARK*/", &code::dark())
             .replace("/*SYNTAX*/", &code::classes())
@@ -134,14 +189,18 @@ impl<'a> Html<'a> {
     fn source_link(&self, path: &str, line: usize, inner: &str, symbol: Option<usize>) -> String {
         let data = symbol.map_or(String::new(), |i| format!(" data-s=\"{i}\""));
         format!(
-            "<a class=\"src\" data-file=\"{0}\" data-line=\"{line}\"{data} href=\"../{0}#L{line}\">{inner}</a>",
-            escape(path)
+            "<a class=\"src\" data-file=\"{}\" data-line=\"{line}\"{data} href=\"{}#L{line}\">{inner}</a>",
+            escape(path),
+            escape(&self.elsewhere(path))
         )
     }
 
     /// A code span, linked when it names something in the source.
     fn code(&mut self, page: &str, text: &str) -> String {
         let html = format!("<code>{}</code>", escape(text));
+        if self.alone.is_some() {
+            return html;
+        }
         let name = text.trim_end_matches("()");
         if let Some(f) = self
             .src
@@ -187,6 +246,14 @@ impl<'a> Html<'a> {
                 rest = tail;
                 continue;
             }
+            let em = rest.strip_prefix('*').filter(|_| self.alone.is_some());
+            if let Some((em, tail)) = em.and_then(|r| r.split_once('*')) {
+                if !em.is_empty() && em.trim() == em {
+                    write!(out, "<em>{}</em>", self.inline(page, em)).unwrap();
+                    rest = tail;
+                    continue;
+                }
+            }
             if let Some((label, tail)) = rest.strip_prefix('[').and_then(|r| r.split_once("](")) {
                 if let Some((href, tail)) = tail.split_once(')') {
                     out.push_str(&self.anchor(page, label, href));
@@ -212,7 +279,15 @@ impl<'a> Html<'a> {
                 self.inline(page, label)
             );
         }
-        let target = join(page, href);
+        if let Some(root) = &self.alone {
+            let target = join(page, href);
+            if !root.join(&target).exists() && target != crate::OUTPUT {
+                self.errors.push(format!("{page}: broken link to {href}"));
+            }
+            let href = escape(&self.elsewhere(&target));
+            return format!("<a href=\"{href}\">{}</a>", self.inline(page, label));
+        }
+        let target = join(&format!("{}/{page}", crate::DOCS), href);
         if target.ends_with(".rs") {
             let name = label.trim_matches('`');
             let html = format!("<code>{}</code>", escape(name));
@@ -233,7 +308,8 @@ impl<'a> Html<'a> {
                 format!("<a href=\"#{}\">{inner}</a>", slug(p))
             }
             _ if target.ends_with(".md") && !target.starts_with("docs/architecture/") => {
-                format!("<a href=\"../{}\">{inner}</a>", escape(&target))
+                let href = escape(&self.elsewhere(&target));
+                format!("<a href=\"{href}\">{inner}</a>")
             }
             _ => {
                 self.errors
@@ -244,7 +320,7 @@ impl<'a> Html<'a> {
     }
 
     /// The Markdown these pages use: headings, paragraphs, lists, tables and fences.
-    fn markdown(&mut self, page: &str, text: &str) -> String {
+    pub fn markdown(&mut self, page: &str, text: &str) -> String {
         let mut out = String::new();
         let lines: Vec<&str> = text.lines().collect();
         let mut i = 0;
@@ -276,7 +352,18 @@ impl<'a> Html<'a> {
             } else if l.starts_with('#') {
                 let n = l.bytes().take_while(|&b| b == b'#').count();
                 let inner = self.inline(page, l[n..].trim());
-                writeln!(out, "<h{n}>{inner}</h{n}>").unwrap();
+                let id = plain(&inner)
+                    .split(|c: char| !c.is_alphanumeric() && c != '.')
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+                    .to_lowercase();
+                // In the architecture a fragment names a page, so its headings have none.
+                if self.alone.is_some() {
+                    writeln!(out, "<h{n} id=\"{id}\">{inner}</h{n}>").unwrap();
+                } else {
+                    writeln!(out, "<h{n}>{inner}</h{n}>").unwrap();
+                }
                 i += 1;
             } else if l.starts_with('|') {
                 out.push_str("<div class=\"table\"><table>\n");

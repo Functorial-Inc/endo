@@ -42,6 +42,7 @@ flowchart LR
   backend__save["backend::save"]:::core
   backend__switch["backend::switch"]:::core
   backend__upgrade_lean["backend::upgrade_lean"]:::core
+  changelog__show["changelog::show"]:::core
   ext_desktop(["Desktop"]):::external
   ext_dot_endo(["~/.endo"]):::external
   ext_executable(["Endo executable"]):::external
@@ -100,6 +101,8 @@ flowchart LR
   tui__theme__follow_system["theme::follow_system"]:::ui
   tui__theme__system_is_light["theme::system_is_light"]:::ui
   tui__work["work"]:::ui
+  update__request["update::request"]:::remote
+  update__run["update::run"]:::remote
   main --> tui__run
   main --> tui__setup__run
   main --> tui__setup__switched
@@ -156,9 +159,11 @@ flowchart LR
   tui__input__Chat__input --> tui__setup__Modal__input
   tui__input__Chat__submit --> backend__listing
   tui__input__Chat__submit --> backend__switch
+  tui__input__Chat__submit --> changelog__show
   tui__input__Chat__submit -.-> inference__label
   tui__input__Chat__submit --> tui__editor__Editor__save_history
   tui__input__Chat__submit -.-> tui__feedback__Feedback__dismiss
+  tui__input__Chat__submit --> update__request
   tui__input__agent_rows --> backend__agents
   tui__input__clipboard -.-> ext_desktop
   tui__restart__exec -.-> ext_executable
@@ -232,6 +237,7 @@ flowchart LR
   tui__work --> agent__Agent__sign_in
   tui__work --> agent__Agent__turn
   tui__work --> tui__feedback__send
+  tui__work --> update__run
   classDef entry stroke:#6b4bd6,stroke-width:2px
   classDef ui stroke:#2f6bff,stroke-width:2px
   classDef core stroke:#1d6b45,stroke-width:2px

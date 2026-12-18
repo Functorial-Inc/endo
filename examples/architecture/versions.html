@@ -1,0 +1,10 @@
+<label class="versions">Version <select id="version"><option>VERSION</option></select></label>
+<script>
+// /releases/docs.json lists what is published, newest first, so a page kept from an old release knows the new ones.
+fetch('/releases/docs.json').then((r) => r.json()).then(({ versions }) => {
+  const here = 'VERSION', pick = document.getElementById('version');
+  if (!versions.includes(here)) versions.unshift(here);
+  pick.replaceChildren(...versions.map((v, i) => new Option(i ? v : v + ' (latest)', v, v === here, v === here)));
+  pick.onchange = () => { location.href = `/releases/${pick.value}/docs/PAGE`; };
+}).catch(() => {});
+</script>

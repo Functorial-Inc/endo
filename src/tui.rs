@@ -50,6 +50,7 @@ enum Action {
     Feedback(serde_json::Value),
     Shell(String),
     Models(Option<String>),
+    Update(bool),
     Restart,
     Cancel,
     Clear,
@@ -255,6 +256,14 @@ async fn work(
         Action::Models(pick) => {
             agent.sign_in(&mut emit).await?;
             emit(Update::Notice(agent.models(pick.as_deref()).await?));
+        }
+        Action::Update(staging) => {
+            // Each step shows as it happens. The closure is shared, `emit` is not.
+            let out = std::cell::RefCell::new(&mut emit);
+            let say = |s: String| (out.borrow_mut())(Update::Notice(clean(&s)));
+            if crate::update::run(*staging, &say).await? {
+                say("/restart switches to it and keeps this conversation. /changelog then shows what is new.".into());
+            }
         }
         Action::Feedback(body) => {
             let receipt = feedback::send(&agent.gateway, body).await?;
@@ -564,6 +573,25 @@ mod tests {
     }
 
     #[test]
+    fn updates_and_the_changelog_work_from_the_chat() {
+        let mut c = Chat {
+            width: 74,
+            ..Default::default()
+        };
+        for (line, staging) in [("/update", false), ("endo update --staging", true)] {
+            assert!(matches!(type_line(&mut c, line), Some(Action::Update(s)) if s == staging));
+        }
+        assert!(type_line(&mut c, "/update now").is_none());
+        assert!(matches!(c.items.pop(), Some(Item::Error(e)) if e.contains("--staging")));
+        assert!(type_line(&mut c, "/changelog").is_none());
+        let mut term = Terminal::new(TestBackend::new(80, 60)).unwrap();
+        term.draw(|f| c.draw(f, false)).unwrap();
+        let cells = &term.backend().buffer().content;
+        let screen: String = cells.iter().map(|c| c.symbol()).collect();
+        assert!(screen.contains(concat!("This is Endo ", env!("CARGO_PKG_VERSION"))));
+    }
+
+    #[test]
     fn command_menu_and_emacs_bindings() {
         let mut c = Chat {
             width: 74,
@@ -583,6 +611,8 @@ mod tests {
                 "/effort",
                 "/clear",
                 "/restart",
+                "/update",
+                "/changelog",
                 "/quit",
                 "/spec",
                 "/lean repl"
@@ -675,7 +705,7 @@ mod tests {
         assert!(rows[23].contains("ctx 0/200k 0%") && rows[23].contains("$0.0000"));
         type_line(&mut chat, "/help");
         let rows = render(&mut term, &mut chat);
-        assert!(rows[1].contains("Commands") && rows[18].contains("Session"));
+        assert!(rows[1].contains("/help") && rows[19].contains("Session"));
         assert!(rows.join(" ").contains("Alt+Backspace"));
     }
 

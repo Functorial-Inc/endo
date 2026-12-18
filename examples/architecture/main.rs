@@ -6,6 +6,7 @@ mod code;
 mod html;
 mod notes;
 mod pages;
+mod site;
 mod source;
 mod tui;
 
@@ -23,6 +24,9 @@ struct Args {
     /// Change nothing. Fail if the annotations, pages or HTML disagree with the code
     #[arg(long)]
     check: bool,
+    /// Also write this version's documentation for endo.sh into a folder
+    #[arg(long, value_name = "DIR")]
+    site: Option<PathBuf>,
 }
 
 /// Files under `dir` with this extension, relative to `root` and sorted.
@@ -92,6 +96,9 @@ fn main() -> Result<()> {
     let mut html = html::Html::new(&src, &notes, &pages);
     let built = html.build();
     errors.append(&mut html.errors);
+    // Built every time, so a broken link is found before a release needs the site.
+    let (site, mut broken) = site::build(&root, &src, &notes, &pages)?;
+    errors.append(&mut broken);
     fail(&errors)?;
 
     let mut stale = Vec::new();
@@ -115,6 +122,12 @@ fn main() -> Result<()> {
             eprintln!("{path} is out of date");
         }
         bail!("run `cargo run --example architecture`");
+    }
+    if let Some(dir) = &args.site {
+        std::fs::create_dir_all(dir)?;
+        for (name, html) in &site {
+            std::fs::write(dir.join(name), html)?;
+        }
     }
     println!(
         "{} files, {} annotated items, {} sequences, {} state machines, {} calls. {}",

@@ -1,6 +1,6 @@
 // @arch module ui: Keys, commands and completion in the chat
 use super::{Action, Chat, Item};
-use crate::{auth::clean, backend, mention};
+use crate::{auth::clean, backend, changelog, mention, update};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 
 const COMMANDS: &[(&str, &str)] = &[
@@ -10,6 +10,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/effort", "Choose low, medium, high, xhigh, max or default"),
     ("/clear", "Clear the conversation and keep session spend"),
     ("/restart", "Reload Endo and resume this conversation"),
+    ("/update", "Install the latest release of Endo"),
+    ("/changelog", "Show what the recent releases changed"),
     ("/quit", "Exit Endo"),
     ("/spec", "Open the linked specification editor"),
     ("/lean repl", "Open a Lean session"),
@@ -104,6 +106,9 @@ impl Chat {
         if let Some(path) = &self.history_path {
             self.editor.save_history(path);
         }
+        if let Some(staging) = update::request(line) {
+            return Some(Action::Update(staging));
+        }
         if let Some(cmd) = line.strip_prefix('!') {
             if !cmd.trim().is_empty() {
                 let cmd = cmd.trim().to_owned();
@@ -117,8 +122,18 @@ impl Chat {
                 // @arch step restart 10: user -> tui: /restart
                 ("/restart", "") => return Some(Action::Restart),
                 ("/clear", "") => return Some(Action::Clear),
+                ("/update", _) => self.items.push(Item::Error(update::USAGE.into())),
+                ("/changelog", arg) => match changelog::show(arg) {
+                    Ok(text) => {
+                        // Long replies start folded. This one was asked for.
+                        self.open_tools.insert(self.items.len());
+                        self.items.push(Item::Answer(text));
+                    }
+                    Err(e) => self.items.push(Item::Error(e.to_string())),
+                },
                 ("/help", "") => {
-                    let mut help = String::from("Commands\n");
+                    // No title: the whole list just fits 24 rows.
+                    let mut help = String::new();
                     for (name, desc) in COMMANDS {
                         help.push_str(&format!("  {name:<10} {desc}\n"));
                     }

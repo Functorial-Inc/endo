@@ -87,6 +87,7 @@ flowchart LR
   backend__find["backend::find"]:::core
   backend__ready["backend::ready"]:::core
   backend__switch["backend::switch"]:::core
+  changelog__show["changelog::show"]:::core
   ext_build_shell(["Build shell"]):::external
   ext_dot_endo(["~/.endo"]):::external
   ext_lean_tools(["Lean toolchain"]):::external
@@ -228,6 +229,8 @@ flowchart LR
   tui__setup__Modal__tick["tui::setup::Modal::tick"]:::ui
   tui__theme__follow_system["tui::theme::follow_system"]:::ui
   tui__theme__system_is_light["tui::theme::system_is_light"]:::ui
+  update__request["update::request"]:::remote
+  update__run["update::run"]:::remote
   main --> spec__run
   spec__Document__declarations --> spec__binding__Binding__target
   spec__Document__read -.-> ext_worktree
@@ -428,6 +431,7 @@ flowchart LR
   spec__view__Work__launch --> spec__project__Snapshot__last_failure
   spec__view__Work__launch --> spec__rebind__Target__run
   spec__view__Work__launch --> spec__workspace__chat
+  spec__view__Work__launch --> update__run
   spec__view__Work__shell --> spec__view__Work__launch
   spec__view__ask_agent --> spec__project__Project__record
   spec__view__ask_agent --> spec__view__Desk__snapshot
@@ -438,8 +442,10 @@ flowchart LR
   spec__view__compose__Desk__compose --> tui__editor__keymap__Editor__map_key
   spec__view__compose__Desk__compose --> tui__editor__keymap__Editor__readline
   spec__view__compose__Desk__run_command --> backend__switch
+  spec__view__compose__Desk__run_command --> changelog__show
   spec__view__compose__Desk__run_command --> spec__commands__expand
   spec__view__compose__Desk__run_command --> spec__project__Snapshot__last_failure
+  spec__view__compose__Desk__run_command --> update__request
   spec__view__diagram__Desk__workflow_key --> spec__workflow__Document__action
   spec__view__diagram__Diagram__draw -.-> lean__environment
   spec__view__diagram__Diagram__draw --> spec__progress__Document__rows
