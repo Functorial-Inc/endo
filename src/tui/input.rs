@@ -124,11 +124,7 @@ impl Chat {
                 ("/clear", "") => return Some(Action::Clear),
                 ("/update", _) => self.items.push(Item::Error(update::USAGE.into())),
                 ("/changelog", arg) => match changelog::show(arg) {
-                    Ok(text) => {
-                        // Long replies start folded. This one was asked for.
-                        self.open_tools.insert(self.items.len());
-                        self.items.push(Item::Answer(text));
-                    }
+                    Ok(text) => self.items.push(Item::Answer(text)),
                     Err(e) => self.items.push(Item::Error(e.to_string())),
                 },
                 ("/help", "") => {

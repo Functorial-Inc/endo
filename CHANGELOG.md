@@ -2,8 +2,9 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
-## Unreleased
+## 0.20.2 (2026-12-22)
 
+- Long replies in `endo agent` start expanded and wrap between words. Ctrl+O or a click on the heading folds them.
 - `/update` installs the latest release from the chat and from the Agent input of the spec editor. Typing `endo update` or `endo update --staging` there does the same.
 - `/changelog` shows what the recent releases changed, and `/changelog all` shows every one.
 - Each release publishes its guide, spec format, architecture and changelog at `/docs/` on the site it installs from. Older versions stay available.

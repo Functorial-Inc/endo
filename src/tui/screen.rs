@@ -355,36 +355,57 @@ pub(crate) fn summary(label: &str, open: bool, width: usize) -> Line<'static> {
     Line::styled(text, t.base().fg(color).bold())
 }
 
-// Wrap inside the child margin so continuations stay under their parent.
+// Wrap between words inside the child margin, so continuations stay under their parent.
+// A word longer than a row is split.
 pub(crate) fn indent<'a>(lines: Vec<Line<'a>>, width: usize) -> Vec<Line<'a>> {
     if width < 7 {
         return lines;
     }
+    let room = width - 3;
     let mut out = vec![];
     for line in lines {
-        let row = || Line::raw("   ").style(line.style);
-        let mut current = row();
-        let mut used = 3;
-        for span in line.spans {
-            let mut start = 0;
-            for (i, c) in span.content.char_indices() {
-                let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-                if used + w > width {
-                    current.push_span(Span::styled(span.content[start..i].to_owned(), span.style));
-                    out.push(current);
-                    current = row();
-                    used = 3;
-                    start = i;
+        let cells: Vec<_> = line
+            .spans
+            .iter()
+            .flat_map(|span| span.content.chars().map(|c| (c, span.style)))
+            .collect();
+        let mut start = 0;
+        loop {
+            let mut used = 0;
+            let mut end = start;
+            while let Some((c, _)) = cells.get(end) {
+                used += unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0);
+                if used > room {
+                    break;
                 }
-                used += w;
+                end += 1;
             }
-            if start == 0 {
-                current.push_span(span)
-            } else {
-                current.push_span(Span::styled(span.content[start..].to_owned(), span.style))
+            let mut next = end;
+            if end < cells.len() {
+                if cells[end].0 != ' ' {
+                    let row = &cells[start..end];
+                    // Leading spaces are indentation, not a place to break.
+                    let text = row.iter().position(|c| c.0 != ' ').unwrap_or(0);
+                    if let Some(space) = row[text..].iter().rposition(|c| c.0 == ' ') {
+                        end = start + text + space;
+                        next = end;
+                    }
+                }
+                while cells.get(next).is_some_and(|c| c.0 == ' ') {
+                    next += 1;
+                }
+            }
+            let mut row = Line::raw("   ").style(line.style);
+            for run in cells[start..end].chunk_by(|a, b| a.1 == b.1) {
+                let text: String = run.iter().map(|c| c.0).collect();
+                row.push_span(Span::styled(text, run[0].1));
+            }
+            out.push(row);
+            start = next;
+            if start >= cells.len() {
+                break;
             }
         }
-        out.push(current);
     }
     out
 }
@@ -511,7 +532,7 @@ impl Chat {
                 }
                 Item::Answer(s) => {
                     lines.push(Line::raw(""));
-                    let (entry, folded) = reply(s, width, self.open_tools.contains(&i));
+                    let (entry, folded) = reply(s, width, !self.toggled.contains(&i));
                     if folded {
                         groups.push((lines.len(), i));
                     }
@@ -556,11 +577,11 @@ impl Chat {
                             groups.push((lines.len(), i));
                             lines.push(summary(
                                 &format!("{text} · {state}"),
-                                self.open_tools.contains(&i),
+                                self.toggled.contains(&i),
                                 width,
                             ));
                         }
-                        if !self.open_tools.contains(&groups.last().unwrap().1) {
+                        if !self.toggled.contains(&groups.last().unwrap().1) {
                             continue;
                         }
                     }

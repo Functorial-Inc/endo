@@ -63,7 +63,8 @@ struct Chat {
     pointer: pointer::Pointer,
     tool_anchor: Option<usize>,
     last_group: Option<usize>,
-    open_tools: std::collections::HashSet<usize>,
+    // Replies start open and tool groups start folded. These were switched.
+    toggled: std::collections::HashSet<usize>,
     tool_results: std::collections::HashMap<usize, String>,
     items: Vec<Item>,
     feedback: feedback::Feedback,
@@ -232,7 +233,7 @@ impl Chat {
         self.meter = agent.session.meter;
         self.notes.clear();
         self.items.clear();
-        self.open_tools.clear();
+        self.toggled.clear();
         self.last_group = None;
         self.tool_results.clear();
         self.scroll = 0;

@@ -19,8 +19,8 @@ pub(crate) struct Pointer {
 
 impl Chat {
     pub(super) fn toggle_group(&mut self, group: usize) {
-        if !self.open_tools.insert(group) {
-            self.open_tools.remove(&group);
+        if !self.toggled.insert(group) {
+            self.toggled.remove(&group);
         }
         self.tool_anchor = Some(group);
     }
@@ -81,7 +81,7 @@ fn compact_reply_preserves_chat() -> Result<()> {
     let reply = "Proof complete.\nDetails\nMore details\nFinal step";
     c.update(Update::Text(reply.into()));
     let mut t = Terminal::new(TestBackend::new(90, 32))?;
-    for open in [false, true, false] {
+    for open in [true, false, true] {
         t.draw(|f| c.draw(f, false))?;
         let text: String = t
             .backend()
@@ -100,6 +100,20 @@ fn compact_reply_preserves_chat() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn long_replies_wrap_between_words() {
+    use ratatui::text::Line;
+    let rows = |text: &str| -> Vec<String> {
+        screen::indent(vec![Line::raw(text.to_owned())], 13)
+            .iter()
+            .map(|l| l.to_string())
+            .collect()
+    };
+    assert_eq!(rows(" alpha beta gamma"), ["    alpha", "   beta gamma"]);
+    assert_eq!(rows("abcdefghijklm"), ["   abcdefghij", "   klm"]);
+    assert_eq!(rows(""), ["   "]);
 }
 
 #[test]
@@ -124,7 +138,7 @@ fn clickable_chat_and_tools() -> Result<()> {
     };
     let zone = c.pointer.groups[0].0;
     c.input(click(zone.x + 1, zone.y), false);
-    assert!(c.open_tools.contains(&0));
+    assert!(c.toggled.contains(&0));
     t.draw(|f| c.draw(f, false))?;
     let rendered: String = t
         .backend()
