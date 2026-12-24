@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.22.0 (2026-12-24)
+
+- The code that first reads a spec file is proved never to crash: for every input it returns a verdict. `proofs/check` checks the proof, and [the spec format](docs/spec-format.md) says what it covers.
+
 ## 0.21.0 (2026-12-24)
 
 - A `.spec.json` file of 64 MiB or more, one that nests more than 64 levels deep and one that is cut short are refused with a sentence that says so and the line, before Endo parses them.

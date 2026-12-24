@@ -2,6 +2,8 @@
 
 /proofs/.lake/
 /proofs/crate/target/
+/proofs/reader/target/
+/proofs/reader/Cargo.lock
 /proofs/crate/Cargo.lock
 
 /.endo/viverra/

@@ -1,5 +1,5 @@
 name = "specproofs"
-defaultTargets = ["SpecCommit"]
+defaultTargets = ["SpecCommit", "SpecRead"]
 
 # The Aeneas Lean library at the commit of the binary that writes SpecCommit/Model.lean.
 [[require]]
@@ -10,3 +10,6 @@ subDir = "backends/lean"
 
 [[lean_lib]]
 name = "SpecCommit"
+
+[[lean_lib]]
+name = "SpecRead"

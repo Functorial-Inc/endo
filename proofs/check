@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prove that the write order in src/spec/commit.rs is atomic.
+# Prove that the write order in src/spec/commit.rs is atomic, and that the reader in
+# src/spec/read.rs never crashes.
 #
 #   proofs/check            fail if the Lean model is out of date or a proof breaks
 #   proofs/check --update   translate the Rust again first
@@ -20,23 +21,30 @@ bin=${AENEAS_BIN:-$(nix build --no-link --print-out-paths "github:AeneasVerif/ae
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-(cd crate && CARGO_TARGET_DIR="$work/target" "$bin/charon" cargo --preset=aeneas \
-  --dest-file="$work/spec_commit.llbc") >"$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
-"$bin/aeneas" -backend lean "$work/spec_commit.llbc" -dest "$work" -no-progress-bar \
-  >"$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
-
-if [[ ${1-} == --update ]]; then
-  cp "$work/SpecCommit.lean" SpecCommit/Model.lean
-elif ! diff -u SpecCommit/Model.lean "$work/SpecCommit.lean" >&2; then
-  echo "src/spec/commit.rs changed. Run proofs/check --update" >&2
-  exit 1
-fi
+stale=
+# Each crate, the Lean library its model belongs to, and the Rust file it is made from.
+while read -r crate name lib source; do
+  (cd "$crate" && CARGO_TARGET_DIR="$work/target" "$bin/charon" cargo --preset=aeneas \
+    --dest-file="$work/$name.llbc") >"$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
+  "$bin/aeneas" -backend lean "$work/$name.llbc" -dest "$work" -no-progress-bar \
+    >"$work/log" 2>&1 || { cat "$work/log" >&2; exit 1; }
+  if [[ ${1-} == --update ]]; then
+    cp "$work/$lib.lean" "$lib/Model.lean"
+  elif ! diff -u "$lib/Model.lean" "$work/$lib.lean" >&2; then
+    echo "$source changed. Run proofs/check --update" >&2
+    stale=1
+  fi
+done <<'END'
+crate spec_commit SpecCommit src/spec/commit.rs
+reader spec_read SpecRead src/spec/read.rs
+END
+[[ -z $stale ]] || exit 1
 
 [[ -d .lake/packages/mathlib/.lake/build ]] || lake exe cache get
 lake build >"$work/log" 2>&1 || { grep -A12 "^error" "$work/log" >&2; exit 1; }
-audit=$(lake env lean SpecCommit/Audit.lean)
+audit=$(lake env lean SpecCommit/Audit.lean && lake env lean SpecRead/Audit.lean)
 proved=$(grep -c 'depends on axioms\|does not depend' <<<"$audit")
-stated=$(grep -c '^theorem ' SpecCommit/Atomic.lean)
+stated=$(cat SpecCommit/Atomic.lean SpecRead/Reader.lean | grep -c '^theorem ')
 extra=$(grep -o '\[.*\]' <<<"$audit" | tr -d '[] ' | tr ',' '\n' |
   grep -vxE 'propext|Classical\.choice|Quot\.sound' || true)
 if [[ -n $extra || $proved != "$stated" ]]; then
@@ -44,4 +52,4 @@ if [[ -n $extra || $proved != "$stated" ]]; then
   echo "Expected $stated audited theorems that use only Lean's standard axioms" >&2
   exit 1
 fi
-echo "$proved theorems proved about src/spec/commit.rs, with only Lean's standard axioms"
+echo "$proved theorems proved about src/spec/commit.rs and src/spec/read.rs, with only Lean's standard axioms"

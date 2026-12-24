@@ -4,7 +4,9 @@ README.md describes what Endo does. This file describes how to keep its architec
 
 ## Proofs
 
-`proofs/` proves that the write order in `src/spec/commit.rs` is atomic. After changing that file, run `proofs/check --update`. After changing how `src/spec/project.rs` performs a step, compare it with `exec` in `proofs/SpecCommit/Atomic.lean`, which the proof assumes. `proofs/check` fails if the Lean model is out of date, a proof breaks, or a theorem uses an axiom beyond Lean's standard three.
+`proofs/` proves that the write order in `src/spec/commit.rs` is atomic. After changing that file, run `proofs/check --update`. After changing how `src/spec/project.rs` performs a step, compare it with `exec` in `proofs/SpecCommit/Atomic.lean`, which the proof assumes. `proofs/` also proves that `src/spec/read.rs`, the first code that reads a spec file, returns a verdict for every input. After changing that file, run `proofs/check --update` too. Read every spec file through `read_file` and `Document::parse`, or the proof says nothing about it.
+
+`proofs/check` fails if a Lean model is out of date, a proof breaks, or a theorem uses an axiom beyond Lean's standard three.
 
 ## Changelog
 

@@ -71,6 +71,9 @@ save. Other programs should read them, and leave writing them to Endo.
 | `progress` | object | Proposals and last check in versions 2 and 3 |
 | `workflow` | object | Last refinement, check, lowering or build in version 3 |
 
+A file has to be smaller than 64 MiB, and its lists and objects may nest 64 deep.
+Endo checks both, and that the file is one JSON value, before it parses anything.
+
 Endo refuses a file with a higher `version` than it knows. It drops fields it
 does not know when it saves.
 
@@ -284,6 +287,21 @@ The proof assumes what it cannot see:
 
 It says nothing about whether the links in a document are the right ones. Tests
 cover how they are computed. Run `proofs/check` to check the proof.
+
+## The reader
+
+[`src/spec/read.rs`](../src/spec/read.rs) decides whether a file is one JSON value within the
+limits. [`proofs/`](../proofs/SpecRead/Reader.lean) translates it to Lean and proves:
+
+| Theorem | Says |
+| --- | --- |
+| `never_crashes` | Every input gets a verdict. The reader never panics, overflows, reads out of bounds or runs forever |
+| `accepted_is_small` | An accepted file is smaller than 64 MiB |
+| `check_spec` | A refusal names a position inside the file |
+
+The proof covers the reader alone. `serde_json` and the code that computes links run after it, and
+tests cover those. It does not cover memory or time: a file with a million links takes minutes.
+A test compares the reader with `serde_json` on tens of thousands of altered files.
 
 ## Older files
 

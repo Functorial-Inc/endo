@@ -14,7 +14,7 @@ cargo run --example architecture -- --check
 
 - Describe what a user will notice under `## Unreleased` at the top of [CHANGELOG.md](CHANGELOG.md). Add that heading if it is missing. A release needs it.
 - [AGENTS.md](AGENTS.md) explains the `// @arch` comments. Every Rust file needs one.
-- After changing `src/spec/commit.rs`, run `proofs/check --update`.
+- After changing `src/spec/commit.rs` or `src/spec/read.rs`, run `proofs/check --update`.
 - `expect -f scripts/spec-smoke.exp` drives the editor in a real terminal after `cargo build`.
 - Tests never need an account. The ignored ones say what they need, such as Nix or Lean on the PATH.
 
