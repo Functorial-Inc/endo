@@ -10,6 +10,7 @@ pub(super) enum Task<'a> {
     Refresh,
     Synthesis,
     Proof,
+    RustProof,
     Rebind(&'a str),
 }
 
@@ -21,6 +22,7 @@ impl Task<'_> {
             Self::Refresh => include_str!("refresh.txt"),
             Self::Synthesis => include_str!("synthesis.txt"),
             Self::Proof => include_str!("proof.txt"),
+            Self::RustProof => include_str!("rust_proof.txt"),
             Self::Rebind(prompt) => prompt,
         }
     }
@@ -229,7 +231,9 @@ Avoid repeating completed definitions.",
                 calls: vec![],
             });
         }
-        Task::Proof | Task::Rebind(_) => return workers.focused(task.prompt(), data).await,
+        Task::Proof | Task::RustProof | Task::Rebind(_) => {
+            return workers.focused(task.prompt(), data).await
+        }
     };
     let Some([left, right]) = halves(&data[key]) else {
         return workers.focused(task.prompt(), data).await;

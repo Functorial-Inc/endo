@@ -114,7 +114,7 @@ sequenceDiagram
   inference-->>spec: one theorem or a blocker
   %% spec::evaluate_with
   spec->>lean: check the whole file
-  opt Lean rejects the new proof, at most twice
+  opt Lean rejects the new proof, at most twice, or eight times about Rust
   %% spec::prove
   spec->>inference: repair the proof from its located failures
   end

@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.30.0 (2026-12-24)
+
+- Ctrl+R proves properties of a Rust file. The agent sees the Rust and its Lean translation, may add lemmas before each theorem, and repairs a proof up to eight times from Lean's errors. The Agent chat sees both too.
+
 ## 0.26.0 (2026-12-24)
 
 - A spec can be about Rust. Name a `.rs` file beside the spec in the intent and press Ctrl+R: Endo translates it to Lean with Aeneas, and **Ctrl+D** checks theorems about it. When the file changes, its proofs need another check. The file may not use dependencies, and the first use builds Aeneas with Nix.

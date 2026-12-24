@@ -642,6 +642,8 @@ async fn converse(
     let data = json!({"intent":doc.spec,"lean":doc.lean,"lean_status":status,"failures":failures,
         "declarations":impact::outline(&doc),"bindings":active.bindings,
         "workflow":doc.workflow_status(),"goals":doc.rows(),"next":doc.guidance(),"offered":proposals,"history":question.history,"question":commands::expand(&question.text)});
+    // Without a translation on this machine, the agent can still talk about the rest.
+    let data = doc.with_rust(data.clone()).unwrap_or(data);
     let mut messages = vec![
         json!({"role":"system","content":format!("{}\n{}",include_str!("chat.txt"),crate::nix::PROMPT)}),
         json!({"role":"user","content":data.to_string()}),

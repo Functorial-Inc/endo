@@ -7,6 +7,24 @@ impl Document {
         Source::of(&self.lean)
     }
 
+    pub fn proof_task(&self) -> Task<'static> {
+        if self.rust().is_some() {
+            Task::RustProof
+        } else {
+            Task::Proof
+        }
+    }
+
+    // @arch node: What the model needs to write about the Rust: its source and its translation
+    /// Adds nothing when the spec is not about Rust.
+    pub fn with_rust(&self, mut data: Value) -> Result<Value> {
+        if let Some(source) = self.rust() {
+            data["rust"] = json!(source.rust()?);
+            data["model"] = json!(source.lean()?);
+        }
+        Ok(data)
+    }
+
     /// A Rust file that the intent names and that exists beside the spec.
     fn rust_mention(&self, root: &Path) -> Option<String> {
         self.spec

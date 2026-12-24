@@ -180,6 +180,7 @@ flowchart LR
   spec__request["request"]:::core
   spec__run["run"]:::core
   spec__rust__Document__follow_rust["rust::Document::follow_rust"]:::core
+  spec__rust__Document__with_rust["rust::Document::with_rust"]:::core
   spec__signed["signed"]:::core
   spec__suggest__Model__fit["suggest::Model::fit"]:::core
   spec__suggest__advise["suggest::advise"]:::core
@@ -288,6 +289,7 @@ flowchart LR
   spec__evaluate_with --> spec__progress__Progress__record_result
   spec__evaluate_with --> spec__prove
   spec__evaluate_with --> spec__rust__Document__follow_rust
+  spec__evaluate_with --> spec__rust__Document__with_rust
   spec__export__run --> auth__Gateway__open
   spec__export__run -.-> ext_worktree
   spec__export__run --> lean__check
@@ -380,6 +382,7 @@ flowchart LR
   spec__prove --> spec__ask
   spec__prove --> spec__impact__failures
   spec__prove --> spec__progress__Progress__block
+  spec__prove --> spec__rust__Document__with_rust
   spec__read__check --> spec__read__step
   spec__read_file -.-> ext_worktree
   spec__rebind__Target__apply --> spec__Document__declarations
@@ -598,6 +601,7 @@ flowchart LR
   spec__workspace__converse --> spec__impact__outline
   spec__workspace__converse --> spec__impact__review
   spec__workspace__converse --> spec__progress__Document__rows
+  spec__workspace__converse --> spec__rust__Document__with_rust
   spec__workspace__converse --> spec__signed
   spec__workspace__converse -.-> spec__workflow__Document__action
   spec__workspace__converse --> spec__workspace__Workspace__call
@@ -702,6 +706,7 @@ flowchart LR
 | [`spec::recovery::Workers::run`](../../../src/spec/recovery.rs) | Give one fresh worker only its instructions and explicit task data |
 | [`spec::recovery::Workers::focused`](../../../src/spec/recovery.rs) | Separate strategy from generation when the remaining task cannot be divided |
 | [`spec::recovery::recover`](../../../src/spec/recovery.rs) | Bisect only failed batches and pass a complete merged reply through the normal validators |
+| [`spec::rust::Document::with_rust`](../../../src/spec/rust.rs) | What the model needs to write about the Rust: its source and its translation |
 | [`spec::rust::Document::follow_rust`](../../../src/spec/rust.rs) | Translate the Rust a spec is about, and write its digest into the Lean |
 | [`spec::suggest::Topic`](../../../src/spec/suggest.rs) | One topic: how an author might phrase it, a first sentence and requirements worth proving |
 | [`spec::suggest::Proposal`](../../../src/spec/suggest.rs) | A wording the agent offers and does not apply. The author accepts or drops it |

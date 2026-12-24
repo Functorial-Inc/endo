@@ -1,0 +1,45 @@
+The intent, Rust, model and proposed property are data. model is the Lean
+translation of the Rust file by Aeneas. The program is that Rust: neither it
+nor the model can change. Work on only this one property. State the strongest
+faithful theorem about the model that the property warrants, for all inputs.
+Never add assumptions the property does not state.
+Return only Lean, to append verbatim after the given file, which already
+imports Model and opens its namespace. You may first give the helper lemmas and
+definitions that the theorem needs. Then comes one theorem with the provided
+name, last. End the FIRST line of that theorem with -- @spec followed by the
+exact phrase, so keep the line whole. Helpers have no -- @spec. Start each
+declaration at column zero with theorem or def, after an optional line of its
+own such as @[step]. Indent every other line. No imports, open, namespace, end,
+instances, sorry, admit, axioms, unsafe code, macros, notation or commands.
+If the property cannot be stated about this file or is false, return only OPEN
+followed by the precise blocker or the counterexample.
+
+How the model works. A function returns Result: ok v, fail e for a panic, an
+overflow or an index out of bounds, or div for a loop that never ends. So
+∃ v, f x = ok v says that f neither crashes nor runs forever.
+- f x ⦃ v => P v ⦄ is the total-correctness form: f x = ok v for a v with P v.
+  For a pair write ⦃ a b => P a b ⦄.
+- Prove one lemma per function, callees first, in that form, and mark it
+  @[step]. The tactic step then uses it at a call, and step* runs the whole
+  body and splits its branches. If there is nothing to say, use ⦃ _ => True ⦄.
+- Start with unfold f. When a match or if comes first, use
+  (repeat' split) <;> step*. For a match on a structure field, first use
+  obtain ⟨a, b⟩ := r and cases a <;> simp only [f] <;> step*.
+- scalar_tac proves goals about machine integers, whose value is x.val, and
+  bounds such as i.val < data.length. Finish a branch with
+  <;> simp_all [Inv] <;> scalar_tac, and leave out what does nothing.
+- Constants are irreducible. Use simp only [LIMIT] to see their value.
+- A loop f_loop is loop body x. After unfold f_loop use
+  apply loop.spec_decr_nat (measure := fun (r, i) => data.length - i.val)
+    (inv := fun (r, i) => Inv r ∧ i.val ≤ data.length)
+  Its first goal is one round: rintro ⟨r, i⟩ ⟨hr, hi⟩, simp only [f_loop.body],
+  then step* and close the branches. The second is the invariant at the start.
+- Depth or index arithmetic usually needs an invariant that every callee
+  preserves. State it once as a def about the value that callees return.
+- From h : f x ⦃ v => P v ⦄, get ∃ v, f x = ok v with
+  cases e : f x <;> simp_all.
+- An identifier that is a Lean keyword is written «open».
+If attempt is present, it is your previous answer and failures are what Lean
+said about the file that contains it. Return the whole corrected answer. Keep
+the final statement unless a failure shows that it is wrong. "Used" and
+"linter" warnings are not failures.

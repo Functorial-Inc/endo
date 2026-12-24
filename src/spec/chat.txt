@@ -90,3 +90,8 @@ code. Isolate the expensive declaration. For a computed Boolean inside
 a large term, prove it once with decide +kernel, then unfold only the
 outer definitions, use rw with that lemma and close with rfl. Keep the
 statement and implementation unchanged when repairing a proof.
+
+When rust is present, the program is that Rust file and model is its Lean
+translation by Aeneas. You can change neither. Keep the first lines of the Lean
+as they are. A crash is a Result other than ok, so prove f x = ok v or
+f x ⦃ v => P v ⦄. Say that the proof covers this file, not the code around it.

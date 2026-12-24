@@ -33,6 +33,8 @@ flowchart LR
   lean__aeneas__Source__lean["aeneas::Source::lean"]:::local
   lean__aeneas__Source__namespace["aeneas::Source::namespace"]:::local
   lean__aeneas__Source__of["aeneas::Source::of"]:::local
+  lean__aeneas__Source__read["aeneas::Source::read"]:::local
+  lean__aeneas__Source__rust["aeneas::Source::rust"]:::local
   lean__aeneas__command["aeneas::command"]:::local
   lean__aeneas__json["aeneas::json"]:::local
   lean__aeneas__prepare["aeneas::prepare"]:::local
@@ -91,8 +93,10 @@ flowchart LR
   build --> lean__project__cancel
   build --> lean__project__create
   build --> lean__project__list
-  lean__aeneas__Source__lean -.-> ext_dot_endo
-  lean__aeneas__Source__lean -.-> lean__aeneas__Source__namespace
+  lean__aeneas__Source__lean --> lean__aeneas__Source__read
+  lean__aeneas__Source__read -.-> ext_dot_endo
+  lean__aeneas__Source__read -.-> lean__aeneas__Source__namespace
+  lean__aeneas__Source__rust --> lean__aeneas__Source__read
   lean__aeneas__command --> lean__aeneas__Source__lean
   lean__aeneas__command -.-> lean__aeneas__Source__namespace
   lean__aeneas__command --> lean__aeneas__prepare
@@ -247,6 +251,8 @@ flowchart LR
 | [`lean::aeneas::Source::of`](../../../src/lean/aeneas.rs) | Read the first line of a spec's Lean |
 | [`lean::aeneas::Source::namespace`](../../../src/lean/aeneas.rs) | The crate name Charon sees, which is the Lean namespace of the translation |
 | [`lean::aeneas::Source::lean`](../../../src/lean/aeneas.rs) | The Lean that Aeneas wrote for this content |
+| [`lean::aeneas::Source::rust`](../../../src/lean/aeneas.rs) | The Rust that was translated, which the file beside the spec may no longer hold |
+| [`lean::aeneas::Source::read`](../../../src/lean/aeneas.rs) | Open one file of a translation, or say how to make it |
 | [`lean::aeneas::prepare`](../../../src/lean/aeneas.rs) | Fetch Aeneas and its Lean library once |
 | [`lean::aeneas::translate`](../../../src/lean/aeneas.rs) | Turn one dependency-free Rust file into a compiled Lean module, once per content |
 | [`lean::aeneas::command`](../../../src/lean/aeneas.rs) | Start Lean on a file that imports a translation |

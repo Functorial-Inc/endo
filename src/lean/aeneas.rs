@@ -55,9 +55,19 @@ impl Source {
     }
 
     // @arch node: The Lean that Aeneas wrote for this content
-    // @arch io dot-endo: Reads a translation in aeneas/
     pub fn lean(&self) -> Result<String> {
-        fs::read_to_string(self.model()?.join("Model.lean")).with_context(|| {
+        self.read("Model.lean")
+    }
+
+    // @arch node: The Rust that was translated, which the file beside the spec may no longer hold
+    pub fn rust(&self) -> Result<String> {
+        self.read("source.rs")
+    }
+
+    // @arch node: Open one file of a translation, or say how to make it
+    // @arch io dot-endo: Reads a translation in aeneas/
+    fn read(&self, name: &str) -> Result<String> {
+        fs::read_to_string(self.model()?.join(name)).with_context(|| {
             format!(
                 "{} has not been translated on this machine. Refine or build the spec beside it",
                 self.file
@@ -170,6 +180,15 @@ async fn succeed(cmd: Command, what: &str) -> Result<()> {
 pub async fn translate(path: &Path, fresh: bool) -> Result<String> {
     let name = namespace(path)?;
     let rust = fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
+    // Charon must see the code that a release build compiles.
+    let text = String::from_utf8_lossy(&rust);
+    ensure!(
+        !text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|w| w == "cfg" || w == "cfg_attr"),
+        "{} uses conditional compilation, so a proof could be about other code than the program runs",
+        path.display()
+    );
     let source = Source {
         file: path.display().to_string(),
         sha256: format!("{:x}", Sha256::digest(&rust)),

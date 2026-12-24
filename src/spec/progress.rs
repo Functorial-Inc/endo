@@ -505,11 +505,52 @@ pub(super) fn validate_source(code: &str) -> Result<()> {
     );
     Ok(())
 }
+// A helper must not claim a phrase or change how the theorem's names and tactics are read.
+fn helpers_only(helpers: &str) -> Result<()> {
+    ensure!(
+        !helpers.contains("-- @spec"),
+        "Only the last theorem can be linked to the intent"
+    );
+    let code = impact::code(helpers);
+    for attribute in code.split("@[").skip(1) {
+        let name = attribute.split(']').next().unwrap_or_default().trim();
+        ensure!(
+            matches!(
+                name,
+                "step" | "simp" | "reducible" | "simp, step" | "step, simp"
+            ),
+            "Unexpected attribute @[{name}] in generated Lean"
+        );
+    }
+    Ok(())
+}
 impl Document {
     pub fn with_proof(&self, goal: &Goal, reply: &str) -> Result<String> {
         let proof = source(reply)?;
         ensure!(!proof.starts_with("OPEN"), "{proof}");
         validate_source(&proof)?;
+        let (helpers, proof) = if self.rust().is_some() {
+            // Lemmas may come first. The theorem that is linked comes last.
+            let at = proof
+                .find(&format!("theorem {} ", goal.theorem))
+                .filter(|at| *at == 0 || proof[..*at].ends_with('\n'))
+                .with_context(|| format!("Expected theorem {} at column zero", goal.theorem))?;
+            let (helpers, theorem) = proof.split_at(at);
+            for line in impact::code(helpers).lines() {
+                ensure!(
+                    line.is_empty()
+                        || line.starts_with(char::is_whitespace)
+                        || ["theorem ", "def ", "@["]
+                            .iter()
+                            .any(|s| line.starts_with(s)),
+                    "Expected only lemmas and definitions before the theorem, got {line}"
+                );
+            }
+            helpers_only(helpers)?;
+            (helpers.to_owned(), theorem.to_owned())
+        } else {
+            (String::new(), proof)
+        };
         ensure!(
             proof
                 .lines()
@@ -528,6 +569,7 @@ impl Document {
         );
         let mut trial = self.clone();
         trial.lean.push_str("\n\n");
+        trial.lean.push_str(&helpers);
         trial.lean.push_str(&proof);
         let ds = trial.declarations();
         let d = ds.last().context("Expected one theorem")?;
@@ -555,6 +597,33 @@ mod tests {
             progress: Progress::propose(spec, PLAN).unwrap(),
             lean: "def zero : Nat := 0".into(),
             ..Default::default()
+        }
+    }
+    #[test]
+    fn a_proof_about_rust_may_bring_lemmas_but_no_other_commands() {
+        let mut d = draft();
+        d.lean = format!(
+            "import Model -- @rust a.rs sha256:{}\nopen Aeneas\nnamespace a",
+            "0".repeat(64)
+        );
+        let goal = d.next_goal().unwrap();
+        let theorem = "theorem zero_eq : p := by -- @spec zero\n  exact h";
+        let good = format!(
+            "/-- Why. -/\ndef p : Prop := True\n\n@[step] theorem h : p := by\n  trivial\n\n{theorem}"
+        );
+        let code = d.with_proof(goal, &good).unwrap();
+        assert!(code.starts_with(&d.lean) && code.ends_with(theorem));
+        for bad in [
+            format!("theorem h : True := trivial -- @spec zero\n{theorem}"),
+            format!("@[implicit_reducible] theorem h : True := trivial\n{theorem}"),
+            format!("@[simp, instance] def h := 1\n{theorem}"),
+            format!("instance : Inhabited Nat := ⟨1⟩\n{theorem}"),
+            format!("notation \"p\" => True\n{theorem}"),
+            format!("end a\n{theorem}"),
+            format!("{theorem}\ntheorem h : True := trivial"),
+            "theorem other : True := by -- @spec zero\n  trivial".into(),
+        ] {
+            assert!(d.with_proof(goal, &bad).is_err(), "{bad}");
         }
     }
     #[test]

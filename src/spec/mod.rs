@@ -38,6 +38,8 @@ use workflow::{Action, Stage, Workflow};
 
 /// Proofs that Refine repairs by itself before it leaves the failure to the author.
 const REPAIRS: usize = 2;
+/// Proofs about translated Rust take several lemmas, and their failures say what is missing.
+const RUST_REPAIRS: usize = 8;
 
 // @arch node: Sign a reply in the transcript, so that a mixed conversation stays readable
 fn signed(agent: &str, text: &str) -> String {
@@ -472,7 +474,10 @@ async fn evaluate_with(
             doc.next_step()
         );
         doc.sync();
+        // The program of a spec about Rust is the Rust, so its Lean starts without declarations.
+        let rust = doc.rust().is_some();
         let revisit = !doc.lean.trim().is_empty()
+            && !(rust && doc.declarations().is_empty())
             && (!doc.progress.matches(&doc.spec) || doc.progress.needs_binding_review());
         if !doc.progress.matches(&doc.spec) {
             stage(Stage::Properties);
@@ -482,7 +487,9 @@ async fn evaluate_with(
                 g,
                 m,
                 Task::Properties,
-                json!({"spec":doc.spec,"previous":doc.progress.goals,"bindings":doc.bindings}),
+                doc.with_rust(
+                    json!({"spec":doc.spec,"previous":doc.progress.goals,"bindings":doc.bindings}),
+                )?,
                 &log,
                 &delta,
             )
@@ -495,7 +502,7 @@ async fn evaluate_with(
                     // @arch step generate 41: opt the proposed list failed validation
                     // @arch step generate 42: spec -> inference: return one corrected list using the source lines
                     plan=ask(g,m,Task::Properties,
-                        json!({"spec":doc.spec,"lines":doc.spec.lines().collect::<Vec<_>>(),"rejected":plan.text,"error":e.to_string()}),&log,&delta).await?;
+                        doc.with_rust(json!({"spec":doc.spec,"lines":doc.spec.lines().collect::<Vec<_>>(),"rejected":plan.text,"error":e.to_string()}))?,&log,&delta).await?;
                     // @arch step generate 43: end
                     progress::Progress::propose(&doc.spec, &plan.text)?
                 }
@@ -578,7 +585,7 @@ async fn evaluate_with(
             );
             log(format!("Candidate\n{}", doc.lean));
         }
-        if revisit {
+        if revisit && !rust {
             stage(Stage::Inspect);
             log("Inspecting existing Lean against the revised intent".into());
             doc.sync();
@@ -639,9 +646,9 @@ async fn evaluate_with(
             let r = ask(
                 g,
                 m,
-                Task::Proof,
-                json!({"history":context,"spec":doc.spec,
-                "lean":doc.lean,"goal":goal,"bindings":doc.bindings}),
+                doc.proof_task(),
+                doc.with_rust(json!({"history":context,"spec":doc.spec,
+                "lean":doc.lean,"goal":goal,"bindings":doc.bindings}))?,
                 &log,
                 &delta,
             )
@@ -760,7 +767,12 @@ async fn prove(
     stage: &mut impl FnMut(Stage),
 ) -> Result<String> {
     let mut result = lean::check(g, &doc.lean).await;
-    for round in 1..=REPAIRS {
+    let repairs = if base.rust().is_some() {
+        RUST_REPAIRS
+    } else {
+        REPAIRS
+    };
+    for round in 1..=repairs {
         let Err(e) = &result else { break };
         let error = format!("{e:#}");
         if !error.starts_with("Lean failed") {
@@ -769,15 +781,17 @@ async fn prove(
         stage(Stage::Proof);
         log(format!("× {error}"));
         log(format!(
-            "Proof · {} · repair {round}/{REPAIRS}",
+            "Proof · {} · repair {round}/{repairs}",
             goal.theorem
         ));
-        let data = json!({"spec":base.spec,"lean":base.lean,"goal":goal,"bindings":base.bindings,
-            "attempt":attempt,"failures":impact::failures(doc, &error)});
-        // @arch step generate 72: opt Lean rejects the new proof, at most twice
+        let data = base.with_rust(
+            json!({"spec":base.spec,"lean":base.lean,"goal":goal,"bindings":base.bindings,
+            "attempt":attempt,"failures":impact::failures(doc, &error)}),
+        )?;
+        // @arch step generate 72: opt Lean rejects the new proof, at most twice, or eight times about Rust
         // @arch step generate 73: spec -> inference: repair the proof from its located failures
         // @arch step generate 74: end
-        let next = match ask(g, m, Task::Proof, data, log, delta).await {
+        let next = match ask(g, m, base.proof_task(), data, log, delta).await {
             Ok(r) => r.text,
             Err(e) => {
                 log(format!("Proof still open · {e:#}"));

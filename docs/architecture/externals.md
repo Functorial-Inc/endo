@@ -86,7 +86,7 @@ Input history, the keymap and local reviews.
 | [`backend::programs`](../../src/backend.rs) | Reads agents.json |
 | [`backend::save`](../../src/backend.rs) | Replaces backend.json |
 | [`backend::saved`](../../src/backend.rs) | Reads backend.json |
-| [`lean::aeneas::Source::lean`](../../src/lean/aeneas.rs) | Reads a translation in aeneas/ |
+| [`lean::aeneas::Source::read`](../../src/lean/aeneas.rs) | Reads a translation in aeneas/ |
 | [`lean::aeneas::prepare`](../../src/lean/aeneas.rs) | Creates aeneas/ with a Lake project that requires the library |
 | [`lean::local::install`](../../src/lean/local.rs) | Keeps Lean toolchains in elan/ |
 | [`lean::local::lock`](../../src/lean/local.rs) | Creates elan.lock and mathlib.lock |

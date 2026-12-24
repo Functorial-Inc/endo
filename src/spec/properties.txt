@@ -9,6 +9,9 @@ author did not specify it, ask one concrete question instead of guessing.
 Output only a nonempty JSON array. Use exactly one of these forms per item:
 {"phrase":"exact quote","property":"plain English including scope","theorem":"unique_lean_name"}
 {"phrase":"exact quote","property":"what depends on the answer","question":"Which ...?"}
+When rust is present, it is the program, and every theorem has to be about that
+file alone. Prefer one property that covers all inputs to many small ones. Ask
+a question about a requirement that reaches beyond the file.
 Use simple unique Lean theorem names. No code, markdown or verdicts.
 For each phrase copy a short continuous fragment from ONE physical line.
 Never join wrapped lines or normalize punctuation, whitespace or bullets.
