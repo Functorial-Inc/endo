@@ -131,6 +131,25 @@ pub(super) async fn build(
 mod tests {
     use super::*;
 
+    /// `endo.spec.json` is Endo's spec about itself.
+    #[test]
+    fn endos_own_spec_is_about_the_reader_in_this_version() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let doc = Document::read(&root.join("endo.spec.json")).unwrap();
+        let source = doc.rust().unwrap();
+        assert_eq!(source.file, "src/spec/read.rs");
+        assert_eq!(
+            source.sha256,
+            artifacts::hash(include_bytes!("read.rs")),
+            "src/spec/read.rs changed. Open endo.spec.json, press Ctrl+D and save"
+        );
+        assert!(doc
+            .rows()
+            .iter()
+            .all(|r| r.state == progress::State::Checked));
+        export::audit(&doc, false).unwrap();
+    }
+
     #[test]
     fn dep_info_has_to_name_the_whole_path() {
         let info = "/t/release/endo: /r/a\\ b/src/main.rs /r/a\\ b/src/spec/read.rs\n";

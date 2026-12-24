@@ -1,0 +1,51 @@
+{
+  "bindings": [
+    {
+      "declaration": "check_returns_verdict_below_limit",
+      "end": 85,
+      "exact": "never crashes on a .spec.json file smaller than 64 MiB",
+      "kind": "theorem",
+      "language": "lean",
+      "line": 96,
+      "origin": "comment",
+      "review": false,
+      "start": 31
+    },
+    {
+      "declaration": "check_refuses_at_or_above_limit",
+      "end": 115,
+      "exact": "It refuses every larger file",
+      "kind": "theorem",
+      "language": "lean",
+      "line": 104,
+      "origin": "comment",
+      "review": false,
+      "start": 87
+    }
+  ],
+  "id": "endo",
+  "lean": "import Model -- @rust src/spec/read.rs sha256:b5fa7b4a3dd92186d3d52ff60ffb79142da5fa596366365ea29fd19518d01989\nopen Aeneas Aeneas.Std Result\nnamespace read\n\n@[step]\ntheorem space_ok (b : Std.U8) : space b ⦃ _ => True ⦄ := by\n  unfold space\n  (repeat' split) <;> step*\n\n@[step]\ntheorem digit_ok (b : Std.U8) : digit b ⦃ _ => True ⦄ := by\n  unfold digit\n  (repeat' split) <;> step*\n\n@[step]\ntheorem hex_ok (b : Std.U8) : hex b ⦃ _ => True ⦄ := by\n  unfold hex\n  step*\n\n@[step]\ntheorem go_ok (r : Reader) (a : At) : go r a ⦃ _ => True ⦄ := by\n  unfold go\n  step*\n\n@[step]\ntheorem when_ok (c : Bool) (r : Reader) (a : At) : when c r a ⦃ _ => True ⦄ := by\n  unfold when\n  (repeat' split) <;> step*\n\n@[step]\ntheorem enter_ok (r : Reader) (object : Bool) : enter r object ⦃ _ => True ⦄ := by\n  unfold enter\n  simp only [DEPTH]\n  split <;> step* <;> scalar_tac\n\n@[step]\ntheorem leave_ok (r : Reader) (object : Bool) : leave r object ⦃ _ => True ⦄ := by\n  unfold leave\n  split <;> step* <;> scalar_tac\n\n@[step]\ntheorem value_ok (r : Reader) (b : Std.U8) : value r b ⦃ _ => True ⦄ := by\n  unfold value\n  split <;> step*\n\n@[step]\ntheorem after_ok (r : Reader) (b : Std.U8) : after r b ⦃ _ => True ⦄ := by\n  unfold after\n  step*\n\n@[step]\ntheorem text_ok (r : Reader) (b : Std.U8) (isName : Bool) : text r b isName ⦃ _ => True ⦄ := by\n  unfold text\n  split\n  · cases isName <;> simp [go]\n  · split <;> step*\n\n@[step]\ntheorem escape_ok (r : Reader) (b : Std.U8) (isName : Bool) : escape r b isName ⦃ _ => True ⦄ := by\n  unfold escape\n  split <;> step*\n\n@[step]\ntheorem number_ok (r : Reader) (b : Std.U8) (a : At) (point : Bool) (exponent : Bool) :\n    number r b a point exponent ⦃ _ => True ⦄ := by\n  unfold number\n  (repeat' split) <;> step*\n\n@[step]\ntheorem step_ok (r : Reader) (b : Std.U8) : read.step r b ⦃ _ => True ⦄ := by\n  obtain ⟨a, d, o⟩ := r\n  cases a <;> simp only [read.step] <;> step* <;> scalar_tac\n\n@[step]\ntheorem complete_ok (r : Reader) : complete r ⦃ _ => True ⦄ := by\n  unfold complete\n  (repeat' split) <;> step*\n\n@[step]\ntheorem check_loop_ok (data : Slice Std.U8) (r : Reader) (i : Std.Usize)\n    (hi : i.val ≤ data.length) : check_loop data r i ⦃ _ => True ⦄ := by\n  unfold check_loop\n  apply loop.spec_decr_nat\n    (measure := fun (p : Reader × Std.Usize) => data.length - p.2.val)\n    (inv := fun (p : Reader × Std.Usize) => p.2.val ≤ data.length)\n  · rintro ⟨r1, j⟩ h1\n    have h2 : j.val ≤ data.length := h1\n    clear h1\n    simp only [check_loop.body]\n    step* <;> first\n      | scalar_tac\n      | (constructor <;> scalar_tac)\n      | (simp_all <;> scalar_tac)\n  · exact hi\n\ntheorem check_returns_verdict_below_limit (data : Slice Std.U8) (h : data.length < 67108864) : ∃ v, check data = ok v := by -- @spec never crashes on a .spec.json file smaller than 64 MiB\n  have hs : check data ⦃ _ => True ⦄ := by\n    simp only [check]\n    split\n    · simp\n    · exact check_loop_ok _ _ _ (by scalar_tac)\n  cases e : check data <;> simp_all\n\ntheorem check_refuses_at_or_above_limit (data : Slice Std.U8) (h : 67108864 ≤ data.length) : check data = ok Verdict.TooLarge := by -- @spec It refuses every larger file\n  have hl : Slice.len data ≥ LIMIT := by\n    simp only [LIMIT]\n    first\n      | scalar_tac\n      | (have hv := Slice.len_val data\n         scalar_tac)\n  simp only [check]\n  split\n  · rfl\n  · contradiction",
+  "progress": {
+    "evidence": {
+      "compiled": true,
+      "env": "aeneas-bdd300bddcc9-v4.36.0",
+      "lean_hash": "debc81a3558e4a2b11036a937ef727da1d1ad3087bcc4ee06005961b39136666",
+      "subset": []
+    },
+    "goals": [
+      {
+        "phrase": "never crashes on a .spec.json file smaller than 64 MiB",
+        "property": "For every byte slice whose length is less than 67108864 (64 * 1024 * 1024), whether or not it holds valid JSON, `check` terminates and returns some verdict: no panic, arithmetic overflow, out-of-bounds access or endless loop.",
+        "theorem": "check_returns_verdict_below_limit"
+      },
+      {
+        "phrase": "It refuses every larger file",
+        "property": "For every byte slice whose length is at least 67108864 (64 * 1024 * 1024), including exactly that length, `check` returns the verdict `TooLarge`, whatever the bytes are.",
+        "theorem": "check_refuses_at_or_above_limit"
+      }
+    ],
+    "intent_hash": "51b2e0ede83dc747aba7c49ea098f6ed67616c3dc8a0f19e26cda00c529cc15e"
+  },
+  "spec": "The reader in src/spec/read.rs never crashes on a .spec.json file smaller than 64 MiB. It refuses every larger file.",
+  "version": 3
+}

@@ -162,6 +162,12 @@ A spec can be about Rust that you already have. Save it beside your `Cargo.toml`
 
 **Build** in **Ctrl+V**, or `endo FILE.spec.json --build`, translates the file afresh, audits the theorems and runs `cargo build --release --locked`. It stops if the Rust is not what was proved or did not go into the program. The manifest beside `app` records the digests of the Rust, its translation and the program.
 
+Endo does this to itself. [`endo.spec.json`](endo.spec.json) says that the reader never crashes, and this proves it and builds the Endo it is about:
+
+```sh
+endo endo.spec.json --build
+```
+
 - The file has to stand alone, without dependencies, other modules or `cfg`.
 - Translation needs [Nix](https://nixos.org/download). The first use builds Aeneas and downloads its own Mathlib, about 8 GB. These proofs are always checked on your machine.
 - A proof covers that file, not the code that calls it. It assumes that `rustc`, Charon, Aeneas and Lean are correct, and says nothing about running out of memory.

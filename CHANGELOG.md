@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.41.0 (2026-12-24)
+
+- Endo verifies and builds itself. `endo endo.spec.json --build` proves that the reader never crashes on a file smaller than 64 MiB and refuses every larger one, then compiles Endo from the source it proved.
+
 ## 0.36.0 (2026-12-24)
 
 - **Build** on a spec about Rust translates the file afresh, audits the theorems and compiles the same Rust with Cargo. It stops if the file is not the one that was proved or did not go into the program. The manifest records the digests.
