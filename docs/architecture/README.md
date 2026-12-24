@@ -293,6 +293,7 @@ Decides what happens: turns, specs, revisions, limits.
 | [`spec::impact`](../../src/spec/impact.rs) | Find the intent phrases an edit to Lean may have left behind |
 | [`spec`](../../src/spec/mod.rs) | The spec document, and the model and Lean calls that work on it |
 | [`spec::progress`](../../src/spec/progress.rs) | Keep proposed readings of intent separate from the evidence Lean returned |
+| [`spec::read`](../../src/spec/read.rs) | Decide whether bytes are a spec file worth parsing, proved never to crash |
 | [`spec::rebind`](../../src/spec/rebind.rs) | Change what one phrase means, without replacing the file |
 | [`spec::recovery`](../../src/spec/recovery.rs) | Recover truncated generations with bounded, independent model requests |
 | [`spec::suggest`](../../src/spec/suggest.rs) | Propose the next line of the intent while it is typed, offline |

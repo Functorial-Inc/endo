@@ -10,6 +10,7 @@ mod impact;
 mod native;
 mod progress;
 mod project;
+mod read;
 mod rebind;
 mod recovery;
 use recovery::Task;
@@ -29,7 +30,7 @@ use binding::{Binding, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
 use workflow::{Action, Stage, Workflow};
@@ -69,6 +70,36 @@ struct Document {
     progress: progress::Progress,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workflow: Option<Workflow>,
+}
+
+// @arch node: Read no more of a spec file than the reader will accept
+// @arch io worktree: Reads the spec JSON
+fn read_file(path: &Path) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(read::LIMIT as u64).read_to_end(&mut data))
+        .with_context(|| format!("Cannot read {}", path.display()))?;
+    Ok(data)
+}
+
+// @arch node: Refuse bytes that are not one JSON value of bounded size and depth
+fn admit(data: &[u8]) -> Result<()> {
+    use read::Verdict;
+    let line = |at: usize| data[..at].iter().filter(|b| **b == b'\n').count() + 1;
+    match read::check(data) {
+        Verdict::Accept => Ok(()),
+        Verdict::TooLarge => anyhow::bail!(
+            "This file is too large. A spec has to be smaller than {} MiB",
+            read::LIMIT >> 20
+        ),
+        Verdict::TooDeep(at) => anyhow::bail!(
+            "Line {} nests more than {} lists and objects",
+            line(at),
+            read::DEPTH
+        ),
+        Verdict::Malformed(at) => anyhow::bail!("Line {} is not valid JSON", line(at)),
+        Verdict::Unfinished => anyhow::bail!("The file is empty or ends in the middle"),
+    }
 }
 
 // @arch node: A top-level Lean declaration and the phrases it is linked to
@@ -194,7 +225,7 @@ impl Document {
     // @arch io worktree: Reads the selected project's spec JSON
     fn read(path: &Path) -> Result<Self> {
         if path.try_exists()? {
-            Self::parse(&std::fs::read(path)?)
+            Self::parse(&read_file(path)?)
         } else {
             Ok(Self::blank())
         }
@@ -208,6 +239,7 @@ impl Document {
 
     /// Read a file as written. Call `sync` before relying on its links.
     fn parse(data: &[u8]) -> Result<Self> {
+        admit(data)?;
         let doc: Self = serde_json::from_slice(data)?;
         if doc.version == 2 && doc.progress.empty() {
             anyhow::bail!("Unrecognized version 2 spec. Keep the original document and export its intent separately")
@@ -330,7 +362,8 @@ async fn request(
 // comment's `-/` a backslash is never Lean, and inside a string a real line break means what
 // `\n` did, so this only turns broken text into what was meant.
 fn repair_breaks(lean: &str) -> Option<String> {
-    lean.contains("-/\\n").then(|| lean.replace("-/\\n", "-/\n"))
+    lean.contains("-/\\n")
+        .then(|| lean.replace("-/\\n", "-/\n"))
 }
 
 fn source(s: &str) -> Result<String> {
@@ -767,7 +800,7 @@ async fn prove(
 // @arch node: Write current links into a spec file without opening the editor
 // @arch io worktree: Reads and replaces the spec JSON
 fn sync_file(path: &Path) -> Result<String> {
-    let old = Document::parse(&std::fs::read(path)?)?;
+    let old = Document::parse(&read_file(path)?)?;
     let mut doc = old.clone();
     doc.sync();
     if doc != old {
@@ -819,7 +852,13 @@ pub async fn run(
         return Ok(());
     }
     if batch {
-        let mut d = Document::parse(io::read_to_string(io::stdin())?.as_bytes())?;
+        let mut d = {
+            let mut data = Vec::new();
+            io::stdin()
+                .take(read::LIMIT as u64)
+                .read_to_end(&mut data)?;
+            Document::parse(&data)?
+        };
         let mut flow = Workflow::resume(&d);
         let result = evaluate(
             d.clone(),
@@ -885,16 +924,209 @@ mod tests {
         assert_eq!(source(fine).unwrap(), fine);
         assert_eq!(repair_breaks(fine), None);
         // A saved spec with the damage is repaired by sync, and its declarations come back.
-        let mut doc = Document { spec: "sides and one".into(), lean: broken.into(), ..Default::default() };
-        assert!(doc.declarations().iter().all(|d| d.name != "Side" && d.name != "n"));
+        let mut doc = Document {
+            spec: "sides and one".into(),
+            lean: broken.into(),
+            ..Default::default()
+        };
+        assert!(doc
+            .declarations()
+            .iter()
+            .all(|d| d.name != "Side" && d.name != "n"));
         doc.sync();
         assert!(!doc.lean.contains("-/\\n"));
         let names: Vec<_> = doc.declarations().into_iter().map(|d| d.name).collect();
-        assert!(names.contains(&"Side".to_string()) && names.contains(&"n".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"Side".to_string()) && names.contains(&"n".to_string()),
+            "{names:?}"
+        );
     }
     #[test]
     fn malformed_reply_does_not_replace_draft() {
         assert!(source("```lean\nexample : False := by").is_err());
         assert_eq!(source("```lean\ndef n := 1\n```").unwrap(), "def n := 1");
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+    use read::Verdict;
+
+    fn accepts(data: &[u8]) -> bool {
+        matches!(read::check(data), Verdict::Accept)
+    }
+
+    #[test]
+    fn the_reader_agrees_with_serde_on_small_changes_to_real_specs() {
+        let seeds: [&[u8]; 4] = [
+            include_bytes!("../../examples/partial.spec.json"),
+            include_bytes!("../../examples/retry.spec.json"),
+            br#"[0,-0.5e+10,1E3,true,false,null,"\u00e9\n\\",{},[],{"a":{"b":[[]]}}]"#,
+            b" [1, 2.50, -3e-7, \"x\"] ",
+        ];
+        let bytes = b"{}[]\",:\\ue0123.+-tfnlx \n\x01";
+        // A fixed xorshift, so a failure repeats.
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        let mut accepted = 0;
+        for round in 0..40_000 {
+            // The small seeds change shape more often, and run faster.
+            let mut data = seeds[if round % 20 == 0 {
+                round / 20 % 2
+            } else {
+                2 + round % 2
+            }]
+            .to_vec();
+            for _ in 0..next(4) {
+                if data.is_empty() {
+                    break;
+                }
+                let at = next(data.len());
+                match next(4) {
+                    0 => data[at] = bytes[next(bytes.len())],
+                    1 => data.insert(at, bytes[next(bytes.len())]),
+                    2 => {
+                        data.remove(at);
+                    }
+                    _ => data.truncate(at + 1),
+                }
+            }
+            // serde also refuses invalid UTF-8, lone surrogates and numbers too large for f64.
+            let serde = serde_json::from_slice::<Value>(&data);
+            let theirs = match &serde {
+                Ok(_) => true,
+                Err(e) if e.to_string().contains("unicode") => continue,
+                Err(e) if e.to_string().contains("out of range") => continue,
+                Err(e) if e.to_string().contains("surrogate") => continue,
+                Err(e) if e.to_string().contains("hex escape") => continue,
+                Err(_) => false,
+            };
+            assert_eq!(
+                accepts(&data),
+                theirs,
+                "{:?} {serde:?}",
+                String::from_utf8_lossy(&data)
+            );
+            accepted += usize::from(theirs);
+        }
+        assert!(accepted > 5_000, "{accepted}");
+    }
+
+    #[test]
+    fn size_and_depth_are_limited_before_parsing() {
+        let nested = |n: usize| [vec![b'['; n], vec![b']'; n]].concat();
+        assert!(accepts(&nested(64)));
+        assert!(matches!(read::check(&nested(65)), Verdict::TooDeep(64)));
+        assert!(matches!(
+            read::check(&vec![b'['; 1 << 20]),
+            Verdict::TooDeep(64)
+        ));
+        let mut full = vec![b' '; read::LIMIT - 1];
+        full[0] = b'0';
+        assert!(accepts(&full));
+        full.push(b' ');
+        assert!(matches!(read::check(&full), Verdict::TooLarge));
+        let error = |data: &[u8]| Document::parse(data).err().unwrap().to_string();
+        assert!(error(&full).contains("64 MiB"));
+        assert_eq!(error(b"{\n \"spec\": x}"), "Line 2 is not valid JSON");
+        assert!(error(b"").contains("ends in the middle"));
+        assert!(error(b"{\"spec\":").contains("ends in the middle"));
+    }
+
+    #[test]
+    fn an_oversized_file_is_refused_without_reading_all_of_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.spec.json");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(1 << 40)
+            .unwrap();
+        assert_eq!(read_file(&path).unwrap().len(), read::LIMIT);
+        assert!(Document::read(&path).is_err());
+    }
+
+    /// What Endo does with a spec right after reading it, for files that no Endo wrote.
+    #[test]
+    fn damaged_documents_do_not_break_what_comes_after_the_reader() {
+        let seeds: [Value; 2] = [
+            serde_json::from_slice(include_bytes!("../../examples/partial.spec.json")).unwrap(),
+            serde_json::from_slice(include_bytes!("../../examples/retry.spec.json")).unwrap(),
+        ];
+        let texts = [
+            "",
+            "∀ é",
+            "\n",
+            "-- @spec ",
+            "theorem",
+            "def x -- @spec x",
+            "example",
+            "-/\\n",
+            "’",
+        ];
+        let mut x = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = |n: usize| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n as u64) as usize
+        };
+        fn leaves(v: &Value, at: String, out: &mut Vec<String>) {
+            match v {
+                Value::Array(a) => {
+                    for (i, v) in a.iter().enumerate() {
+                        leaves(v, format!("{at}/{i}"), out);
+                    }
+                }
+                Value::Object(o) => {
+                    for (k, v) in o {
+                        leaves(v, format!("{at}/{k}"), out);
+                    }
+                }
+                _ => out.push(at),
+            }
+        }
+        let mut parsed = 0;
+        for round in 0..3_000 {
+            let mut doc = seeds[round % 2].clone();
+            let mut found = vec![];
+            leaves(&doc, String::new(), &mut found);
+            for _ in 0..=next(3) {
+                let leaf = doc.pointer_mut(&found[next(found.len())]).unwrap();
+                *leaf = match &*leaf {
+                    Value::Number(_) => json!([0, 1, 7, 4_294_967_295, u64::MAX][next(5)]),
+                    Value::String(s) if next(2) == 0 => {
+                        let chars: Vec<char> = s.chars().collect();
+                        let at = next(chars.len() + 1);
+                        let mut s: String = chars[..at].iter().collect();
+                        s.push_str(texts[next(texts.len())]);
+                        s.extend(&chars[at..]);
+                        json!(s)
+                    }
+                    Value::String(_) => json!(texts[next(texts.len())]),
+                    Value::Bool(b) => json!(!b),
+                    other => other.clone(),
+                };
+            }
+            let Ok(mut doc) = Document::parse(&serde_json::to_vec(&doc).unwrap()) else {
+                continue;
+            };
+            parsed += 1;
+            doc.issues();
+            doc.sync();
+            doc.rows();
+            doc.issues();
+            doc.next_step();
+            doc.unbound_phrases();
+            doc.stale_declarations();
+            doc.workflow_status();
+            let _ = export::audit(&doc, true);
+        }
+        assert!(parsed > 1_000, "{parsed}");
     }
 }

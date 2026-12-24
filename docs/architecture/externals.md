@@ -294,6 +294,7 @@ The project Endo was started in.
 | [`spec::project::Project::archived`](../../src/spec/project.rs) | Checks whether a saved spec is still at its path |
 | [`spec::project::Project::draft_in`](../../src/spec/project.rs) | Checks which names are taken |
 | [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
+| [`spec::read_file`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::sync_file`](../../src/spec/mod.rs) | Reads and replaces the spec JSON |
 | [`spec::view::projects::Picker::choose`](../../src/spec/view/projects.rs) | Checks whether the selected spec path already exists |

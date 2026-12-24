@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.21.0 (2026-12-24)
+
+- A `.spec.json` file of 64 MiB or more, one that nests more than 64 levels deep and one that is cut short are refused with a sentence that says so and the line, before Endo parses them.
+
 ## 0.20.2 (2026-12-22)
 
 - Long replies in `endo agent` start expanded and wrap between words. Ctrl+O or a click on the heading folds them.

@@ -205,7 +205,7 @@ pub(super) async fn build(
 // @arch node: Compile the saved revision and report any concurrent edits
 // @arch io worktree: Checks that the saved spec still matches the build input
 pub(super) async fn run(path: &Path, target: Target) -> Result<()> {
-    let bytes = fs::read(path)?;
+    let bytes = read_file(path)?;
     let mut doc = Document::parse(&bytes)?;
     doc.sync();
     let receipt = build(path, &doc, target, |stage| {
@@ -219,7 +219,7 @@ pub(super) async fn run(path: &Path, target: Target) -> Result<()> {
         doc.progress.goals.len() - receipt.linked_theorems.len()
     );
     ensure!(
-        fs::read(path)? == bytes,
+        read_file(path)? == bytes,
         "Spec changed during build. Previous snapshot at {}",
         app.display()
     );

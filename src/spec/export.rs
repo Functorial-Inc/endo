@@ -65,7 +65,7 @@ pub(super) fn allowed(report: &str, name: &str) -> bool {
 // @arch node: Recheck the exact source and audit assumptions before creating a new Lean file
 // @arch io worktree: Reads one saved spec and writes its Lean bytes without overwriting an existing file
 pub(super) async fn run(input: &Path, path: &Path) -> Result<()> {
-    let bytes = std::fs::read(input)?;
+    let bytes = read_file(input)?;
     let doc = Document::parse(&bytes)?;
     let (code, names) = audit(&doc, true)?;
     let gateway = Gateway::open(false)?;
@@ -81,7 +81,7 @@ pub(super) async fn run(input: &Path, path: &Path) -> Result<()> {
     tmp.write_all(doc.lean.as_bytes())?;
     tmp.as_file().sync_all()?;
     ensure!(
-        std::fs::read(input)? == bytes,
+        read_file(input)? == bytes,
         "Spec changed during verification"
     );
     tmp.persist_noclobber(path)

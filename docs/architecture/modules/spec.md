@@ -54,6 +54,7 @@ the shell restores the workflow. Output stays in the terminal scrollback.
 | [`spec::native`](../../../src/spec/native.rs) | local | Lower audited Lean definitions to runtime C and optionally link a host executable |
 | [`spec::progress`](../../../src/spec/progress.rs) | core | Keep proposed readings of intent separate from the evidence Lean returned |
 | [`spec::project`](../../../src/spec/project.rs) | local | Every revision of a spec, in a private SQLite database |
+| [`spec::read`](../../../src/spec/read.rs) | core | Decide whether bytes are a spec file worth parsing, proved never to crash |
 | [`spec::rebind`](../../../src/spec/rebind.rs) | core | Change what one phrase means, without replacing the file |
 | [`spec::recovery`](../../../src/spec/recovery.rs) | core | Recover truncated generations with bounded, independent model requests |
 | [`spec::suggest`](../../../src/spec/suggest.rs) | core | Propose the next line of the intent while it is typed, offline |
@@ -109,6 +110,7 @@ flowchart LR
   spec__Document__declarations["Document::declarations"]:::core
   spec__Document__read["Document::read"]:::core
   spec__Document__save["Document::save"]:::core
+  spec__admit["admit"]:::core
   spec__artifacts__Document__publish["artifacts::Document::publish"]:::local
   spec__artifacts__directory["artifacts::directory"]:::local
   spec__ask["ask"]:::core
@@ -166,6 +168,9 @@ flowchart LR
   spec__project__Project__steps["project::Project::steps"]:::local
   spec__project__Snapshot__last_failure["project::Snapshot::last_failure"]:::local
   spec__prove["prove"]:::core
+  spec__read__check["read::check"]:::core
+  spec__read__step["read::step"]:::core
+  spec__read_file["read_file"]:::core
   spec__rebind__Target__apply["rebind::Target::apply"]:::core
   spec__rebind__Target__run["rebind::Target::run"]:::core
   spec__recovery__Workers__focused["recovery::Workers::focused"]:::core
@@ -234,8 +239,11 @@ flowchart LR
   main --> spec__run
   spec__Document__declarations --> spec__binding__Binding__target
   spec__Document__read -.-> ext_worktree
+  spec__Document__read -.-> spec__admit
+  spec__Document__read --> spec__read_file
   spec__Document__save -.-> ext_worktree
   spec__Document__save --> spec__artifacts__Document__publish
+  spec__admit --> spec__read__check
   spec__artifacts__Document__publish -.-> ext_worktree
   spec__artifacts__Document__publish --> lean__environment
   spec__artifacts__Document__publish --> spec__Document__declarations
@@ -282,7 +290,9 @@ flowchart LR
   spec__export__run --> lean__check
   spec__export__run --> lean__environment
   spec__export__run -.-> spec__Document__declarations
+  spec__export__run -.-> spec__admit
   spec__export__run -.-> spec__progress__Document__rows
+  spec__export__run --> spec__read_file
   spec__impact__failures --> spec__Document__declarations
   spec__impact__outline --> spec__Document__declarations
   spec__impact__review --> spec__Document__declarations
@@ -301,21 +311,26 @@ flowchart LR
   spec__native__invoke --> lean__local__finish
   spec__native__invoke --> lean__local__tool
   spec__native__run -.-> ext_worktree
+  spec__native__run -.-> spec__admit
   spec__native__run --> spec__binding__Document__sync
   spec__native__run --> spec__native__build
+  spec__native__run --> spec__read_file
   spec__progress__Document__issues --> spec__progress__Document__rows
   spec__progress__Document__rows -.-> lean__environment
   spec__progress__Document__rows --> spec__Document__declarations
   spec__progress__Progress__record_result --> lean__environment
   spec__project__Project__adopt -.-> ext_projects
+  spec__project__Project__adopt -.-> spec__admit
   spec__project__Project__adopt -.-> spec__binding__Document__sync
   spec__project__Project__adopt --> spec__project__Project__archived
   spec__project__Project__adopt --> spec__project__Project__histories
+  spec__project__Project__agree -.-> spec__admit
   spec__project__Project__agree -.-> spec__binding__Document__sync
   spec__project__Project__agree --> spec__commit__recover
   spec__project__Project__agree --> spec__project__Project__perform
   spec__project__Project__amend_typing --> spec__project__Project__perform
   spec__project__Project__archived -.-> ext_worktree
+  spec__project__Project__archived -.-> spec__admit
   spec__project__Project__archived -.-> spec__binding__Document__sync
   spec__project__Project__chat_prompts -.-> ext_projects
   spec__project__Project__chat_reply -.-> ext_projects
@@ -323,16 +338,20 @@ flowchart LR
   spec__project__Project__checkout --> spec__project__Project__perform
   spec__project__Project__checkout --> spec__project__Project__preview
   spec__project__Project__discard_blank -.-> ext_projects
+  spec__project__Project__discard_blank -.-> spec__admit
   spec__project__Project__discard_blank -.-> spec__binding__Document__sync
   spec__project__Project__draft --> spec__project__Project__draft_in
   spec__project__Project__draft_in -.-> ext_projects
   spec__project__Project__draft_in -.-> ext_worktree
   spec__project__Project__draft_in --> spec__project__Project__private
   spec__project__Project__export -.-> ext_worktree
+  spec__project__Project__export -.-> spec__admit
   spec__project__Project__export -.-> spec__binding__Document__sync
   spec__project__Project__export --> spec__project__Project__perform
+  spec__project__Project__export --> spec__read_file
   spec__project__Project__graph -.-> ext_projects
   spec__project__Project__histories -.-> ext_projects
+  spec__project__Project__histories -.-> spec__admit
   spec__project__Project__histories -.-> spec__binding__Document__sync
   spec__project__Project__init -.-> ext_projects
   spec__project__Project__init --> spec__project__Project__agree
@@ -358,6 +377,8 @@ flowchart LR
   spec__prove --> spec__ask
   spec__prove --> spec__impact__failures
   spec__prove --> spec__progress__Progress__block
+  spec__read__check --> spec__read__step
+  spec__read_file -.-> ext_worktree
   spec__rebind__Target__apply --> spec__Document__declarations
   spec__rebind__Target__apply --> spec__binding__Binding__target
   spec__rebind__Target__apply --> spec__binding__Document__sync
@@ -383,12 +404,13 @@ flowchart LR
   spec__run -.-> ext_worktree
   spec__run --> inference__label
   spec__run -.-> lean__environment
-  spec__run --> spec__Document__declarations
+  spec__run -.-> spec__Document__declarations
+  spec__run -.-> spec__admit
   spec__run -.-> spec__binding__Document__sync
   spec__run --> spec__evaluate
   spec__run --> spec__export__run
   spec__run --> spec__native__run
-  spec__run --> spec__progress__Document__rows
+  spec__run -.-> spec__progress__Document__rows
   spec__run --> spec__sync_file
   spec__run --> spec__view__run
   spec__run -.-> spec__workflow__Document__action
@@ -399,8 +421,10 @@ flowchart LR
   spec__suggest__warm -.-> spec__suggest__Model__fit
   spec__sync_file -.-> ext_worktree
   spec__sync_file --> spec__Document__save
+  spec__sync_file -.-> spec__admit
   spec__sync_file --> spec__artifacts__Document__publish
   spec__sync_file --> spec__binding__Document__sync
+  spec__sync_file --> spec__read_file
   spec__view__Desk__draw -.-> spec__commands__menu
   spec__view__Desk__draw -.-> spec__view__Desk__modal_frame
   spec__view__Desk__draw --> spec__view__panels__Desk__refresh_suggestions
@@ -611,6 +635,8 @@ flowchart LR
 | [`spec::impact::review`](../../../src/spec/impact.rs) | Compare two documents, and list linked phrases to review |
 | [`spec::signed`](../../../src/spec/mod.rs) | Sign a reply in the transcript, so that a mixed conversation stays readable |
 | [`spec::Document`](../../../src/spec/mod.rs) | Intent, Lean, workflow and the evidence for this revision |
+| [`spec::read_file`](../../../src/spec/mod.rs) | Read no more of a spec file than the reader will accept |
+| [`spec::admit`](../../../src/spec/mod.rs) | Refuse bytes that are not one JSON value of bounded size and depth |
 | [`spec::Decl`](../../../src/spec/mod.rs) | A top-level Lean declaration and the phrases it is linked to |
 | [`spec::Document::declarations`](../../../src/spec/mod.rs) | Index the Lean source and resolve links into the intent |
 | [`spec::Document::read`](../../../src/spec/mod.rs) | Load the saved file or the starting state of an unexported draft |
@@ -664,6 +690,8 @@ flowchart LR
 | [`spec::project::Project::preview`](../../../src/spec/project.rs) | Overlay the last view on the layout captured when the revision was created |
 | [`spec::project::Project::checkout`](../../../src/spec/project.rs) | Move the head. No branch is ever deleted |
 | [`spec::project::Project::graph`](../../../src/spec/project.rs) | The revision tree as text |
+| [`spec::read::step`](../../../src/spec/read.rs) | Take one byte of a JSON value |
+| [`spec::read::check`](../../../src/spec/read.rs) | Judge a whole file before anything else reads it |
 | [`spec::rebind::Target`](../../../src/spec/rebind.rs) | One linked occurrence of a phrase |
 | [`spec::rebind::Target::apply`](../../../src/spec/rebind.rs) | Accept `LINK n` or one safe declaration with the same name |
 | [`spec::rebind::Target::run`](../../../src/spec/rebind.rs) | Ask for the change, and keep it only if Lean gets no worse |

@@ -476,7 +476,7 @@ impl Project {
         // The proof needs a project with nothing staged. An earlier save in this
         // session may have failed between its two transactions.
         if let Some(staged) = self.staged()? {
-            let replaced = std::fs::read(path)
+            let replaced = read_file(path)
                 .ok()
                 .and_then(|data| Document::parse(&data).ok())
                 .is_some_and(|file| same(&staged, &file));
