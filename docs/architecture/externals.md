@@ -38,6 +38,14 @@ Interactive shell in the selected native build directory.
 | --- | --- |
 | [`spec::view::diagram::Diagram::run_binary`](../../src/spec/view/diagram.rs) | Runs ./app with inherited terminal input and output, then opens the user's shell |
 
+## Cargo
+
+The Rust toolchain on the PATH, which builds the package that a proof is about.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`spec::proved::compile`](../../src/spec/proved.rs) | Runs `cargo build --release --locked` and reads which sources went into the program |
+
 ## Claude Code
 
 The claude command, with the sign-in it already has.
@@ -305,10 +313,12 @@ The project Endo was started in.
 | [`spec::export::run`](../../src/spec/export.rs) | Reads one saved spec and writes its Lean bytes without overwriting an existing file |
 | [`spec::native::Receipt::verified_directory`](../../src/spec/native.rs) | Reads the manifest and hashes the linked app in its build directory |
 | [`spec::native::build`](../../src/spec/native.rs) | Writes only in a private build directory beside the spec and temporary compiler scratch space |
+| [`spec::native::keep`](../../src/spec/native.rs) | Creates a directory under builds/ beside the spec |
 | [`spec::native::run`](../../src/spec/native.rs) | Checks that the saved spec still matches the build input |
 | [`spec::project::Project::archived`](../../src/spec/project.rs) | Checks whether a saved spec is still at its path |
 | [`spec::project::Project::draft_in`](../../src/spec/project.rs) | Checks which names are taken |
 | [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
+| [`spec::proved::build`](../../src/spec/proved.rs) | Reads the Rust file before and after, and copies the program beside the spec |
 | [`spec::read_file`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::rust::Document::follow_rust`](../../src/spec/rust.rs) | Reads the Rust file that the spec names |

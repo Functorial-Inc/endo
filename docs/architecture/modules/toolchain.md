@@ -51,6 +51,7 @@ flowchart LR
   nix --> toolchain__require
   nix --> toolchain__say
   spec --> toolchain__attach_screen
+  spec --> toolchain__finish
   spec --> toolchain__progress
   toolchain__Binary__get -.-> ext_dot_endo
   toolchain__Binary__get --> toolchain__download

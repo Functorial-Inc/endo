@@ -2,6 +2,8 @@
 use super::*;
 
 pub(super) fn audit(doc: &Document, executable: bool) -> Result<(String, Vec<String>)> {
+    // The program of a spec about Rust has its main in the Rust.
+    let executable = executable && doc.rust().is_none();
     progress::validate_source(&doc.lean)?;
     ensure!(
         doc.progress.matches(&doc.spec),
@@ -43,7 +45,8 @@ pub(super) fn audit(doc: &Document, executable: bool) -> Result<(String, Vec<Str
 
 pub(super) fn allowed(report: &str, name: &str) -> bool {
     let prefix = format!("'{name}' ");
-    report.lines().any(|line| {
+    // Lean breaks a long report into lines that start with a space.
+    report.replace("\n ", " ").lines().any(|line| {
         let Some((_, body)) = line.split_once(&prefix) else {
             return false;
         };
@@ -67,6 +70,10 @@ pub(super) fn allowed(report: &str, name: &str) -> bool {
 pub(super) async fn run(input: &Path, path: &Path) -> Result<()> {
     let bytes = read_file(input)?;
     let doc = Document::parse(&bytes)?;
+    ensure!(
+        doc.rust().is_none(),
+        "This spec is about Rust. Use --build, which compiles the Rust it proves"
+    );
     let (code, names) = audit(&doc, true)?;
     let gateway = Gateway::open(false)?;
     lean::check(&gateway, &doc.lean).await?;
@@ -105,6 +112,14 @@ mod tests {
         assert_eq!(names.len(), 2);
         assert!(allowed(
             "'double' depends on axioms: [propext, Quot.sound, Classical.choice]",
+            "double"
+        ));
+        assert!(allowed(
+            "info: 'read.double' depends on axioms: [propext,\n Classical.choice,\n Quot.sound]",
+            "read.double"
+        ));
+        assert!(!allowed(
+            "'double' depends on axioms: [propext,\n sorryAx]",
             "double"
         ));
         assert!(!allowed("'double' depends on axioms: [sorryAx]", "double"));

@@ -155,6 +155,12 @@ axiom diagnostics and a manifest with hashes and open obligations. Keep the
 directory beside the spec when moving it. Build accepts partial coverage.
 Check the statements and remaining obligations before relying on a result.
 
+For a spec about Rust the build directory holds `app`, the Rust as `source.rs`, its translation as
+`Model.lean`, the spec's `Main.lean`, the axiom report and the manifest. Its `rust` object has the
+`file`, its `sha256` and the `model_sha256`. Endo translates the file again for each build and
+compares the result with the saved translation. It reads Cargo's dep-info to see that the file went
+into the program.
+
 ## Link
 
 | Field | Type | Meaning |

@@ -1,6 +1,6 @@
 [package]
 name = "endo"
-version = "0.30.0"
+version = "0.36.0"
 edition = "2021"
 description = "A terminal agent for Lean 4"
 license = "Apache-2.0"

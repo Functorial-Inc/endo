@@ -1,6 +1,6 @@
 // @arch module local: Lower audited Lean definitions to runtime C and optionally link a host executable
 use super::*;
-use std::{fs, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(super) enum Target {
@@ -140,6 +140,13 @@ pub(super) async fn build(
     target: Target,
     mut stage: impl FnMut(Stage),
 ) -> Result<Receipt> {
+    if let Some(source) = doc.rust() {
+        ensure!(
+            target == Target::Binary,
+            "This spec is about Rust, so there is no Lean to lower to C. Build it instead"
+        );
+        return proved::build(path, doc, &source, stage).await;
+    }
     stage(Stage::Audit);
     let (audit, names) = export::audit(doc, target == Target::Binary)?;
     let scratch = tempfile::tempdir()?;
@@ -162,6 +169,32 @@ pub(super) async fn build(
     } else {
         None
     };
+    let app = fs::read(dir.join("app")).ok();
+    let mut files = vec![
+        ("Main.lean", doc.lean.as_bytes()),
+        ("Main.c", &c),
+        ("audit.jsonl", report.as_bytes()),
+    ];
+    files.extend(app.as_deref().map(|app| ("app", app)));
+    keep(
+        path,
+        doc,
+        names,
+        &files,
+        json!({"lean":version.trim(),"c_sha256":artifacts::hash(&c),"binary_sha256":binary}),
+    )
+}
+
+// @arch node: Store a build in its own directory with a manifest of what it was made from
+// @arch io worktree: Creates a directory under builds/ beside the spec
+/// `facts` adds to the manifest. A file named `app` is the program.
+pub(super) fn keep(
+    path: &Path,
+    doc: &Document,
+    names: Vec<String>,
+    files: &[(&str, &[u8])],
+    facts: Value,
+) -> Result<Receipt> {
     let base = artifacts::root(path);
     artifacts::directory(&base)?;
     let builds = base.join("builds");
@@ -169,24 +202,29 @@ pub(super) async fn build(
     let tmp = tempfile::Builder::new()
         .prefix("native-")
         .tempdir_in(&builds)?;
-    let out = tmp.path();
-    if binary.is_some() {
-        fs::copy(dir.join("app"), out.join("app"))?;
+    let mut binary = false;
+    for (name, bytes) in files {
+        let file = tmp.path().join(name);
+        fs::write(&file, bytes)?;
+        if *name == "app" {
+            binary = true;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+        }
     }
-    fs::write(out.join("Main.lean"), &doc.lean)?;
-    fs::write(out.join("Main.c"), &c)?;
-    fs::write(out.join("audit.jsonl"), report)?;
     let open: Vec<_> = doc
         .progress
         .goals
         .iter()
         .filter(|g| !names.contains(&g.theorem))
         .collect();
-    let receipt = json!({"lean":version.trim(),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
-        "source_sha256":artifacts::hash(&doc.lean),"c_sha256":artifacts::hash(&c),"binary_sha256":binary,"snapshot":doc.fingerprint(),
+    let mut manifest = json!({"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+        "source_sha256":artifacts::hash(&doc.lean),"snapshot":doc.fingerprint(),
         "intent":doc.spec,"linked_theorems":names,"open":open,"obligations":doc.progress.goals});
-    let manifest = serde_json::to_vec_pretty(&receipt)?;
-    fs::write(out.join("manifest.json"), &manifest)?;
+    for (key, value) in facts.as_object().into_iter().flatten() {
+        manifest[key] = value.clone();
+    }
+    let manifest = serde_json::to_vec_pretty(&manifest)?;
+    fs::write(tmp.path().join("manifest.json"), &manifest)?;
     doc.publish(path)?;
     let directory = tmp
         .keep()
@@ -197,7 +235,7 @@ pub(super) async fn build(
     Ok(Receipt {
         directory,
         linked_theorems: names,
-        binary: binary.is_some(),
+        binary,
         manifest_sha256: artifacts::hash(manifest),
     })
 }
@@ -208,10 +246,7 @@ pub(super) async fn run(path: &Path, target: Target) -> Result<()> {
     let bytes = read_file(path)?;
     let mut doc = Document::parse(&bytes)?;
     doc.sync();
-    let receipt = build(path, &doc, target, |stage| {
-        eprintln!("{stage:?} · local Lean")
-    })
-    .await?;
+    let receipt = build(path, &doc, target, |stage| eprintln!("{}", stage.title())).await?;
     let app = receipt.product(path);
     eprintln!(
         "{} linked theorems audited · {} proposals open",

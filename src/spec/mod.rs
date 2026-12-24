@@ -10,6 +10,7 @@ mod impact;
 mod native;
 mod progress;
 mod project;
+mod proved;
 mod read;
 mod rebind;
 mod recovery;

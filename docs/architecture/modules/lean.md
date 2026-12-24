@@ -216,6 +216,7 @@ flowchart LR
   session --> lean__repl__Worker__start
   spec --> lean__check
   spec --> lean__environment
+  spec --> lean__local__check
   spec --> lean__local__finish
   spec --> lean__local__tool
   spec --> lean__new_failures

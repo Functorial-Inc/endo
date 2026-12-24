@@ -389,6 +389,9 @@ impl Desk {
             (" K Links ", key(KeyCode::Char('k'))),
             (" P Reinspect ", key(KeyCode::Char('p'))),
         ];
+        if doc.rust().is_some() {
+            actions.retain(|(label, _)| !label.contains("Lower"));
+        }
         if job.is_none() && Diagram::executable(doc).is_some() {
             actions.insert(0, (" X Run in shell ", key(KeyCode::Char('x'))));
         }

@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.36.0 (2026-12-24)
+
+- **Build** on a spec about Rust translates the file afresh, audits the theorems and compiles the same Rust with Cargo. It stops if the file is not the one that was proved or did not go into the program. The manifest records the digests.
+
 ## 0.30.0 (2026-12-24)
 
 - Ctrl+R proves properties of a Rust file. The agent sees the Rust and its Lean translation, may add lemmas before each theorem, and repairs a proof up to eight times from Lean's errors. The Agent chat sees both too.

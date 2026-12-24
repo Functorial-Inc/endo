@@ -54,6 +54,7 @@ the shell restores the workflow. Output stays in the terminal scrollback.
 | [`spec::native`](../../../src/spec/native.rs) | local | Lower audited Lean definitions to runtime C and optionally link a host executable |
 | [`spec::progress`](../../../src/spec/progress.rs) | core | Keep proposed readings of intent separate from the evidence Lean returned |
 | [`spec::project`](../../../src/spec/project.rs) | local | Every revision of a spec, in a private SQLite database |
+| [`spec::proved`](../../../src/spec/proved.rs) | local | Compile the Rust that a spec proves, and refuse to if it is not the same Rust |
 | [`spec::read`](../../../src/spec/read.rs) | core | Decide whether bytes are a spec file worth parsing, proved never to crash |
 | [`spec::rebind`](../../../src/spec/rebind.rs) | core | Change what one phrase means, without replacing the file |
 | [`spec::recovery`](../../../src/spec/recovery.rs) | core | Recover truncated generations with bounded, independent model requests |
@@ -91,6 +92,7 @@ flowchart LR
   backend__switch["backend::switch"]:::core
   changelog__show["changelog::show"]:::core
   ext_build_shell(["Build shell"]):::external
+  ext_cargo(["Cargo"]):::external
   ext_dot_endo(["~/.endo"]):::external
   ext_lean_tools(["Lean toolchain"]):::external
   ext_projects(["Project database"]):::external
@@ -101,6 +103,7 @@ flowchart LR
   inference__preferred["inference::preferred"]:::remote
   lean__check["lean::check"]:::core
   lean__environment["lean::environment"]:::core
+  lean__local__check["lean::local::check"]:::local
   lean__local__finish["lean::local::finish"]:::local
   lean__local__tool["lean::local::tool"]:::local
   lean__new_failures["lean::new_failures"]:::core
@@ -138,6 +141,7 @@ flowchart LR
   spec__native__Receipt__verified_directory["native::Receipt::verified_directory"]:::local
   spec__native__build["native::build"]:::local
   spec__native__invoke["native::invoke"]:::local
+  spec__native__keep["native::keep"]:::local
   spec__native__run["native::run"]:::local
   spec__progress__Document__issues["progress::Document::issues"]:::core
   spec__progress__Document__rows["progress::Document::rows"]:::core
@@ -169,6 +173,8 @@ flowchart LR
   spec__project__Project__steps["project::Project::steps"]:::local
   spec__project__Snapshot__last_failure["project::Snapshot::last_failure"]:::local
   spec__prove["prove"]:::core
+  spec__proved__build["proved::build"]:::local
+  spec__proved__compile["proved::compile"]:::local
   spec__read__check["read::check"]:::core
   spec__read__step["read::step"]:::core
   spec__read_file["read_file"]:::core
@@ -224,6 +230,7 @@ flowchart LR
   spec__workspace__chat["workspace::chat"]:::core
   spec__workspace__converse["workspace::converse"]:::core
   toolchain__attach_screen["toolchain::attach_screen"]:::local
+  toolchain__finish["toolchain::finish"]:::local
   toolchain__progress["toolchain::progress"]:::local
   tui__editor__keymap__Editor__map_key["tui::editor::keymap::Editor::map_key"]:::ui
   tui__editor__keymap__Editor__readline["tui::editor::keymap::Editor::readline"]:::ui
@@ -306,15 +313,19 @@ flowchart LR
   spec__native__build -.-> ext_worktree
   spec__native__build -.-> lean__environment
   spec__native__build -.-> spec__Document__declarations
-  spec__native__build --> spec__artifacts__Document__publish
-  spec__native__build --> spec__artifacts__directory
   spec__native__build --> spec__native__invoke
+  spec__native__build --> spec__native__keep
   spec__native__build -.-> spec__progress__Document__rows
+  spec__native__build --> spec__proved__build
   spec__native__invoke --> backend__current
   spec__native__invoke --> backend__find
   spec__native__invoke -.-> ext_lean_tools
   spec__native__invoke --> lean__local__finish
   spec__native__invoke --> lean__local__tool
+  spec__native__keep -.-> ext_worktree
+  spec__native__keep -.-> lean__environment
+  spec__native__keep --> spec__artifacts__Document__publish
+  spec__native__keep --> spec__artifacts__directory
   spec__native__run -.-> ext_worktree
   spec__native__run -.-> spec__admit
   spec__native__run --> spec__binding__Document__sync
@@ -383,6 +394,15 @@ flowchart LR
   spec__prove --> spec__impact__failures
   spec__prove --> spec__progress__Progress__block
   spec__prove --> spec__rust__Document__with_rust
+  spec__proved__build -.-> ext_worktree
+  spec__proved__build -.-> lean__environment
+  spec__proved__build --> lean__local__check
+  spec__proved__build -.-> spec__Document__declarations
+  spec__proved__build --> spec__native__keep
+  spec__proved__build -.-> spec__progress__Document__rows
+  spec__proved__build --> spec__proved__compile
+  spec__proved__compile -.-> ext_cargo
+  spec__proved__compile --> toolchain__finish
   spec__read__check --> spec__read__step
   spec__read_file -.-> ext_worktree
   spec__rebind__Target__apply --> spec__Document__declarations
@@ -661,6 +681,7 @@ flowchart LR
 | [`spec::native::Receipt::verified_directory`](../../../src/spec/native.rs) | Check the saved manifest and executable against the selected revision before launch |
 | [`spec::native::invoke`](../../../src/spec/native.rs) | Bound the local compiler job and keep failures visible |
 | [`spec::native::build`](../../../src/spec/native.rs) | Check a reviewed snapshot, lower it to C and record the source and output digests |
+| [`spec::native::keep`](../../../src/spec/native.rs) | Store a build in its own directory with a manifest of what it was made from |
 | [`spec::native::run`](../../../src/spec/native.rs) | Compile the saved revision and report any concurrent edits |
 | [`spec::progress::Goal`](../../../src/spec/progress.rs) | One exact phrase and either a proposed theorem or a question for the author |
 | [`spec::progress::Remedy`](../../../src/spec/progress.rs) | What would unblock a property: wordings that can be proved, and the Lean line that shows why |
@@ -698,6 +719,8 @@ flowchart LR
 | [`spec::project::Project::preview`](../../../src/spec/project.rs) | Overlay the last view on the layout captured when the revision was created |
 | [`spec::project::Project::checkout`](../../../src/spec/project.rs) | Move the head. No branch is ever deleted |
 | [`spec::project::Project::graph`](../../../src/spec/project.rs) | The revision tree as text |
+| [`spec::proved::compile`](../../../src/spec/proved.rs) | Build the package in release mode and find the program that contains the file |
+| [`spec::proved::build`](../../../src/spec/proved.rs) | Translate afresh, audit the theorems, then compile the same bytes and record every digest |
 | [`spec::read::step`](../../../src/spec/read.rs) | Take one byte of a JSON value |
 | [`spec::read::check`](../../../src/spec/read.rs) | Judge a whole file before anything else reads it |
 | [`spec::rebind::Target`](../../../src/spec/rebind.rs) | One linked occurrence of a phrase |

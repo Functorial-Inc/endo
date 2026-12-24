@@ -152,6 +152,20 @@ Both commands check the Lean source locally and audit linked theorems. Lower acc
 
 Each build gets its own directory under `<spec>.artifacts/builds/` with Main.lean, Main.c, audit.jsonl, manifest.json and, for Build, app. The manifest lists open proposals. Lean proves statements about definitions. The compiler, runtime and IO behavior remain outside those proofs.
 
+### Prove Rust and build it
+
+A spec can be about Rust that you already have. Save it beside your `Cargo.toml` and name one file in the intent:
+
+> The reader in src/spec/read.rs never crashes on a .spec.json file smaller than 64 MiB.
+
+**Ctrl+R** translates that file to Lean with [Aeneas](https://github.com/AeneasVerif/aeneas) and asks the agent for theorems about the translation. In it a panic, an arithmetic overflow, an index out of bounds and an endless loop are all failures, so a theorem can rule them out. The agent cannot change your Rust. When you do, Endo translates it again and the proofs need another check.
+
+**Build** in **Ctrl+V**, or `endo FILE.spec.json --build`, translates the file afresh, audits the theorems and runs `cargo build --release --locked`. It stops if the Rust is not what was proved or did not go into the program. The manifest beside `app` records the digests of the Rust, its translation and the program.
+
+- The file has to stand alone, without dependencies, other modules or `cfg`.
+- Translation needs [Nix](https://nixos.org/download). The first use builds Aeneas and downloads its own Mathlib, about 8 GB. These proofs are always checked on your machine.
+- A proof covers that file, not the code that calls it. It assumes that `rustc`, Charon, Aeneas and Lean are correct, and says nothing about running out of memory.
+
 The [benchmark](benchmarks/viverra/README.md) and partial specification workflow draw on Haoze Wu, Rocky Klopfenstein, Keith Farkas and Nina Narodytska, [*VIVERRA: Text-to-Code with Guarantees*](https://arxiv.org/abs/2605.14972v2).
 
 ## Chat

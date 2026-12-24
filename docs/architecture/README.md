@@ -23,6 +23,7 @@ flowchart LR
   ext_aeneas(["Charon and Aeneas"]):::external
   ext_browser(["Browser"]):::external
   ext_build_shell(["Build shell"]):::external
+  ext_cargo(["Cargo"]):::external
   ext_claude_code(["Claude Code"]):::external
   ext_codex(["Codex"]):::external
   ext_credentials(["Credentials file"]):::external
@@ -86,6 +87,7 @@ flowchart LR
   session --> ext_gateway
   shell --> ext_project_shell
   spec --> ext_build_shell
+  spec --> ext_cargo
   spec --> ext_dot_endo
   spec --> ext_lean_tools
   spec --> ext_projects
@@ -337,6 +339,7 @@ Touches this machine: files, processes, the ledger.
 | [`spec::artifacts`](../../src/spec/artifacts.rs) | Publish immutable, revision-specific files beside a portable spec |
 | [`spec::native`](../../src/spec/native.rs) | Lower audited Lean definitions to runtime C and optionally link a host executable |
 | [`spec::project`](../../src/spec/project.rs) | Every revision of a spec, in a private SQLite database |
+| [`spec::proved`](../../src/spec/proved.rs) | Compile the Rust that a spec proves, and refuse to if it is not the same Rust |
 | [`toolchain`](../../src/toolchain.rs) | Find or bootstrap Nix, and run pinned packages with it |
 | [`tools`](../../src/tools.rs) | The tools the model may call, confined to the working directory |
 | [`tui::restart`](../../src/tui/restart.rs) | Hand the conversation to a new executable |
