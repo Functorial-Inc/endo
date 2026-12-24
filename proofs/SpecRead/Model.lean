@@ -62,7 +62,7 @@ def Verdict.Insts.CoreMarkerCopy : core.marker.Copy Verdict := {
 }
 
 /-- [spec_read::At]
-    Source: '../../src/spec/read.rs', lines 26:0-60:1
+    Source: '../../src/spec/read.rs', lines 26:0-62:1
     Visibility: public -/
 @[discriminant isize]
 inductive At where
@@ -74,6 +74,7 @@ inductive At where
 | After : At
 | Text : Bool → At
 | Escape : Bool → At
+| Tail : Bool → Std.U8 → Std.U8 → Std.U8 → At
 | Hex : Bool → Std.U8 → At
 | Minus : At
 | Zero : At
@@ -115,7 +116,7 @@ def At.Insts.CoreMarkerCopy : core.marker.Copy At := {
 }
 
 /-- [spec_read::Reader]
-    Source: '../../src/spec/read.rs', lines 63:0-68:1
+    Source: '../../src/spec/read.rs', lines 65:0-70:1
     Visibility: public -/
 structure Reader where
   «at» : At
@@ -123,27 +124,27 @@ structure Reader where
   objects : Std.U64
 
 /-- [spec_read::{impl core::clone::Clone for spec_read::Reader}::clone]:
-    Source: '../../src/spec/read.rs', lines 62:9-62:14
+    Source: '../../src/spec/read.rs', lines 64:9-64:14
     Visibility: public -/
 def Reader.Insts.CoreCloneClone.clone (self : Reader) : Result Reader := do
   ok self
 
 /-- Trait implementation: [spec_read::{impl core::clone::Clone for spec_read::Reader}]
-    Source: '../../src/spec/read.rs', lines 62:9-62:14 -/
+    Source: '../../src/spec/read.rs', lines 64:9-64:14 -/
 @[reducible]
 def Reader.Insts.CoreCloneClone : core.clone.Clone Reader := {
   clone := Reader.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [spec_read::{impl core::marker::Copy for spec_read::Reader}]
-    Source: '../../src/spec/read.rs', lines 62:16-62:20 -/
+    Source: '../../src/spec/read.rs', lines 64:16-64:20 -/
 @[reducible]
 def Reader.Insts.CoreMarkerCopy : core.marker.Copy Reader := {
   cloneInst := Reader.Insts.CoreCloneClone
 }
 
 /-- [spec_read::Next]
-    Source: '../../src/spec/read.rs', lines 71:0-75:1
+    Source: '../../src/spec/read.rs', lines 73:0-77:1
     Visibility: public -/
 @[discriminant isize]
 inductive Next where
@@ -152,27 +153,27 @@ inductive Next where
 | Bad : Next
 
 /-- [spec_read::{impl core::clone::Clone for spec_read::Next}::clone]:
-    Source: '../../src/spec/read.rs', lines 70:9-70:14
+    Source: '../../src/spec/read.rs', lines 72:9-72:14
     Visibility: public -/
 def Next.Insts.CoreCloneClone.clone (self : Next) : Result Next := do
   ok self
 
 /-- Trait implementation: [spec_read::{impl core::clone::Clone for spec_read::Next}]
-    Source: '../../src/spec/read.rs', lines 70:9-70:14 -/
+    Source: '../../src/spec/read.rs', lines 72:9-72:14 -/
 @[reducible]
 def Next.Insts.CoreCloneClone : core.clone.Clone Next := {
   clone := Next.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [spec_read::{impl core::marker::Copy for spec_read::Next}]
-    Source: '../../src/spec/read.rs', lines 70:16-70:20 -/
+    Source: '../../src/spec/read.rs', lines 72:16-72:20 -/
 @[reducible]
 def Next.Insts.CoreMarkerCopy : core.marker.Copy Next := {
   cloneInst := Next.Insts.CoreCloneClone
 }
 
 /-- [spec_read::space]:
-    Source: '../../src/spec/read.rs', lines 77:0-79:1 -/
+    Source: '../../src/spec/read.rs', lines 79:0-81:1 -/
 def space (b : Std.U8) : Result Bool := do
   if b = 32#u8
   then ok true
@@ -184,7 +185,7 @@ def space (b : Std.U8) : Result Bool := do
          else ok (b = 9#u8)
 
 /-- [spec_read::digit]:
-    Source: '../../src/spec/read.rs', lines 83:0-85:1 -/
+    Source: '../../src/spec/read.rs', lines 85:0-87:1 -/
 def digit (b : Std.U8) : Result Bool := do
   if 48#u8 <= b
   then if b <= 57#u8
@@ -193,7 +194,7 @@ def digit (b : Std.U8) : Result Bool := do
   else ok false
 
 /-- [spec_read::hex]:
-    Source: '../../src/spec/read.rs', lines 87:0-89:1 -/
+    Source: '../../src/spec/read.rs', lines 89:0-91:1 -/
 def hex (b : Std.U8) : Result Bool := do
   let b1 ← digit b
   if b1
@@ -217,19 +218,19 @@ def hex (b : Std.U8) : Result Bool := do
       else ok false
 
 /-- [spec_read::go]:
-    Source: '../../src/spec/read.rs', lines 91:0-97:1 -/
+    Source: '../../src/spec/read.rs', lines 93:0-99:1 -/
 def go (r : Reader) («at» : At) : Result Next := do
   ok (Next.Go { r with «at» })
 
 /-- [spec_read::when]:
-    Source: '../../src/spec/read.rs', lines 99:0-105:1 -/
+    Source: '../../src/spec/read.rs', lines 101:0-107:1 -/
 def when (ok1 : Bool) (r : Reader) («at» : At) : Result Next := do
   if ok1
   then go r «at»
   else ok Next.Bad
 
 /-- [spec_read::enter]:
-    Source: '../../src/spec/read.rs', lines 107:0-125:1 -/
+    Source: '../../src/spec/read.rs', lines 109:0-127:1 -/
 def enter (r : Reader) (object : Bool) : Result Next := do
   if r.depth >= DEPTH
   then ok Next.Deep
@@ -245,7 +246,7 @@ def enter (r : Reader) (object : Bool) : Result Next := do
       ok (Next.Go { «at» := At.First, depth := i, objects := outer })
 
 /-- [spec_read::leave]:
-    Source: '../../src/spec/read.rs', lines 127:0-136:1 -/
+    Source: '../../src/spec/read.rs', lines 129:0-138:1 -/
 def leave (r : Reader) (object : Bool) : Result Next := do
   if r.depth = 0#u32
   then ok Next.Bad
@@ -259,7 +260,7 @@ def leave (r : Reader) (object : Bool) : Result Next := do
       ok (Next.Go { «at» := At.After, depth := i1, objects := i2 })
 
 /-- [spec_read::value]:
-    Source: '../../src/spec/read.rs', lines 138:0-150:1 -/
+    Source: '../../src/spec/read.rs', lines 140:0-152:1 -/
 def value (r : Reader) (b : Std.U8) : Result Next := do
   match b with
   | 123#uscalar => enter r true
@@ -274,7 +275,7 @@ def value (r : Reader) (b : Std.U8) : Result Next := do
          when b1 r At.Digits
 
 /-- [spec_read::after]:
-    Source: '../../src/spec/read.rs', lines 152:0-170:1 -/
+    Source: '../../src/spec/read.rs', lines 154:0-172:1 -/
 def after (r : Reader) (b : Std.U8) : Result Next := do
   let b1 ← space b
   if b1
@@ -296,8 +297,78 @@ def after (r : Reader) (b : Std.U8) : Result Next := do
            then leave r false
            else ok Next.Bad
 
+/-- [spec_read::lead]:
+    Source: '../../src/spec/read.rs', lines 188:0-199:1 -/
+def lead (r : Reader) (b : Std.U8) («name» : Bool) : Result Next := do
+  if 194#u8 <= b
+  then
+    if b <= 223#u8
+    then go r (At.Tail «name» 0#u8 128#u8 191#u8)
+    else
+      match b with
+      | 224#uscalar => go r (At.Tail «name» 1#u8 160#u8 191#u8)
+      | 237#uscalar => go r (At.Tail «name» 1#u8 128#u8 159#u8)
+      | _ =>
+        if 225#u8 <= b
+        then
+          if b <= 239#u8
+          then go r (At.Tail «name» 1#u8 128#u8 191#u8)
+          else
+            match b with
+            | 240#uscalar => go r (At.Tail «name» 2#u8 144#u8 191#u8)
+            | 244#uscalar => go r (At.Tail «name» 2#u8 128#u8 143#u8)
+            | _ =>
+              if 241#u8 <= b
+              then
+                if b <= 243#u8
+                then go r (At.Tail «name» 2#u8 128#u8 191#u8)
+                else ok Next.Bad
+              else ok Next.Bad
+        else
+          match b with
+          | 240#uscalar => go r (At.Tail «name» 2#u8 144#u8 191#u8)
+          | 244#uscalar => go r (At.Tail «name» 2#u8 128#u8 143#u8)
+          | _ =>
+            if 241#u8 <= b
+            then
+              if b <= 243#u8
+              then go r (At.Tail «name» 2#u8 128#u8 191#u8)
+              else ok Next.Bad
+            else ok Next.Bad
+  else
+    match b with
+    | 224#uscalar => go r (At.Tail «name» 1#u8 160#u8 191#u8)
+    | 237#uscalar => go r (At.Tail «name» 1#u8 128#u8 159#u8)
+    | _ =>
+      if 225#u8 <= b
+      then
+        if b <= 239#u8
+        then go r (At.Tail «name» 1#u8 128#u8 191#u8)
+        else
+          match b with
+          | 240#uscalar => go r (At.Tail «name» 2#u8 144#u8 191#u8)
+          | 244#uscalar => go r (At.Tail «name» 2#u8 128#u8 143#u8)
+          | _ =>
+            if 241#u8 <= b
+            then
+              if b <= 243#u8
+              then go r (At.Tail «name» 2#u8 128#u8 191#u8)
+              else ok Next.Bad
+            else ok Next.Bad
+      else
+        match b with
+        | 240#uscalar => go r (At.Tail «name» 2#u8 144#u8 191#u8)
+        | 244#uscalar => go r (At.Tail «name» 2#u8 128#u8 143#u8)
+        | _ =>
+          if 241#u8 <= b
+          then
+            if b <= 243#u8
+            then go r (At.Tail «name» 2#u8 128#u8 191#u8)
+            else ok Next.Bad
+          else ok Next.Bad
+
 /-- [spec_read::text]:
-    Source: '../../src/spec/read.rs', lines 172:0-180:1 -/
+    Source: '../../src/spec/read.rs', lines 174:0-184:1 -/
 def text (r : Reader) (b : Std.U8) («name» : Bool) : Result Next := do
   if b = 34#u8
   then let a ← if «name»
@@ -307,10 +378,31 @@ def text (r : Reader) (b : Std.U8) («name» : Bool) : Result Next := do
   else
     if b = 92#u8
     then go r (At.Escape «name»)
-    else when (b >= 32#u8) r (At.Text «name»)
+    else
+      if b < 128#u8
+      then when (b >= 32#u8) r (At.Text «name»)
+      else lead r b «name»
+
+/-- [spec_read::tail]:
+    Source: '../../src/spec/read.rs', lines 201:0-209:1 -/
+def tail
+  (r : Reader) (b : Std.U8) («name» : Bool) (more : Std.U8) (low : Std.U8)
+  (high : Std.U8) :
+  Result Next
+  := do
+  if b < low
+  then ok Next.Bad
+  else
+    if b > high
+    then ok Next.Bad
+    else
+      if more = 0#u8
+      then go r (At.Text «name»)
+      else let i ← more - 1#u8
+           go r (At.Tail «name» i 128#u8 191#u8)
 
 /-- [spec_read::escape]:
-    Source: '../../src/spec/read.rs', lines 182:0-188:1 -/
+    Source: '../../src/spec/read.rs', lines 211:0-217:1 -/
 def escape (r : Reader) (b : Std.U8) («name» : Bool) : Result Next := do
   match b with
   | 117#uscalar => go r (At.Hex «name» 3#u8)
@@ -325,7 +417,7 @@ def escape (r : Reader) (b : Std.U8) («name» : Bool) : Result Next := do
   | _ => ok Next.Bad
 
 /-- [spec_read::number]:
-    Source: '../../src/spec/read.rs', lines 191:0-201:1 -/
+    Source: '../../src/spec/read.rs', lines 220:0-230:1 -/
 def number
   (r : Reader) (b : Std.U8) («at» : At) (point : Bool) (exponent : Bool) :
   Result Next
@@ -368,7 +460,7 @@ def number
          else after r b
 
 /-- [spec_read::step]:
-    Source: '../../src/spec/read.rs', lines 204:0-294:1
+    Source: '../../src/spec/read.rs', lines 233:0-324:1
     Visibility: public -/
 def step (r : Reader) (b : Std.U8) : Result Next := do
   match r.at with
@@ -403,6 +495,7 @@ def step (r : Reader) (b : Std.U8) : Result Next := do
   | At.After => after r b
   | At.Text «name» => text r b «name»
   | At.Escape «name» => escape r b «name»
+  | At.Tail «name» more low high => tail r b «name» more low high
   | At.Hex «name» more =>
     let b1 ← hex b
     if b1
@@ -449,7 +542,7 @@ def step (r : Reader) (b : Std.U8) : Result Next := do
   | At.Null => when (b = 108#u8) r At.After
 
 /-- [spec_read::complete]:
-    Source: '../../src/spec/read.rs', lines 297:0-303:1 -/
+    Source: '../../src/spec/read.rs', lines 327:0-333:1 -/
 def complete (r : Reader) : Result Bool := do
   if r.depth = 0#u32
   then
@@ -462,6 +555,7 @@ def complete (r : Reader) : Result Bool := do
     | At.After => ok true
     | At.Text _ => ok false
     | At.Escape _ => ok false
+    | At.Tail _ _ _ _ => ok false
     | At.Hex _ _ => ok false
     | At.Minus => ok false
     | At.Zero => ok true
@@ -484,7 +578,7 @@ def complete (r : Reader) : Result Bool := do
   else ok false
 
 /-- [spec_read::check]: loop body 0:
-    Source: '../../src/spec/read.rs', lines 316:4-329:1
+    Source: '../../src/spec/read.rs', lines 346:4-359:1
     Visibility: public -/
 @[rust_loop_body]
 def check_loop.body
@@ -508,7 +602,7 @@ def check_loop.body
     else ok (done Verdict.Unfinished)
 
 /-- [spec_read::check]: loop 0:
-    Source: '../../src/spec/read.rs', lines 316:4-329:1
+    Source: '../../src/spec/read.rs', lines 346:4-359:1
     Visibility: public -/
 @[rust_loop]
 def check_loop
@@ -518,7 +612,7 @@ def check_loop
     (r, i)
 
 /-- [spec_read::check]:
-    Source: '../../src/spec/read.rs', lines 306:0-329:1
+    Source: '../../src/spec/read.rs', lines 336:0-359:1
     Visibility: public -/
 def check (data : Slice Std.U8) : Result Verdict := do
   let i := Slice.len data

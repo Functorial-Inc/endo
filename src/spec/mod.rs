@@ -987,9 +987,10 @@ mod read_tests {
             include_bytes!("../../examples/partial.spec.json"),
             include_bytes!("../../examples/retry.spec.json"),
             br#"[0,-0.5e+10,1E3,true,false,null,"\u00e9\n\\",{},[],{"a":{"b":[[]]}}]"#,
-            b" [1, 2.50, -3e-7, \"x\"] ",
+            "[\"é∀\u{d7ff}\u{e000}😀\u{10ffff}\", 2.50]".as_bytes(),
         ];
-        let bytes = b"{}[]\",:\\ue0123.+-tfnlx \n\x01";
+        let bytes =
+            b"{}[]\",:\\ue0123.+-tfnlx \n\x01\x80\x8f\x90\x9f\xa0\xbf\xc1\xc2\xe0\xed\xf0\xf4\xf5";
         // A fixed xorshift, so a failure repeats.
         let mut x = 0x9e37_79b9_7f4a_7c15_u64;
         let mut next = |n: usize| {
@@ -1021,11 +1022,10 @@ mod read_tests {
                     _ => data.truncate(at + 1),
                 }
             }
-            // serde also refuses invalid UTF-8, lone surrogates and numbers too large for f64.
+            // serde also refuses lone surrogates and numbers too large for f64.
             let serde = serde_json::from_slice::<Value>(&data);
             let theirs = match &serde {
                 Ok(_) => true,
-                Err(e) if e.to_string().contains("unicode") => continue,
                 Err(e) if e.to_string().contains("out of range") => continue,
                 Err(e) if e.to_string().contains("surrogate") => continue,
                 Err(e) if e.to_string().contains("hex escape") => continue,
@@ -1059,6 +1059,10 @@ mod read_tests {
         let error = |data: &[u8]| Document::parse(data).err().unwrap().to_string();
         assert!(error(&full).contains("64 MiB"));
         assert_eq!(error(b"{\n \"spec\": x}"), "Line 2 is not valid JSON");
+        assert_eq!(
+            error(b"{\n \"spec\": \"\xff\"}"),
+            "Line 2 is not valid JSON"
+        );
         assert!(error(b"").contains("ends in the middle"));
         assert!(error(b"{\"spec\":").contains("ends in the middle"));
     }

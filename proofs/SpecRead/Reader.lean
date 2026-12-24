@@ -44,6 +44,12 @@ def Bounded (n : Next) : Prop := ∀ r, n = .Go r → r.depth.val ≤ 64
 @[step] theorem after_spec (r : Reader) (b : U8) (h : r.depth.val ≤ 64) :
     after r b ⦃ n => Bounded n ⦄ := by
   unfold after; step* <;> simp [Bounded]
+@[step] theorem lead_spec (r : Reader) (b : U8) (c : Bool) (h : r.depth.val ≤ 64) :
+    lead r b c ⦃ n => Bounded n ⦄ := by
+  unfold lead; (repeat' split) <;> first | (simp [Bounded]; done) | step*
+@[step] theorem tail_spec (r : Reader) (b : U8) (c : Bool) (m l u : U8) (h : r.depth.val ≤ 64) :
+    tail r b c m l u ⦃ n => Bounded n ⦄ := by
+  unfold tail; step* <;> simp [Bounded]
 @[step] theorem text_spec (r : Reader) (b : U8) (c : Bool) (h : r.depth.val ≤ 64) :
     text r b c ⦃ n => Bounded n ⦄ := by
   unfold text; (repeat' split) <;> step*

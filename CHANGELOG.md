@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.42.0 (2026-12-24)
+
+- The proved reader also refuses a spec file with invalid UTF-8, and names the line. Endo 0.41.1 proved this version's reader and built this version.
+
 ## 0.41.1 (2026-12-24)
 
 - An intent about a Rust file gets suggestions about crashes, endless loops and input size.

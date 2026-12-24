@@ -15,7 +15,7 @@ pub enum Verdict {
     TooLarge,
     /// Offset of the bracket that nests too deep.
     TooDeep(usize),
-    /// Offset of the first byte that cannot continue a JSON value.
+    /// Offset of the first byte that cannot continue a JSON value in UTF-8.
     Malformed(usize),
     /// The file ends inside a value.
     Unfinished,
@@ -36,6 +36,8 @@ pub enum At {
     /// Inside a string. True for a name in an object.
     Text(bool),
     Escape(bool),
+    /// Inside a character of several bytes: how many follow the next one, and its bounds.
+    Tail(bool, u8, u8, u8),
     /// Hexadecimal digits still to come after `\u`: this many and one more.
     Hex(bool, u8),
     Minus,
@@ -174,8 +176,35 @@ fn text(r: Reader, b: u8, name: bool) -> Next {
         go(r, if name { At::Colon } else { At::After })
     } else if b == b'\\' {
         go(r, At::Escape(name))
-    } else {
+    } else if b < 0x80 {
         when(b >= 0x20, r, At::Text(name))
+    } else {
+        lead(r, b, name)
+    }
+}
+
+/// The first byte of a character of several bytes. The bounds leave out what UTF-8 forbids:
+/// longer forms than needed, surrogates and numbers past the last character.
+fn lead(r: Reader, b: u8, name: bool) -> Next {
+    match b {
+        0xc2..=0xdf => go(r, At::Tail(name, 0, 0x80, 0xbf)),
+        0xe0 => go(r, At::Tail(name, 1, 0xa0, 0xbf)),
+        0xed => go(r, At::Tail(name, 1, 0x80, 0x9f)),
+        0xe1..=0xef => go(r, At::Tail(name, 1, 0x80, 0xbf)),
+        0xf0 => go(r, At::Tail(name, 2, 0x90, 0xbf)),
+        0xf1..=0xf3 => go(r, At::Tail(name, 2, 0x80, 0xbf)),
+        0xf4 => go(r, At::Tail(name, 2, 0x80, 0x8f)),
+        _ => Next::Bad,
+    }
+}
+
+fn tail(r: Reader, b: u8, name: bool, more: u8, low: u8, high: u8) -> Next {
+    if b < low || b > high {
+        Next::Bad
+    } else if more == 0 {
+        go(r, At::Text(name))
+    } else {
+        go(r, At::Tail(name, more - 1, 0x80, 0xbf))
     }
 }
 
@@ -244,6 +273,7 @@ pub fn step(r: Reader, b: u8) -> Next {
         }
         At::After => after(r, b),
         At::Text(name) => text(r, b, name),
+        At::Tail(name, more, low, high) => tail(r, b, name, more, low, high),
         At::Escape(name) => escape(r, b, name),
         At::Hex(name, more) => {
             if !hex(b) {
