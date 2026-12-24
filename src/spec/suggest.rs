@@ -361,7 +361,19 @@ fn ideas(text: &str, cursor: Option<usize>, known: &[&str]) -> Vec<(&'static str
     let blank = text.trim().is_empty();
     let typing = at.is_some() && before.ends_with(char::is_alphanumeric);
     let model = Model::get();
-    let p = model.judge(&features(text, typing && end == chars.len()));
+    let mut p = model.judge(&features(text, typing && end == chars.len()));
+    // An intent that names a Rust file is about that Rust. The words cannot say so as surely.
+    let rust = text
+        .split(|c: char| c.is_whitespace() || "`\"'(),".contains(c))
+        .any(|w| {
+            w.trim_end_matches(['.', ':', ';', '?', '!'])
+                .ends_with(".rs")
+        });
+    for (p, topic) in p.iter_mut().zip(&model.topics) {
+        if rust || topic.name == "rust" {
+            *p = f32::from(u8::from(rust && topic.name == "rust"));
+        }
+    }
 
     // Everything but the sentence at the cursor.
     let mut elsewhere = before[..before.len() - draft.len()].to_owned();
@@ -630,6 +642,8 @@ mod tests {
             ("λ read csv and parse in", "parser"),
             ("undo and redo for a text editor", "stack"),
             ("put my customer records in order", "sort"),
+            ("The reader in src/spec/read.rs never crashes on a .spec.json file smaller than 64 MiB.", "rust"),
+            ("src/half.rs never fails", "rust"),
         ] {
             let v = at_end(text);
             assert_eq!(v.first().map(|i| i.1), Some(topic), "{text}");

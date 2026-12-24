@@ -177,3 +177,8 @@
 > Write a command line program that exits with code 0 on success.
 - Invalid arguments print a usage message and exit with code 2.
 - The program exits with code 0 for every valid input.
+# rust | rust crate panic overflow
+> The function in src/lib.rs never panics, for every input.
+- It never crashes, whatever the bytes are.
+- It always stops with an answer.
+- It refuses every larger input.
