@@ -20,6 +20,7 @@ flowchart LR
   backend["backend"]:::core
   build["build"]:::remote
   ext_added_agent(["Added agent"]):::external
+  ext_aeneas(["Charon and Aeneas"]):::external
   ext_browser(["Browser"]):::external
   ext_build_shell(["Build shell"]):::external
   ext_claude_code(["Claude Code"]):::external
@@ -68,11 +69,13 @@ flowchart LR
   inference --> ext_claude_code
   inference --> ext_codex
   inference --> ext_gateway
+  lean --> ext_aeneas
   lean --> ext_dot_endo
   lean --> ext_executable
   lean --> ext_gateway
   lean --> ext_lean_tools
   lean --> ext_mathlib
+  lean --> ext_worktree
   main --> ext_user
   mention --> ext_git
   mention --> ext_worktree
@@ -296,6 +299,7 @@ Decides what happens: turns, specs, revisions, limits.
 | [`spec::read`](../../src/spec/read.rs) | Decide whether bytes are a spec file worth parsing, proved never to crash |
 | [`spec::rebind`](../../src/spec/rebind.rs) | Change what one phrase means, without replacing the file |
 | [`spec::recovery`](../../src/spec/recovery.rs) | Recover truncated generations with bounded, independent model requests |
+| [`spec::rust`](../../src/spec/rust.rs) | Tie a spec to the Rust file its intent names, and to that file's content |
 | [`spec::suggest`](../../src/spec/suggest.rs) | Propose the next line of the intent while it is typed, offline |
 | [`spec::terms`](../../src/spec/terms.rs) | A tiny classifier for terms the rules do not know |
 | [`spec::workflow`](../../src/spec/workflow.rs) | Keep the actual path through a Lean refinement with its revision |
@@ -323,6 +327,7 @@ Touches this machine: files, processes, the ledger.
 | [`accounting`](../../src/accounting.rs) | Estimate spend and keep the local ledger |
 | [`auth::creds`](../../src/auth/creds.rs) | Keep one credential per gateway, in the Keychain or a private file |
 | [`inference::local`](../../src/inference/local.rs) | Answer model calls with Claude Code, Codex or a command from agents.json |
+| [`lean::aeneas`](../../src/lean/aeneas.rs) | Translate one Rust file to Lean with Aeneas, and check Lean that is about it |
 | [`lean::local`](../../src/lean/local.rs) | Check Lean on this machine, with a toolchain and Mathlib that Nix helps fetch |
 | [`lean::project`](../../src/lean/project.rs) | Build a Lake project on this machine, in the background |
 | [`lean::repl`](../../src/lean/repl.rs) | A Lean process on this machine that keeps its environments between inputs |
@@ -353,6 +358,7 @@ Every environment variable the code reads, found by scanning for `std::env::var`
 | --- | --- |
 | `COLORFGBG` | [`tui::theme::theme`](../../src/tui/theme.rs) |
 | `COLORTERM` | [`repl::paint::Colors::detect`](../../src/repl/paint.rs) |
+| `ENDO_AENEAS` | [`lean::aeneas::home`](../../src/lean/aeneas.rs) |
 | `ENDO_BUILD_POLL_S` | [`build::Builder::poll`](../../src/build.rs) |
 | `ENDO_CREDENTIALS_FILE` | [`auth::creds::Store::from_env`](../../src/auth/creds.rs) |
 | `ENDO_FEEDBACK` | [`spec::view::session`](../../src/spec/view.rs), [`tui::feedback::Feedback::from_env`](../../src/tui/feedback.rs) |

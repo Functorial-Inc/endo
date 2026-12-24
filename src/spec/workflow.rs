@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Stage {
     Prepare,
+    Translate,
     Properties,
     Synthesis,
     Inspect,
@@ -24,6 +25,7 @@ impl Stage {
     pub fn title(self) -> &'static str {
         match self {
             Self::Prepare => "Intent",
+            Self::Translate => "Translate Rust",
             Self::Properties => "Properties",
             Self::Synthesis => "Lean source",
             Self::Inspect => "Inspect source",
@@ -63,7 +65,7 @@ impl Document {
                     self.lean,
                     self.bindings,
                     self.progress,
-                    lean::environment()
+                    lean::environment(&self.lean)
                 ])
                 .to_string()
             )
@@ -89,6 +91,11 @@ impl Workflow {
             // @arch state workflow: [*] -> Prepare: start
             // @arch state workflow: Review -> Prepare: edit intent
             // @arch state workflow: Prepare -> Properties: new intent
+            // @arch state workflow: Prepare -> Translate: the spec is about a Rust file
+            // @arch state workflow: Translate -> Properties: new intent
+            // @arch state workflow: Translate -> Preflight: check the proofs again
+            // @arch state workflow: Translate -> Proof: next open property
+            // @arch state workflow: Translate -> Lean: check only
             // @arch state workflow: Properties -> Inspect: compare existing Lean
             // @arch state workflow: Prepare -> Inspect: revisit an older review without computed bindings
             // @arch state workflow: Inspect -> Bindings: inspect exact phrases and declarations

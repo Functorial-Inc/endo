@@ -2,6 +2,10 @@
 
 Every release of Endo, newest first. `/changelog` shows the recent ones inside Endo.
 
+## 0.26.0 (2026-12-24)
+
+- A spec can be about Rust. Name a `.rs` file beside the spec in the intent and press Ctrl+R: Endo translates it to Lean with Aeneas, and **Ctrl+D** checks theorems about it. When the file changes, its proofs need another check. The file may not use dependencies, and the first use builds Aeneas with Nix.
+
 ## 0.22.0 (2026-12-24)
 
 - The code that first reads a spec file is proved never to crash: for every input it returns a verdict. `proofs/check` checks the proof, and [the spec format](docs/spec-format.md) says what it covers.

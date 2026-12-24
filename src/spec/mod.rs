@@ -13,6 +13,7 @@ mod project;
 mod read;
 mod rebind;
 mod recovery;
+mod rust;
 use recovery::Task;
 mod suggest;
 mod terms;
@@ -422,6 +423,7 @@ struct Outcome {
 // @arch node: Advance one open property or check the current Lean without generation
 // @arch sequence generate: Ctrl+R, from intent to checked Lean
 async fn evaluate(
+    root: &Path,
     doc: Document,
     generate: bool,
     context: String,
@@ -439,11 +441,13 @@ async fn evaluate(
     } else {
         None
     };
-    evaluate_with(&g, model.as_ref(), doc, context, log, delta, stage).await
+    evaluate_with(root, &g, model.as_ref(), doc, context, log, delta, stage).await
 }
 
 // @arch node: Share the refinement and checking pipeline between agent tools and the editor
+#[allow(clippy::too_many_arguments)]
 async fn evaluate_with(
+    root: &Path,
     g: &Gateway,
     model: Option<&Model>,
     mut doc: Document,
@@ -456,6 +460,10 @@ async fn evaluate_with(
     let mut properties = String::new();
     let mut preflight = None;
     let mut refreshed_bindings = None;
+    // @arch step generate 25: opt the spec is about a Rust file
+    // @arch step generate 26: spec -> lean::aeneas: translate the file, if its content is new
+    // @arch step generate 27: end
+    doc.follow_rust(root, &log, &mut stage).await?;
     if let Some(m) = model {
         ensure!(!doc.spec.trim().is_empty(), "Enter a specification first");
         ensure!(
@@ -534,6 +542,7 @@ async fn evaluate_with(
         }
         if doc.lean.trim().is_empty() && doc.next_goal().is_none() {
             return Ok(Outcome {
+                env: lean::environment(&doc.lean),
                 refreshed_bindings,
                 progress: doc.progress,
                 claims: vec![],
@@ -542,7 +551,6 @@ async fn evaluate_with(
                 diagnostics: String::new(),
                 request_id,
                 properties,
-                env: lean::environment(),
             });
         }
         if doc.lean.trim().is_empty() {
@@ -723,6 +731,7 @@ async fn evaluate_with(
     doc.progress
         .record_result(&doc.lean, &result, keep.iter().map(|l| l + 1).collect());
     Ok(Outcome {
+        env: lean::environment(&doc.lean),
         refreshed_bindings,
         progress: doc.progress,
         claims,
@@ -731,7 +740,6 @@ async fn evaluate_with(
         diagnostics: result.unwrap_or_else(|e| clean(&format!("{e:#}"))),
         request_id,
         properties,
-        env: lean::environment(),
     })
 }
 
@@ -861,6 +869,7 @@ pub async fn run(
         };
         let mut flow = Workflow::resume(&d);
         let result = evaluate(
+            Path::new("."),
             d.clone(),
             true,
             String::new(),

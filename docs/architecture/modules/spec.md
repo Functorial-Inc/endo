@@ -57,6 +57,7 @@ the shell restores the workflow. Output stays in the terminal scrollback.
 | [`spec::read`](../../../src/spec/read.rs) | core | Decide whether bytes are a spec file worth parsing, proved never to crash |
 | [`spec::rebind`](../../../src/spec/rebind.rs) | core | Change what one phrase means, without replacing the file |
 | [`spec::recovery`](../../../src/spec/recovery.rs) | core | Recover truncated generations with bounded, independent model requests |
+| [`spec::rust`](../../../src/spec/rust.rs) | core | Tie a spec to the Rust file its intent names, and to that file's content |
 | [`spec::suggest`](../../../src/spec/suggest.rs) | core | Propose the next line of the intent while it is typed, offline |
 | [`spec::terms`](../../../src/spec/terms.rs) | core | A tiny classifier for terms the rules do not know |
 | [`spec::view`](../../../src/spec/view.rs) | ui | Edit a spec and browse the selected project’s workflow and conversation |
@@ -178,6 +179,7 @@ flowchart LR
   spec__recovery__recover["recovery::recover"]:::core
   spec__request["request"]:::core
   spec__run["run"]:::core
+  spec__rust__Document__follow_rust["rust::Document::follow_rust"]:::core
   spec__signed["signed"]:::core
   spec__suggest__Model__fit["suggest::Model::fit"]:::core
   spec__suggest__advise["suggest::advise"]:::core
@@ -285,6 +287,7 @@ flowchart LR
   spec__evaluate_with --> spec__progress__Progress__block
   spec__evaluate_with --> spec__progress__Progress__record_result
   spec__evaluate_with --> spec__prove
+  spec__evaluate_with --> spec__rust__Document__follow_rust
   spec__export__run --> auth__Gateway__open
   spec__export__run -.-> ext_worktree
   spec__export__run --> lean__check
@@ -415,6 +418,7 @@ flowchart LR
   spec__run --> spec__view__run
   spec__run -.-> spec__workflow__Document__action
   spec__run --> spec__workflow__Workflow__enter
+  spec__rust__Document__follow_rust -.-> ext_worktree
   spec__suggest__advise --> spec__decision__suggest
   spec__suggest__advise --> spec__suggest__ideas
   spec__suggest__ideas -.-> spec__suggest__Model__fit
@@ -698,6 +702,7 @@ flowchart LR
 | [`spec::recovery::Workers::run`](../../../src/spec/recovery.rs) | Give one fresh worker only its instructions and explicit task data |
 | [`spec::recovery::Workers::focused`](../../../src/spec/recovery.rs) | Separate strategy from generation when the remaining task cannot be divided |
 | [`spec::recovery::recover`](../../../src/spec/recovery.rs) | Bisect only failed batches and pass a complete merged reply through the normal validators |
+| [`spec::rust::Document::follow_rust`](../../../src/spec/rust.rs) | Translate the Rust a spec is about, and write its digest into the Lean |
 | [`spec::suggest::Topic`](../../../src/spec/suggest.rs) | One topic: how an author might phrase it, a first sentence and requirements worth proving |
 | [`spec::suggest::Proposal`](../../../src/spec/suggest.rs) | A wording the agent offers and does not apply. The author accepts or drops it |
 | [`spec::suggest::Act`](../../../src/spec/suggest.rs) | What picking a suggestion does |

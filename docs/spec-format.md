@@ -112,6 +112,26 @@ report includes derived `goals`, a suggested `next` step, diagnostics and a
 complete `document` for the next round. A clarification-only round has no
 compiler evidence. A successful process exit indicates a report was produced.
 
+## Specs about Rust
+
+The first line of `lean` can name a Rust file, relative to the spec, and the SHA-256 digest of
+its content:
+
+```lean
+import Model -- @rust src/spec/read.rs sha256:3f…
+```
+
+`Model` is the translation of that file by Charon and
+[Aeneas](https://github.com/AeneasVerif/aeneas), at a pinned commit. In it a panic, an arithmetic
+overflow and an index out of bounds are values other than `ok`, and so is a loop that does not end.
+Endo writes the line when the intent names a `.rs` file that exists and `lean` is empty, and
+updates the digest before each refinement and check. The digest is part of the Lean, so the rules
+above make earlier verdicts stale when the Rust changes.
+
+The file has to be a complete crate by itself, without dependencies. Translations are kept in
+`~/.endo/aeneas/`, and these specs are always checked on this machine, with Lean 4.36.0. The proofs
+assume that `rustc`, Charon and Aeneas are correct.
+
 ## Workflow and local files
 
 The workflow records stages visited, a snapshot digest, claim outcomes, diagnostics

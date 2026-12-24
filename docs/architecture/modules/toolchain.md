@@ -25,6 +25,7 @@ flowchart LR
   toolchain__Binary__get["Binary::get"]:::local
   toolchain__Runtime__command["Runtime::command"]:::local
   toolchain__attach_screen["attach_screen"]:::local
+  toolchain__build["build"]:::local
   toolchain__can_fetch["can_fetch"]:::local
   toolchain__command["command"]:::local
   toolchain__download["download"]:::local
@@ -38,6 +39,7 @@ flowchart LR
   toolchain__runtime["runtime"]:::local
   toolchain__say["say"]:::local
   tui["tui"]:::ui
+  lean --> toolchain__build
   lean --> toolchain__command
   lean --> toolchain__finish
   lean --> toolchain__keep
@@ -53,6 +55,8 @@ flowchart LR
   toolchain__Binary__get -.-> ext_dot_endo
   toolchain__Binary__get --> toolchain__download
   toolchain__Runtime__command -.-> ext_packages
+  toolchain__build -.-> ext_packages
+  toolchain__build --> toolchain__runtime
   toolchain__command --> toolchain__Runtime__command
   toolchain__command --> toolchain__runtime
   toolchain__download -.-> ext_packages
@@ -100,6 +104,7 @@ flowchart LR
 | [`toolchain::require`](../../../src/toolchain.rs) | Say what to install on a Mac that has neither Nix nor the program |
 | [`toolchain::OverBudget`](../../../src/toolchain.rs) | A program was stopped because it took more memory than it was allowed |
 | [`toolchain::keep`](../../../src/toolchain.rs) | Keep packages that installed toolchains point into from being garbage collected |
+| [`toolchain::build`](../../../src/toolchain.rs) | Build a pinned flake that no cache holds, and keep it from being garbage collected |
 | [`toolchain::finish`](../../../src/toolchain.rs) | Run a program to its end with a deadline and a memory budget, and stop its whole process group on cancel |
 | [`toolchain::package`](../../../src/toolchain.rs) | Run an explicitly requested package in the user store |
 <!-- arch:end items -->

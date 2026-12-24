@@ -20,6 +20,11 @@ stateDiagram-v2
   [*] --> Prepare: start
   Review --> Prepare: edit intent
   Prepare --> Properties: new intent
+  Prepare --> Translate: the spec is about a Rust file
+  Translate --> Properties: new intent
+  Translate --> Preflight: check the proofs again
+  Translate --> Proof: next open property
+  Translate --> Lean: check only
   Properties --> Inspect: compare existing Lean
   Prepare --> Inspect: revisit an older review without computed bindings
   Inspect --> Bindings: inspect exact phrases and declarations
@@ -62,37 +67,42 @@ stateDiagram-v2
 | 1 | [*] → Prepare: start | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
 | 2 | Review → Prepare: edit intent | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
 | 3 | Prepare → Properties: new intent | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 4 | Properties → Inspect: compare existing Lean | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 5 | Prepare → Inspect: revisit an older review without computed bindings | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 6 | Inspect → Bindings: inspect exact phrases and declarations | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 7 | Bindings → Preflight: check existing program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 8 | Audit → Inspect: local compiler rejected source | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 9 | Audit → Proof: missing theorem | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 10 | Audit → Bindings: missing link | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 11 | Audit → Prepare: stale proposals | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 12 | Review → Audit: resume requested output | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 13 | Lean → Inspect: repair program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 14 | Review → Proof: next open property | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 15 | Properties → Synthesis: empty program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 16 | Synthesis → Inspect: review regenerated declarations | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 17 | Properties → Review: clarify intent | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 18 | Prepare → Synthesis: existing goals | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 19 | Synthesis → Preflight: check program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 20 | Prepare → Preflight: edited program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 21 | Properties → Preflight: reuse program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 22 | Properties → Proof: program already checked | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 23 | Prepare → Proof: reuse checked program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 24 | Preflight → Proof: program compiles | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 25 | Preflight → Lean: report first error | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 26 | Proof → Lean: check file | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 27 | Properties → Lean: no eligible goal | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 28 | Prepare → Lean: check only | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 29 | Lean → Proof: repair the new proof from its diagnostics | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 30 | Lean → Isolate: try subsets | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 31 | Lean → Review: inspect statements | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 32 | Prepare → Audit: explicit native build | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 33 | Audit → Lower: linked theorems passed | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 34 | Lower → Review: inspect emitted C | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 35 | Lower → Build: link executable | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
-| 36 | Build → Review: inspect binary and receipt | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 4 | Prepare → Translate: the spec is about a Rust file | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 5 | Translate → Properties: new intent | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 6 | Translate → Preflight: check the proofs again | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 7 | Translate → Proof: next open property | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 8 | Translate → Lean: check only | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 9 | Properties → Inspect: compare existing Lean | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 10 | Prepare → Inspect: revisit an older review without computed bindings | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 11 | Inspect → Bindings: inspect exact phrases and declarations | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 12 | Bindings → Preflight: check existing program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 13 | Audit → Inspect: local compiler rejected source | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 14 | Audit → Proof: missing theorem | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 15 | Audit → Bindings: missing link | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 16 | Audit → Prepare: stale proposals | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 17 | Review → Audit: resume requested output | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 18 | Lean → Inspect: repair program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 19 | Review → Proof: next open property | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 20 | Properties → Synthesis: empty program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 21 | Synthesis → Inspect: review regenerated declarations | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 22 | Properties → Review: clarify intent | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 23 | Prepare → Synthesis: existing goals | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 24 | Synthesis → Preflight: check program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 25 | Prepare → Preflight: edited program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 26 | Properties → Preflight: reuse program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 27 | Properties → Proof: program already checked | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 28 | Prepare → Proof: reuse checked program | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 29 | Preflight → Proof: program compiles | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 30 | Preflight → Lean: report first error | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 31 | Proof → Lean: check file | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 32 | Properties → Lean: no eligible goal | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 33 | Prepare → Lean: check only | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 34 | Lean → Proof: repair the new proof from its diagnostics | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 35 | Lean → Isolate: try subsets | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 36 | Lean → Review: inspect statements | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 37 | Prepare → Audit: explicit native build | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 38 | Audit → Lower: linked theorems passed | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 39 | Lower → Review: inspect emitted C | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 40 | Lower → Build: link executable | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
+| 41 | Build → Review: inspect binary and receipt | [`spec::workflow::Workflow::enter`](../../../src/spec/workflow.rs) |
 <!-- arch:end steps -->

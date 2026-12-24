@@ -1063,20 +1063,20 @@ impl Drop for Work {
 }
 
 impl Work {
-    fn start(base: i64, kind: Job, state: Snapshot) -> Self {
-        Self::launch(base, kind, state, String::new())
+    fn start(path: &Path, base: i64, kind: Job, state: Snapshot) -> Self {
+        Self::launch(path, base, kind, state, String::new())
     }
     // @arch sequence spec-shell: Running a local command from Spec chat
     // @arch node: Run an explicit chat command in the selected spec directory without calling the model
     fn shell(base: i64, state: Snapshot, path: &Path, command: &str) -> Self {
         let root = path.parent().unwrap_or(Path::new(".")).to_owned();
-        let mut work = Self::launch(base, Job::Shell(root), state, command.to_owned());
+        let mut work = Self::launch(path, base, Job::Shell(root), state, command.to_owned());
         work.log.push(clean(&format!("› !{command}")));
         work
     }
     // @arch node: Dispatch local shell jobs and remote work on the submitting revision
     // @arch calls: spec::rebind::Target::run · `target` is bound by a match pattern
-    fn launch(base: i64, kind: Job, state: Snapshot, instruction: String) -> Self {
+    fn launch(path: &Path, base: i64, kind: Job, state: Snapshot, instruction: String) -> Self {
         let mut input = state.doc.clone();
         if kind == Job::Reinspect {
             input.progress.reinspect();
@@ -1096,6 +1096,7 @@ impl Work {
         let proposals = state.proposals.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let task_kind = kind.clone();
+        let root = path.parent().unwrap_or(Path::new(".")).to_owned();
         let task = tokio::spawn(async move {
             let log = |s| {
                 let _ = tx.send(EventMsg::Log(s));
@@ -1137,11 +1138,17 @@ impl Work {
                         .map(Response::Chat)
                 }
                 // @arch step generate 20: spec::view -> spec: evaluate in a task, on a snapshot
-                Job::Check | Job::Generate | Job::Reinspect => {
-                    evaluate(input, task_kind != Job::Check, context, log, delta, stage)
-                        .await
-                        .map(Response::Verification)
-                }
+                Job::Check | Job::Generate | Job::Reinspect => evaluate(
+                    &root,
+                    input,
+                    task_kind != Job::Check,
+                    context,
+                    log,
+                    delta,
+                    stage,
+                )
+                .await
+                .map(Response::Verification),
             };
             // @arch step generate 130: spec --> spec::view: Done(Outcome)
             // @arch step rebind 110: spec::rebind --> spec::view: Done(Bound)
@@ -1521,7 +1528,12 @@ fn ask_agent(
     let state = d.snapshot(id);
     // @arch step spec-chat 15: spec::view -> spec::project: record the question
     project.record(project.head, "You · chat", &state, true)?;
-    Ok(Work::start(project.head, Job::Chat(path.to_owned()), state))
+    Ok(Work::start(
+        path,
+        project.head,
+        Job::Chat(path.to_owned()),
+        state,
+    ))
 }
 
 // @arch node: The event loop: draw, poll jobs, apply one event, record the edit
@@ -1653,7 +1665,7 @@ async fn session(
                             .run_binary(terminal, &before, &path)?;
                     } else if let Some(job) = d.workflow_key(k, &before, &path) {
                         d.diagram = Some(diagram::Diagram::default());
-                        jobs.push(Work::start(project.head, job, d.snapshot(&id)));
+                        jobs.push(Work::start(&path, project.head, job, d.snapshot(&id)));
                     }
                 } else {
                     d.diagram_event(raw);
@@ -1694,6 +1706,7 @@ async fn session(
                 d.scroll = 0;
                 d.show_tab(0);
                 jobs.push(Work::launch(
+                    &path,
                     project.head,
                     Job::Rebind(target),
                     d.snapshot(&id),
@@ -1788,6 +1801,7 @@ async fn session(
                     d.notice.clear();
                     d.scroll = 0;
                     jobs.push(Work::start(
+                        &path,
                         project.head,
                         Job::Update(staging),
                         d.snapshot(&id),
@@ -1921,6 +1935,7 @@ async fn session(
                             }
                             d.scroll = 0;
                             jobs.push(Work::start(
+                                &path,
                                 project.head,
                                 if generate { Job::Generate } else { Job::Check },
                                 d.snapshot(&id),

@@ -12,6 +12,15 @@ A command that the user named in ~/.endo/agents.json.
 | [`inference::local::added`](../../src/inference/local.rs) | The configured command line |
 | [`inference::local::complete`](../../src/inference/local.rs) | Starts the command with the conversation on stdin and reads plain text |
 
+## Charon and Aeneas
+
+github.com/AeneasVerif, built by Nix at a pinned commit.
+
+| Where | What crosses the boundary |
+| --- | --- |
+| [`lean::aeneas::prepare`](../../src/lean/aeneas.rs) | Nix builds the programs, and Lake builds the Lean library |
+| [`lean::aeneas::translate`](../../src/lean/aeneas.rs) | Charon compiles a private copy, and Aeneas writes Lean |
+
 ## Browser
 
 Opened for sign-in, sign-up and checkout.
@@ -77,6 +86,8 @@ Input history, the keymap and local reviews.
 | [`backend::programs`](../../src/backend.rs) | Reads agents.json |
 | [`backend::save`](../../src/backend.rs) | Replaces backend.json |
 | [`backend::saved`](../../src/backend.rs) | Reads backend.json |
+| [`lean::aeneas::Source::lean`](../../src/lean/aeneas.rs) | Reads a translation in aeneas/ |
+| [`lean::aeneas::prepare`](../../src/lean/aeneas.rs) | Creates aeneas/ with a Lake project that requires the library |
 | [`lean::local::install`](../../src/lean/local.rs) | Keeps Lean toolchains in elan/ |
 | [`lean::local::lock`](../../src/lean/local.rs) | Creates elan.lock and mathlib.lock |
 | [`lean::local::prepare`](../../src/lean/local.rs) | Creates lean/ with a Lake project that requires Mathlib |
@@ -176,6 +187,8 @@ Local Lean compiler and leanc, from the PATH or from elan.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`lean::aeneas::json`](../../src/lean/aeneas.rs) | Writes the file to a temporary folder and starts Lean there |
+| [`lean::aeneas::translate`](../../src/lean/aeneas.rs) | Compiles the translation to a module that proofs import |
 | [`lean::local::check`](../../src/lean/local.rs) | Writes the file to a temporary folder and starts Lean there |
 | [`lean::local::finish`](../../src/lean/local.rs) | Starts Lean and reads its output |
 | [`lean::project::step`](../../src/lean/project.rs) | Starts Git and Lake in the checkout |
@@ -217,6 +230,7 @@ cache.nixos.org.
 | --- | --- |
 | [`nix::local`](../../src/nix.rs) | The z3, coq or dafny package, fetched on first use |
 | [`toolchain::Runtime::command`](../../src/toolchain.rs) | Starts Nix, which fetches signed binaries |
+| [`toolchain::build`](../../src/toolchain.rs) | `nix build` compiles it on this machine |
 | [`toolchain::download`](../../src/toolchain.rs) | Downloads the pinned Nix archive without gateway credentials |
 | [`toolchain::keep`](../../src/toolchain.rs) | `nix build` fetches each package and registers a root |
 | [`toolchain::package`](../../src/toolchain.rs) | Nix fetches signed closures for pinned nixpkgs |
@@ -280,6 +294,7 @@ The project Endo was started in.
 
 | Where | What crosses the boundary |
 | --- | --- |
+| [`lean::aeneas::translate`](../../src/lean/aeneas.rs) | Reads the Rust file |
 | [`mention::expand`](../../src/mention.rs) | Reads the mentioned files and directories |
 | [`mention::walk`](../../src/mention.rs) | Walks directories, with limits |
 | [`repl::Repl::command`](../../src/repl.rs) | :load reads a file |
@@ -296,6 +311,7 @@ The project Endo was started in.
 | [`spec::project::Project::export`](../../src/spec/project.rs) | Replaces the spec JSON |
 | [`spec::read_file`](../../src/spec/mod.rs) | Reads the spec JSON |
 | [`spec::run`](../../src/spec/mod.rs) | Reads the spec JSON |
+| [`spec::rust::Document::follow_rust`](../../src/spec/rust.rs) | Reads the Rust file that the spec names |
 | [`spec::sync_file`](../../src/spec/mod.rs) | Reads and replaces the spec JSON |
 | [`spec::view::projects::Picker::choose`](../../src/spec/view/projects.rs) | Checks whether the selected spec path already exists |
 | [`spec::view::projects::Picker::new`](../../src/spec/view/projects.rs) | Resolves the active spec directory |

@@ -157,14 +157,18 @@ exit 0"#,
             ]));
             lines.push(Line::from(vec![
                 "               ╰─→ ".into(),
-                node(
-                    if active == Some(Inspect) {
-                        Inspect
-                    } else {
-                        Synthesis
-                    },
-                    "Lean source",
-                ),
+                if doc.rust().is_some() {
+                    node(Translate, "Rust → Lean")
+                } else {
+                    node(
+                        if active == Some(Inspect) {
+                            Inspect
+                        } else {
+                            Synthesis
+                        },
+                        "Lean source",
+                    )
+                },
                 " ─╯".into(),
             ]));
             lines.push(Line::from(vec![
@@ -184,14 +188,12 @@ exit 0"#,
                 "                     ╰─ on failure → ".into(),
                 node(Isolate, "Isolate claims"),
             ]));
-            lines.push(Line::from(vec![
-                " Local   ".into(),
-                node(Audit, "Audit"),
-                " ─→ ".into(),
-                node(Lower, "Lower to C"),
-                " ─→ ".into(),
-                node(Build, "Build binary"),
-            ]));
+            let mut local = vec![" Local   ".into(), node(Audit, "Audit"), " ─→ ".into()];
+            if doc.rust().is_none() {
+                local.extend([node(Lower, "Lower to C"), " ─→ ".into()]);
+            }
+            local.push(node(Build, "Build binary"));
+            lines.push(Line::from(local));
         } else if let Some(stage) = active {
             lines.push(Line::from(node(stage, stage.title())));
         }

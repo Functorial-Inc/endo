@@ -413,6 +413,7 @@ impl Workspace {
                 let order = self.doc.progress.goals.clone();
                 let mut flow = Workflow::resume(&self.doc);
                 let result = evaluate_with(
+                    hooks.path.parent().unwrap_or(Path::new(".")),
                     g,
                     Some(hooks.model),
                     input,

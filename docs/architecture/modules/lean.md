@@ -4,6 +4,7 @@
 | File | Layer | Role |
 | --- | --- | --- |
 | [`lean`](../../../src/lean.rs) | core | Check one Lean file, here or on the cluster, and read its diagnostics |
+| [`lean::aeneas`](../../../src/lean/aeneas.rs) | local | Translate one Rust file to Lean with Aeneas, and check Lean that is about it |
 | [`lean::local`](../../../src/lean/local.rs) | local | Check Lean on this machine, with a toolchain and Mathlib that Nix helps fetch |
 | [`lean::project`](../../../src/lean/project.rs) | local | Build a Lake project on this machine, in the background |
 | [`lean::repl`](../../../src/lean/repl.rs) | local | A Lean process on this machine that keeps its environments between inputs |
@@ -20,13 +21,22 @@ flowchart LR
   auth__checked["auth::checked"]:::remote
   backend__current["backend::current"]:::core
   build["build"]:::remote
+  ext_aeneas(["Charon and Aeneas"]):::external
   ext_dot_endo(["~/.endo"]):::external
   ext_executable(["Endo executable"]):::external
   ext_gateway(["Functorial gateway"]):::external
   ext_lean_tools(["Lean toolchain"]):::external
   ext_mathlib(["Lean and Mathlib releases"]):::external
+  ext_worktree(["Working directory"]):::external
   lean__MemoryStop__local["MemoryStop::local"]:::core
   lean__MemoryStop__take["MemoryStop::take"]:::core
+  lean__aeneas__Source__lean["aeneas::Source::lean"]:::local
+  lean__aeneas__Source__namespace["aeneas::Source::namespace"]:::local
+  lean__aeneas__Source__of["aeneas::Source::of"]:::local
+  lean__aeneas__command["aeneas::command"]:::local
+  lean__aeneas__json["aeneas::json"]:::local
+  lean__aeneas__prepare["aeneas::prepare"]:::local
+  lean__aeneas__translate["aeneas::translate"]:::local
   lean__check["check"]:::core
   lean__env_key["env_key"]:::core
   lean__environment["environment"]:::core
@@ -68,6 +78,7 @@ flowchart LR
   repl["repl"]:::ui
   session["session"]:::remote
   spec["spec"]:::core
+  toolchain__build["toolchain::build"]:::local
   toolchain__command["toolchain::command"]:::local
   toolchain__finish["toolchain::finish"]:::local
   toolchain__keep["toolchain::keep"]:::local
@@ -80,10 +91,36 @@ flowchart LR
   build --> lean__project__cancel
   build --> lean__project__create
   build --> lean__project__list
+  lean__aeneas__Source__lean -.-> ext_dot_endo
+  lean__aeneas__Source__lean -.-> lean__aeneas__Source__namespace
+  lean__aeneas__command --> lean__aeneas__Source__lean
+  lean__aeneas__command -.-> lean__aeneas__Source__namespace
+  lean__aeneas__command --> lean__aeneas__prepare
+  lean__aeneas__command --> lean__local__lake
+  lean__aeneas__json -.-> ext_lean_tools
+  lean__aeneas__json --> lean__aeneas__command
+  lean__aeneas__json --> lean__local__finish
+  lean__aeneas__prepare -.-> ext_aeneas
+  lean__aeneas__prepare -.-> ext_dot_endo
+  lean__aeneas__prepare --> lean__local__lake
+  lean__aeneas__prepare --> lean__local__lock
+  lean__aeneas__prepare --> lean__local__room
+  lean__aeneas__prepare --> toolchain__build
+  lean__aeneas__prepare --> toolchain__finish
+  lean__aeneas__prepare --> toolchain__say
+  lean__aeneas__translate -.-> ext_aeneas
+  lean__aeneas__translate -.-> ext_lean_tools
+  lean__aeneas__translate -.-> ext_worktree
+  lean__aeneas__translate -.-> lean__aeneas__Source__namespace
+  lean__aeneas__translate --> lean__aeneas__prepare
+  lean__aeneas__translate --> lean__local__lake
+  lean__aeneas__translate -.-> toolchain__finish
   lean__check --> backend__current
+  lean__check --> lean__aeneas__Source__of
   lean__check --> lean__evaluate
   lean__check --> lean__local__check
   lean__environment --> backend__current
+  lean__environment --> lean__aeneas__Source__of
   lean__environment --> lean__env_key
   lean__evaluate -.-> auth__Gateway__send
   lean__evaluate --> auth__checked
@@ -93,6 +130,8 @@ flowchart LR
   lean__local__budget -.-> lean__MemoryStop__local
   lean__local__budget --> memory__available
   lean__local__check -.-> ext_lean_tools
+  lean__local__check --> lean__aeneas__Source__of
+  lean__local__check --> lean__aeneas__json
   lean__local__check --> lean__local__finish
   lean__local__check --> lean__local__prepare
   lean__local__check --> lean__local__tool
@@ -204,6 +243,14 @@ flowchart LR
 | [`lean::MemoryStop::take`](../../../src/lean.rs) | Take the memory stop that no screen has shown yet |
 | [`lean::render`](../../../src/lean.rs) | Render diagnostics and retain the worker's memory stop as a typed error |
 | [`lean::new_failures`](../../../src/lean.rs) | Failures an edit added, ignoring moved lines |
+| [`lean::aeneas::Source`](../../../src/lean/aeneas.rs) | The Rust file a spec is about, and the content its proofs are about |
+| [`lean::aeneas::Source::of`](../../../src/lean/aeneas.rs) | Read the first line of a spec's Lean |
+| [`lean::aeneas::Source::namespace`](../../../src/lean/aeneas.rs) | The crate name Charon sees, which is the Lean namespace of the translation |
+| [`lean::aeneas::Source::lean`](../../../src/lean/aeneas.rs) | The Lean that Aeneas wrote for this content |
+| [`lean::aeneas::prepare`](../../../src/lean/aeneas.rs) | Fetch Aeneas and its Lean library once |
+| [`lean::aeneas::translate`](../../../src/lean/aeneas.rs) | Turn one dependency-free Rust file into a compiled Lean module, once per content |
+| [`lean::aeneas::command`](../../../src/lean/aeneas.rs) | Start Lean on a file that imports a translation |
+| [`lean::aeneas::json`](../../../src/lean/aeneas.rs) | Lean's own JSON for a file about Rust, as the native build reads it |
 | [`lean::local::ready`](../../../src/lean/local.rs) | Has the download already happened |
 | [`lean::local::lock`](../../../src/lean/local.rs) | Take a lock that other Endo processes respect |
 | [`lean::local::install`](../../../src/lean/local.rs) | Install the pinned Lean release with elan, without Mathlib |

@@ -2,6 +2,7 @@
 //! Both the agent and `endo lean` check a complete file. `backend.rs` says where.
 //! `endo lean repl` keeps a session instead (`session.rs`, `repl.rs`), and `endo lean build`
 //! builds a whole Lake project (`build.rs`). Both run in the same place as a check.
+pub mod aeneas;
 pub mod local;
 pub mod project;
 pub mod repl;
@@ -38,7 +39,10 @@ pub fn session_key(flag: Option<String>) -> String {
 
 // @arch node: The label that ties evidence to the environment that produced it
 /// A verdict from this machine does not count as one from the cluster, or the reverse.
-pub fn environment() -> String {
+pub fn environment(code: &str) -> String {
+    if aeneas::Source::of(code).is_some() {
+        return aeneas::ENV.into();
+    }
     match backend::current().lean {
         Lean::Local => local::ENV.into(),
         Lean::Functorial => env_key(None),
@@ -50,6 +54,8 @@ pub fn environment() -> String {
 pub async fn check(id: &Gateway, code: &str) -> Result<String> {
     ensure!(!code.trim().is_empty(), "empty Lean input");
     let output = match backend::current().lean {
+        // Translated Rust is checked where it was translated.
+        _ if aeneas::Source::of(code).is_some() => local::check(code).await?,
         Lean::Local => local::check(code).await?,
         Lean::Functorial => tokio::time::timeout(Duration::from_secs(130), evaluate(id, code))
             .await

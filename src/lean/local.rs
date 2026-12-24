@@ -47,7 +47,7 @@ pub fn ready() -> bool {
 // @arch node: Take a lock that other Endo processes respect
 // @arch io dot-endo: Creates elan.lock and mathlib.lock
 /// One process downloads, and the others wait for it.
-async fn lock(name: &str) -> Result<fs::File> {
+pub(super) async fn lock(name: &str) -> Result<fs::File> {
     let dir = toolchain::home()?;
     fs::create_dir_all(&dir)?;
     let lock = fs::File::create(dir.join(name))?;
@@ -166,7 +166,7 @@ async fn show(mut pipe: impl AsyncRead + Unpin) -> std::io::Result<String> {
     }
 }
 
-struct Quiet;
+pub(super) struct Quiet;
 impl Drop for Quiet {
     fn drop(&mut self) {
         toolchain::say("");
@@ -375,6 +375,10 @@ fn report(out: &str, err: &str, success: bool) -> Result<Report> {
 // @arch node: Compile one file with Mathlib imported, as the cluster does
 // @arch io lean-tools: Writes the file to a temporary folder and starts Lean there
 pub async fn check(code: &str) -> Result<String> {
+    if let Some(source) = super::aeneas::Source::of(code) {
+        let (out, err, success) = super::aeneas::json(&source, code).await?;
+        return super::render(report(&out, &err, success)?);
+    }
     let dir = prepare().await?;
     let scratch = tempfile::tempdir()?;
     let file = scratch.path().join("Main.lean");

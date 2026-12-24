@@ -424,6 +424,29 @@ pub async fn keep(packages: &[&str]) -> Result<()> {
     Ok(())
 }
 
+// @arch node: Build a pinned flake that no cache holds, and keep it from being garbage collected
+// @arch io packages: `nix build` compiles it on this machine
+pub async fn build(flake: &str, link: &Path) -> Result<()> {
+    let runtime = runtime().await?;
+    let Runtime::System(nix) = &runtime else {
+        bail!("Endo needs an installed Nix to build {flake}. See https://nixos.org/download");
+    };
+    let out = Command::new(nix)
+        .args(&OPTIONS[..5])
+        .args(["build", "--no-write-lock-file", "--out-link"])
+        .arg(link)
+        .arg(flake)
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    ensure!(
+        out.status.success(),
+        "Nix could not build {flake}\n{}",
+        crate::auth::clean(&String::from_utf8_lossy(&out.stderr))
+    );
+    Ok(())
+}
+
 // @arch node: Run a program to its end with a deadline and a memory budget, and stop its whole process group on cancel
 /// Standard output, standard error and the status. `budget` is private memory in MiB.
 pub async fn finish(

@@ -53,6 +53,7 @@ sequenceDiagram
   participant ext_user as Person
   participant spec__view as spec::view
   participant spec as spec
+  participant lean__aeneas as lean::aeneas
   participant inference as inference
   participant spec__recovery as spec::recovery
   participant nix as nix
@@ -63,6 +64,10 @@ sequenceDiagram
   ext_user->>spec__view: Ctrl+R
   %% spec::view::Work::launch
   spec__view->>spec: evaluate in a task, on a snapshot
+  opt the spec is about a Rust file
+  %% spec::evaluate_with
+  spec->>lean__aeneas: translate the file, if its content is new
+  end
   %% spec::evaluate_with
   spec->>inference: propose properties and questions from intent
   opt a generation hits the output limit
@@ -134,25 +139,26 @@ sequenceDiagram
 | --- | --- | --- |
 | 1 | Person → `spec::view`: Ctrl+R | [`spec::view::session`](../../../src/spec/view.rs) |
 | 2 | `spec::view` → `spec`: evaluate in a task, on a snapshot | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
-| 3 | `spec` → `inference`: propose properties and questions from intent | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 4 | `spec` → `spec::recovery`: retry smaller independent tasks from complete inputs | [`spec::ask`](../../../src/spec/mod.rs) |
-| 5 | `spec` → `nix`: check(tool, code) | [`spec::request`](../../../src/spec/mod.rs) |
-| 6 | `inference` → `spec`: exact phrases and candidate claims | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 7 | `spec` → `inference`: return one corrected list using the source lines | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 8 | `spec` → `inference`: request replacements only for stale declaration lines | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 9 | `inference` → `spec`: replacement declarations or deletions by line | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 10 | `spec` → `inference`: implement the original intent independently | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 11 | `inference` → `spec`: executable Lean definitions | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 12 | `spec` → `inference`: review uncovered properties and suggested terms against existing Lean | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 13 | `inference` → `spec`: review, links to existing definitions and new definitions | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 14 | `spec` → `inference`: request a corrected review with the original source | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 15 | `spec` → `lean`: check the program before attempting a proof | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 16 | `spec` → `inference`: attempt one open property about this implementation | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 17 | `inference` → `spec`: one theorem or a blocker | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 18 | `spec` → `lean`: check the whole file | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 19 | `spec` → `inference`: repair the proof from its located failures | [`spec::prove`](../../../src/spec/mod.rs) |
-| 20 | `spec` → `lean`: check the definitions, accepted claims and this one | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
-| 21 | `spec` → `spec::view`: Done(Outcome) | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
-| 22 | `spec::view` → `spec::project`: record | [`spec::view::Work::commit`](../../../src/spec/view.rs) |
-| 23 | `spec::project` → Project database: INSERT the revision | [`spec::project::Project::steps`](../../../src/spec/project.rs) |
+| 3 | `spec` → `lean::aeneas`: translate the file, if its content is new | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 4 | `spec` → `inference`: propose properties and questions from intent | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 5 | `spec` → `spec::recovery`: retry smaller independent tasks from complete inputs | [`spec::ask`](../../../src/spec/mod.rs) |
+| 6 | `spec` → `nix`: check(tool, code) | [`spec::request`](../../../src/spec/mod.rs) |
+| 7 | `inference` → `spec`: exact phrases and candidate claims | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 8 | `spec` → `inference`: return one corrected list using the source lines | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 9 | `spec` → `inference`: request replacements only for stale declaration lines | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 10 | `inference` → `spec`: replacement declarations or deletions by line | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 11 | `spec` → `inference`: implement the original intent independently | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 12 | `inference` → `spec`: executable Lean definitions | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 13 | `spec` → `inference`: review uncovered properties and suggested terms against existing Lean | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 14 | `inference` → `spec`: review, links to existing definitions and new definitions | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 15 | `spec` → `inference`: request a corrected review with the original source | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 16 | `spec` → `lean`: check the program before attempting a proof | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 17 | `spec` → `inference`: attempt one open property about this implementation | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 18 | `inference` → `spec`: one theorem or a blocker | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 19 | `spec` → `lean`: check the whole file | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 20 | `spec` → `inference`: repair the proof from its located failures | [`spec::prove`](../../../src/spec/mod.rs) |
+| 21 | `spec` → `lean`: check the definitions, accepted claims and this one | [`spec::evaluate_with`](../../../src/spec/mod.rs) |
+| 22 | `spec` → `spec::view`: Done(Outcome) | [`spec::view::Work::launch`](../../../src/spec/view.rs) |
+| 23 | `spec::view` → `spec::project`: record | [`spec::view::Work::commit`](../../../src/spec/view.rs) |
+| 24 | `spec::project` → Project database: INSERT the revision | [`spec::project::Project::steps`](../../../src/spec/project.rs) |
 <!-- arch:end steps -->

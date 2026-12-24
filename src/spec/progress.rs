@@ -257,7 +257,7 @@ impl Progress {
         }
         self.evidence = compiled.map(|compiled| Evidence {
             lean_hash: digest(lean),
-            env: lean::environment(),
+            env: lean::environment(lean),
             compiled: Some(compiled),
             end: None,
             subset,
@@ -276,7 +276,7 @@ impl Progress {
             Err(e) if e.is::<lean::MemoryStop>() && !self.goals.is_empty() => {
                 self.evidence = Some(Evidence {
                     lean_hash: digest(lean),
-                    env: lean::environment(),
+                    env: lean::environment(lean),
                     compiled: None,
                     end: Some("memory".into()),
                     subset: vec![],
@@ -295,7 +295,7 @@ impl Progress {
     fn current(&self, lean: &str) -> Option<&Evidence> {
         self.evidence
             .as_ref()
-            .filter(|e| e.env == lean::environment() && e.lean_hash == digest(lean))
+            .filter(|e| e.env == lean::environment(lean) && e.lean_hash == digest(lean))
     }
     pub fn checked(&self, lean: &str) -> Option<bool> {
         self.current(lean).and_then(|e| e.compiled)
